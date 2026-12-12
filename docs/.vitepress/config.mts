@@ -91,6 +91,7 @@ export default defineConfig({
         items: [
           { text: '文档导航', link: '/docs/README' },
           { text: '界面使用', link: '/docs/gui/usage' },
+          { text: '音频查找指南', link: '/docs/gui/audio-search' },
           { text: '控制台使用', link: '/docs/cli-package' },
           { text: '其他信息', link: '/docs/audio-and-output' },
         ],
@@ -111,6 +112,7 @@ export default defineConfig({
         text: '界面使用',
         items: [
           { text: '使用说明', link: '/docs/gui/usage' },
+          { text: '音频查找指南', link: '/docs/gui/audio-search' },
         ],
       },
       {
