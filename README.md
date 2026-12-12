@@ -76,6 +76,7 @@ uv run unpack update extract --champions Annie --game-path "<游戏目录>"
 | 我想做什么 | 文档 |
 | --- | --- |
 | 用界面提取、试听和导出 | [界面使用说明](docs/gui/usage.md) |
+| 找峡谷背景音乐、五杀播报、装备音效或英雄台词 | [音频查找指南](docs/gui/audio-search.md) |
 | 批量处理、使用配置文件 | [控制台使用说明](docs/cli-package.md) · [示例 INI](config/lol-audio-unpack.example.ini) |
 | 在 Python 脚本中调用 | [API 总览](docs/API.md) · [Python API](docs/api/python_api.md) |
 | 了解本地输入与输出目录 | [本地游戏目录](docs/api/prepared_source.md) · [音频文件与输出目录](docs/audio-and-output.md) |

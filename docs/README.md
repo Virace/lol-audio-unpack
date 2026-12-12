@@ -7,12 +7,14 @@
 | 使用方式 | 从这里开始 | 继续阅读 |
 | --- | --- | --- |
 | 用界面选择、试听和导出 | [界面使用说明](gui/usage.md) | [常见问题](faq.md#界面使用) |
+| 按游戏场景找声音 | [音频查找指南](gui/audio-search.md) | [冰雪节峡谷背景音乐](gui/audio-search.md#winter-rift) |
 | 用控制台批量处理 | [控制台使用说明](cli-package.md) | [完整参数](api/cli_api.md) |
 | Python 脚本集成 | [API 总览](API.md) | [公开入口](api/python_api.md) |
 
 ## 界面使用
 
 - [使用说明](gui/usage.md)：设置目录、创建任务、查找试听与选择导出
+- [音频查找指南](gui/audio-search.md)：按场景查地图 ID、英雄和事件关键词
 
 ## 控制台使用
 
