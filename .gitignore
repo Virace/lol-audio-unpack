@@ -1,146 +1,37 @@
-# Byte-compiled / optimized / DLL files
+# Python 本机环境与生成文件
+.venv/
+venv/
 __pycache__/
 *.py[cod]
-*$py.class
-
-# C extensions
-*.so
-
-# Distribution / packaging
-.Python
-build/
-develop-eggs/
-dist/
-downloads/
-eggs/
-.eggs/
-lib/
-lib64/
-parts/
-sdist/
-var/
-wheels/
 *.egg-info/
-.installed.cfg
-*.egg
-MANIFEST
+build/
+dist/
 
-# PyInstaller
-#  Usually these files are written by a python script from a template
-#  before PyInstaller builds the exe, so as to inject date/other infos into it.
-*.manifest
-*.spec
-!scripts/pyinstaller/cli.spec
+# 个人设置和凭据
+.env
+.env.*
+!.env.example
+*.env
+*.env.dev
+.envrc
+.idea/
+.vscode/
+.cursor/
 
-# Installer logs
-pip-log.txt
-pip-delete-this-directory.txt
-
-# Unit test / coverage reports
-htmlcov/
-.tox/
+# 本地实验、缓存与输出
+.temp/
+.cache/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
 .coverage
 .coverage.*
-.cache
-nosetests.xml
-coverage.xml
-*.cover
-.hypothesis/
-.pytest_cache/
-
-# Translations
-*.mo
-*.pot
-
-# Django stuff:
+htmlcov/
 *.log
-local_settings.py
-db.sqlite3
-
-# Flask stuff:
-instance/
-.webassets-cache
-
-# Scrapy stuff:
-.scrapy
-
-# Sphinx documentation
-docs/_build/
-
-# PyBuilder
-target/
-
-# Jupyter Notebook
-.ipynb_checkpoints
-
-# pyenv
-.python-version
-
-# celery beat schedule file
-celerybeat-schedule
-
-# SageMath parsed files
-*.sage.py
-
-# Environments
-.env
-.venv
-env/
-venv/
-ENV/
-env.bak/
-venv.bak/
-.lol.env
-lol-audio-unpack.ini
-lol-audio-unpack.dev.ini
-
-# Spyder project settings
-.spyderproject
-.spyproject
-
-# Rope project settings
-.ropeproject
-
-# mkdocs documentation
-/site
-
-# mypy
-.mypy_cache/
-.idea
-.vscode
-
-# other
-*/data
-asr*.py
-temp.py
-test.py
-.test.py
 *.bak
 *.bak.*
-*.json
-!/docs/package.json
-!/docs/package-lock.json
-!.version-suffix-rules.json
-hashes.*.txt
-Temp
-.cursor/
-src/lol_audio_unpack/packer.py
-*.env.dev
-packer/
-.ai_memory/
-.CODING_STYLE.md
-benchmarks/
 /output/
-.temp/
-.superpowers/
-.worktrees/
-
-
-!/params.json
-VERSIONING_GUIDE.md
-.serena/
-.envrc
-
-# 文档网站依赖与框架生成文件
-/docs/node_modules/
-/docs/.vitepress/.temp/
+*.wad.client
+*.bnk
+*.wpk
+*.wem

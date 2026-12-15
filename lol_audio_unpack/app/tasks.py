@@ -1,0 +1,160 @@
+"""把同一英雄的选择合并，每次只持有一个对象的游戏资源。"""
+
+import json
+import re
+from contextlib import ExitStack
+from copy import copy
+
+from ..lookup.catalog import Catalog
+from ..lookup.resources import Client
+from .collection import encode, store
+from .report import failure, progress, totals
+
+
+def targets(options, catalog):
+    selections = {}
+    if options.all_champions:
+        selections.update({h["alias"]: None for h in catalog.heroes})
+    if options.all_maps:
+        folder = options.client.resolve() / "Game/DATA/FINAL/Maps/Shipping"
+        numbers = set()
+        for path in folder.iterdir():
+            match = re.fullmatch(
+                r"(?:Common|Map([1-9][0-9]*))\.wad\.client", path.name, re.IGNORECASE
+            )
+            if match and path.is_file():
+                numbers.add(int(match[1] or 0))
+        if not numbers:
+            raise ValueError(f"未找到地图资源包 {folder}")
+        selections.update({f"map-{n}": [] for n in numbers})
+    for text in options.target or ():
+        name, _, value = text.partition(":")
+        if not value.isascii() or not (value.isdigit() or value == "*"):
+            raise ValueError(
+                f"无效目标 {text}，请使用 英雄:皮肤序号、英雄:* 或 map:编号"
+            )
+        if name.lower() == "map":
+            if value == "*":
+                raise ValueError("地图需要明确编号")
+            selections[f"map-{int(value)}"] = []
+            continue
+        alias = catalog.find(name)["alias"]
+        if value == "*":
+            selections[alias] = None
+        elif selections.setdefault(alias, set()) is not None:
+            selections[alias].add(int(value))
+    return {key: sorted(ids) if ids else ids for key, ids in selections.items()}
+
+
+def request(options, name, numbers):
+    task = copy(options)
+    task.target = None
+    task.all_champions = False
+    task.all_maps = False
+    if name.startswith("map-"):
+        task.map = int(name[4:])
+    else:
+        task.champion = name
+        task.skin_ids = numbers or []
+        task.all_skins = numbers is None
+        task.ownership = True
+    if options.compare:
+        task.compare = options.compare / name
+    for field in ("collect", "export"):
+        if root := getattr(options, field):
+            child = root / name
+            if child.is_symlink() or child.is_junction():
+                raise ValueError(f"子目录为链接，拒绝写入 {child}")
+            setattr(task, field, child)
+    return task
+
+
+def compare_targets(options, groups, result):
+    """完整枚举时保留旧清单独有的对象，显式子集只核对用户点名的对象。"""
+    if not options.compare or options.target:
+        return
+    path = options.compare / "targets.json"
+    if not path.is_file() or path.is_symlink():
+        raise ValueError(f"全量核对缺少原始目标清单 {path}")
+    previous = json.loads(path.read_bytes())["targets"]
+    names = {
+        name
+        for name in previous
+        if (options.all_maps if name.startswith("map-") else options.all_champions)
+    }
+    if names != groups.keys():
+        result["target_changes"] = {
+            "previous_only": sorted(names - groups.keys()),
+            "current_only": sorted(groups.keys() - names),
+        }
+        result["status"] = "partial"
+
+
+def run_targets(options, result, elapsed, execute, on_progress):
+    with ExitStack() as stack:
+        client = Client(stack)
+        game = options.client.resolve() / "Game"
+        for kind in ("code", "content"):
+            client.track(game / f"{kind}-metadata.json")
+        catalog = None
+        if options.all_champions or any(
+            not t.lower().startswith("map:") for t in options.target or ()
+        ):
+            catalog = Catalog(client, options.client.resolve(), options.locale)
+        groups = targets(options, catalog)
+        compare_targets(options, groups, result)
+        if options.export:
+            options.export.mkdir(exist_ok=True)
+        if options.collect:
+            plan = {
+                "targets": groups,
+                "locale": options.locale,
+                "category": options.category,
+            }
+            root = options.collect
+            if options.snapshot and not (root / "targets.json").is_file():
+                raise ValueError("新增快照需要原批量目录")
+            root.mkdir(exist_ok=True)
+            if not (root / "targets.json").exists() and any(root.iterdir()):
+                raise ValueError(f"目标非空且缺少原任务 {root}")
+            store(root / "targets.json", encode(plan), client.check)
+
+        rows = result["targets"] = []
+        for name, numbers in sorted(groups.items()):
+            row = {"target": name, "status": "ok"}
+            rows.append(row)
+            start = elapsed()
+            try:
+                progress(on_progress, row, "start", index=len(rows), total=len(groups))
+                client.check()
+                task = request(options, name, numbers)
+                execute(task, row, elapsed, on_progress, catalog)
+                client.check()
+            except KeyboardInterrupt:
+                row["status"] = "cancelled"
+                raise
+            except Exception as exc:  # noqa: BLE001  单个对象失败不截断其他目标。
+                failure(row, exc)
+            finally:
+                row["ms"] = round(elapsed() - start, 3)
+                if "ownership" in row:
+                    row["checked"] = row.pop("ownership")["checked"]
+                for key in ("sources", "bins", "query_ms"):
+                    row.pop(key, None)
+                progress(
+                    on_progress,
+                    row,
+                    "done",
+                    index=len(rows),
+                    total=len(groups),
+                    status=row["status"],
+                    ms=row["ms"],
+                    positions=row.get("positions", 0),
+                )
+                if row["status"] == "cancelled" or len(rows) == len(groups):
+                    result["totals"] = totals(rows, len(groups), client.bytes_read)
+                    result["wad_bytes"] = result["totals"]["wad_bytes"]
+            if row["status"] != "ok":
+                result["status"] = "partial"
+        if all(row["status"] == "failed" for row in rows):
+            result["status"] = "failed"

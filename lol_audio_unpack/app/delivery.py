@@ -1,0 +1,171 @@
+"""单条音频的按需解码和独占交付。"""
+
+import os
+import signal
+import tempfile
+import threading
+import wave
+from contextlib import ExitStack, contextmanager, nullcontext
+from io import BytesIO
+
+
+@contextmanager
+def defer_interrupt():
+    """只在临时文件取得和释放期间延后默认 Ctrl+C，保留宿主自定义处理。"""
+    if (
+        threading.current_thread() is not threading.main_thread()
+        or signal.getsignal(signal.SIGINT) is not signal.default_int_handler
+    ):
+        yield
+        return
+    pending = False
+
+    def cancel(*_):
+        nonlocal pending
+        pending = True
+
+    previous = signal.signal(signal.SIGINT, cancel)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, previous)
+    if pending:
+        raise KeyboardInterrupt
+
+
+@contextmanager
+def output(path, check):
+    if path.exists():
+        raise FileExistsError(f"已有文件，拒绝覆盖 {path}")
+    stack = ExitStack()
+    try:
+        # 在允许取消前注册清理，覆盖底层已建文件但尚未返回名称的窗口。
+        with defer_interrupt():
+            file = stack.enter_context(
+                tempfile.NamedTemporaryFile(dir=path.parent, delete_on_close=False)  # noqa: SIM115  由 ExitStack 管理
+            )
+        yield file
+        file.close()
+        temp = type(path)(file.name)
+        check()
+        if os.name == "nt":
+            temp.rename(path)
+        else:
+            os.link(temp, path)
+    finally:
+        with defer_interrupt():
+            stack.close()
+
+
+class CompareWriter:
+    """把解码器产生的 WAV 含文件头逐块与已有文件对照，不打开写权限。"""
+
+    def __init__(self, file):
+        self.file = file
+        self.matches = True
+
+    def write(self, data):
+        if self.file.read(len(data)) != data:
+            self.matches = False
+        return len(data)
+
+    def flush(self):
+        pass
+
+
+@contextmanager
+def wav_destination(path, check, reuse):
+    if not reuse or not path.exists():
+        with output(path, check) as file:
+            yield file
+        return
+    if path.is_symlink() or not path.is_file():
+        raise FileExistsError(f"已有目标不是普通文件 {path}")
+    with path.open("rb") as file:
+        writer = CompareWriter(file)
+        yield writer
+        if not writer.matches or file.read(1):
+            raise FileExistsError(f"已有 WAV 与本次内容不符，拒绝覆盖 {path}")
+
+
+def deliver(data, options, result, elapsed, check, *, reuse=False):
+    if not data:
+        raise ValueError("选中的 WEM 为空")
+    result["wem_bytes"] = len(data)
+    if options.wem:
+        with output(options.wem, check) as file:
+            file.write(data)
+        result["wem"] = str(options.wem)
+    if not (options.pcm or options.wav or options.play):
+        return
+
+    from pyvgmstream import DecodeConfig, SampleFormat, open_stream_from_buffer
+
+    config = DecodeConfig(sample_format=SampleFormat.PCM16, ignore_loop=True)
+    with open_stream_from_buffer(
+        data, filename_hint=f"{options.select}.wem", config=config
+    ) as stream:
+        if stream.sample_format != SampleFormat.PCM16 or stream.channels <= 0:
+            raise ValueError("解码输出格式不符")
+        width = stream.channels * 2
+        block = stream.read_pcm16(4096)
+        if not block or len(block) % width:
+            raise ValueError("未取得有效首块 PCM")
+        result["pcm"] = {
+            "format": "PCM16",
+            "ignore_loop": True,
+            "channels": stream.channels,
+            "rate": stream.sample_rate,
+            "first_frames": len(block) // width,
+            "ready_ms": elapsed(),
+            "played": False,
+        }
+        if not (options.wav or options.play):
+            return
+        frames = 0
+        # 仅显式试听需要整条内存 WAV。普通导出始终分块写盘。
+        destination = (
+            nullcontext(BytesIO())
+            if options.play
+            else wav_destination(options.wav, check, reuse)
+        )
+        with destination as file, wave.open(file, "wb") as wav:
+            wav.setparams(
+                (
+                    stream.channels,
+                    2,
+                    stream.sample_rate,
+                    stream.play_samples,
+                    "NONE",
+                    "",
+                )
+            )
+            while block:
+                if len(block) % width:
+                    raise ValueError("PCM 尾块帧不完整")
+                frames += len(block) // width
+                wav.writeframesraw(block)
+                block = stream.read_pcm16(4096)
+            if not stream.done or frames != stream.play_samples:
+                raise ValueError(f"解码未完整结束 {frames}/{stream.play_samples}")
+        result["frames"] = frames
+        if not options.play:
+            result["wav"] = str(options.wav)
+            if reuse:
+                result["reused"] = isinstance(file, CompareWriter)
+            return
+        audio = file.getvalue()
+        if options.wav:
+            with output(options.wav, check) as target:
+                target.write(audio)
+            result["wav"] = str(options.wav)
+        if os.name != "nt":
+            raise RuntimeError("当前 --play 只支持 Windows，请用 --wav 导出")
+        import winsound
+
+        check()
+        result["pcm"]["play_request_ms"] = elapsed()
+        winsound.PlaySound(
+            audio, winsound.SND_MEMORY | winsound.SND_NODEFAULT | winsound.SND_SYNC
+        )
+        result["pcm"]["played"] = True

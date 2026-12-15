@@ -1,128 +1,16 @@
 [project]
 name = "lol-audio-unpack"
-version = "3.11.1"
-description = "英雄联盟游戏音频文件解包工具"
-authors = [
-    { name = "Virace", email = "Virace@aliyun.com" }
-]
-dependencies = [
-    "python-dotenv>=1.2.3",
-    "msgpack>=1.2.1",
-    "ruamel-yaml>=0.18.14",
-    "league-tools>=1.2.1",
-    "pyvgmstream>=0.1.0",
-]
+version = "4.0.0.dev0"
+description = "在本地查找、试听和导出英雄联盟语音、音效与音乐"
 readme = "README.md"
-requires-python = ">= 3.10"
-
-[project.optional-dependencies]
-gui = [
-    "pyside6>=6.11.2",
-    "pyside6-fluent-widgets>=1.11.3",
+authors = [{ name = "Virace", email = "Virace@aliyun.com" }]
+requires-python = ">=3.15"
+dependencies = [
+    "league-tools>=1.2.2",
+    "pyvgmstream>=0.1.1",
 ]
 
-[project.scripts]
-"unpack" = "lol_audio_unpack.cli.cli:main"
-"mapping" = "lol_audio_unpack.cli.cli:main"
-"unpack-gui" = "lol_audio_unpack.gui.__main__:main"
-
-[build-system]
-requires = ["hatchling"]
-build-backend = "hatchling.build"
-
-[tool.uv]
-managed = true
-default-groups = ["dev"]
-
-[dependency-groups]
-build = [
-    "pyinstaller>=6.22.2",
-]
-dev = [
-    "memory-profiler>=0.61.0",
-    "pytest>=9.1.1",
-    "ruff>=0.16.3",
-]
-gui-test = [
-    "pytest-qt>=4.5.0",
-]
-
-[tool.hatch.metadata]
-allow-direct-references = true
-
-[tool.hatch.build.targets.wheel]
-packages = ["src/lol_audio_unpack"]
-
-[tool.ruff]
-line-length = 120
-target-version = "py310"
-
-[tool.ruff.lint]
-select = [
-    "E", # pycodestyle Errors
-    "W", # pycodestyle Warnings
-    "F", # Pyflakes
-    "B", # flake8-bugbear
-    "PL", # Pylint
-    "UP", # pyupgrade
-    "I"  # isort
-]
-ignore = [ "E501", "F401", "PLR0915", "PLR0912" ]
-
-dummy-variable-rgx = "^(_+|(_+[a-zA-Z0-9_]*[a-zA-Z0-9]+?))$"
-per-file-ignores = {}
-
-# 排除目录部分保持不变
-exclude = [
-    ".bzr",
-    ".direnv",
-    ".eggs",
-    ".git",
-    ".git-rewrite",
-    ".hg",
-    ".ipynb_checkpoints",
-    ".mypy_cache",
-    ".nox",
-    ".pants.d",
-    ".pyenv",
-    ".pytest_cache",
-    ".pytype",
-    ".ruff_cache",
-    ".svn",
-    ".tox",
-    ".venv",
-    ".vscode",
-    "__pypackages__",
-    "_build",
-    "buck-out",
-    "build",
-    "dist",
-    "node_modules",
-    "site-packages",
-    "venv",
-]
-
-[tool.ruff.lint.mccabe]
-max-complexity = 10
-
-[tool.ruff.format]
-docstring-code-format = true
-
-[tool.pytest.ini_options]
-testpaths = ["tests"]
-addopts = "--basetemp=.temp/pytest"
-cache_dir = ".temp/.pytest_cache"
-norecursedirs = ["gui", "system"]
-markers = [
-    "unit: 纯单元测试，不依赖本地游戏实体资源",
-    "integration: 集成测试，可能依赖临时文件与多模块协作",
-    "gui: 显式运行的 Qt 逻辑、状态切换与异步边界测试",
-    "system: 跨组件真实系统链路，默认不收集，必须显式指定 tests/system",
-    "local_game: 依赖本地英雄联盟实体资源的只读验证测试",
-]
-
-[[tool.uv.index]]
-name = "testpypi"
-url = "https://test.pypi.org/simple/"
-publish-url = "https://test.pypi.org/legacy/"
-explicit = true
+# 联调期间，已发布的同号包缺少当前接口。两库发布后再更新下限并移除此覆盖。
+[tool.uv.sources]
+league-tools = { path = "../league-tools" }
+pyvgmstream = { path = "../pyvgmstream" }
