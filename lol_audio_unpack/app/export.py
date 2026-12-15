@@ -2,8 +2,9 @@
 
 from copy import copy
 
-from .collection import fingerprint, selected, store
+from .collection import selected
 from .delivery import deliver
+from .library import fingerprint, store
 from .report import ticker
 
 

@@ -314,7 +314,7 @@ class EventIndex:
         return banks, allowed, resolution
 
     def relations(self, units, locations, *, full=True):
-        """收藏按声明保留关系缺口。未解析的动作不妨碍独立保存原始媒体。"""
+        """入库时按声明保留关系缺口。未解析的动作不妨碍独立保存原始媒体。"""
         for declaration in declarations(units):
             row = declaration.describe()
             try:

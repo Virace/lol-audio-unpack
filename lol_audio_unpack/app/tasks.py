@@ -6,8 +6,9 @@ from contextlib import ExitStack
 from copy import copy
 
 from ..lookup.catalog import Catalog
+from ..lookup.query import game_versions
 from ..lookup.resources import Client
-from .collection import encode, store
+from .library import begin_version, resolve_version, target_dir
 from .report import failure, progress, totals
 
 
@@ -58,25 +59,18 @@ def request(options, name, numbers):
         task.skin_ids = numbers or []
         task.all_skins = numbers is None
         task.ownership = True
-    if options.compare:
-        task.compare = options.compare / name
-    for field in ("collect", "export"):
-        if root := getattr(options, field):
-            child = root / name
-            if child.is_symlink() or child.is_junction():
-                raise ValueError(f"子目录为链接，拒绝写入 {child}")
-            setattr(task, field, child)
+    if options.export:
+        child = options.export / name
+        if child.is_symlink() or child.is_junction():
+            raise ValueError(f"子目录为链接，拒绝写入 {child}")
+        task.export = child
     return task
 
 
-def compare_targets(options, groups, result):
+def compare_targets(options, groups, result, previous):
     """完整枚举时保留旧清单独有的对象，显式子集只核对用户点名的对象。"""
     if not options.compare or options.target:
         return
-    path = options.compare / "targets.json"
-    if not path.is_file() or path.is_symlink():
-        raise ValueError(f"全量核对缺少原始目标清单 {path}")
-    previous = json.loads(path.read_bytes())["targets"]
     names = {
         name
         for name in previous
@@ -94,15 +88,30 @@ def run_targets(options, result, elapsed, execute, on_progress):
     with ExitStack() as stack:
         client = Client(stack)
         game = options.client.resolve() / "Game"
-        for kind in ("code", "content"):
-            client.track(game / f"{kind}-metadata.json")
+        if options.collect:
+            builds = game_versions(game, client)
+        else:
+            for kind in ("code", "content"):
+                client.track(game / f"{kind}-metadata.json")
         catalog = None
         if options.all_champions or any(
             not t.lower().startswith("map:") for t in options.target or ()
         ):
             catalog = Catalog(client, options.client.resolve(), options.locale)
         groups = targets(options, catalog)
-        compare_targets(options, groups, result)
+        version = None
+        if options.compare:
+            old = options.compare / "targets.json"
+            if (
+                old.is_file()
+                and not old.is_symlink()
+                and "targets" in (data := json.loads(old.read_bytes()))
+            ):
+                reference, previous = options.compare, data["targets"]
+            else:
+                reference, info = resolve_version(options.compare, options.snapshot)
+                previous = info["plan"]["targets"]
+            compare_targets(options, groups, result, previous)
         if options.export:
             options.export.mkdir(exist_ok=True)
         if options.collect:
@@ -111,13 +120,10 @@ def run_targets(options, result, elapsed, execute, on_progress):
                 "locale": options.locale,
                 "category": options.category,
             }
-            root = options.collect
-            if options.snapshot and not (root / "targets.json").is_file():
-                raise ValueError("新增快照需要原批量目录")
-            root.mkdir(exist_ok=True)
-            if not (root / "targets.json").exists() and any(root.iterdir()):
-                raise ValueError(f"目标非空且缺少原任务 {root}")
-            store(root / "targets.json", encode(plan), client.check)
+            version = begin_version(
+                options.collect, builds, plan, options.snapshot, client.check
+            )
+            result["version_dir"] = version.folder
 
         rows = result["targets"] = []
         for name, numbers in sorted(groups.items()):
@@ -128,7 +134,11 @@ def run_targets(options, result, elapsed, execute, on_progress):
                 progress(on_progress, row, "start", index=len(rows), total=len(groups))
                 client.check()
                 task = request(options, name, numbers)
-                execute(task, row, elapsed, on_progress, catalog)
+                if options.compare:
+                    task.compare = target_dir(reference, name)
+                    if reference != options.compare:
+                        task.snapshot = None
+                execute(task, row, elapsed, on_progress, catalog, version)
                 client.check()
             except KeyboardInterrupt:
                 row["status"] = "cancelled"

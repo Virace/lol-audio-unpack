@@ -9,7 +9,7 @@ from pathlib import Path
 def argument_parser():
     parser = argparse.ArgumentParser(description="从本地客户端查找英雄和地图音频")
     parser.add_argument(
-        "client", type=Path, help="客户端目录、独立 BNK/WPK 文件或离线收藏目录"
+        "client", type=Path, help="客户端目录、独立 BNK/WPK 文件或本地媒体库目录"
     )
     parser.add_argument("champion", nargs="?", help="英雄内部名")
     parser.add_argument("--map", type=int, help="地图编号，0 表示 Common")
@@ -77,26 +77,28 @@ def argument_parser():
     )
     parser.add_argument("--wav", type=Path, help="导出完整 PCM16 WAV")
     parser.add_argument(
-        "--export", type=Path, help="直接批量导出到目录，支持客户端或离线收藏"
+        "--export", type=Path, help="从客户端或本地媒体库批量导出音频到目录"
     )
     parser.add_argument(
         "--format", choices=("wem", "wav"), help="批量导出格式，默认 wem"
     )
     task = parser.add_mutually_exclusive_group()
-    task.add_argument("--collect", type=Path, help="保存本次范围的原始媒体和事件清单")
+    task.add_argument(
+        "--collect", type=Path, help="将原始音频和事件清单保存到本地媒体库"
+    )
     task.add_argument(
         "--audit",
         action="store_true",
         help="只检查声明、事件关系和媒体目录，不写出音频",
     )
     task.add_argument(
-        "--compare", type=Path, help="与同一选择的离线收藏核对原始内容和事件"
+        "--compare", type=Path, help="与本地媒体库中相同范围的原始音频和事件核对"
     )
     task.add_argument(
-        "--offline", action="store_true", help="只读取收藏目录，无需游戏客户端"
+        "--offline", action="store_true", help="只读取本地媒体库，无需游戏客户端"
     )
-    parser.add_argument("--jobs", type=int, help="收藏与核对的摘要计算线程数，默认 1")
-    parser.add_argument("--snapshot", help="在原收藏中新增或读取指定名称的快照")
+    parser.add_argument("--jobs", type=int, help="入库和核对时的摘要计算线程数，默认 1")
+    parser.add_argument("--snapshot", help="在本地媒体库中新增或读取指定名称的快照")
     parser.add_argument(
         "--summary", action="store_true", help="仅输出批处理统计、状态和错误"
     )
@@ -120,7 +122,7 @@ def cli_hints(row):
             "locale": "请用 --locale {}",
             "category": "{}，请用 --category 限定声明",
             "source": "{}，请用 --source 指定候选中的 source",
-            "skin": "{}，多皮肤收藏可用 --skin 限定",
+            "skin": "{}，媒体库中有多个皮肤时可用 --skin 限定",
         }
         row["error"] = "ValueError: " + hints[field].format(row["error"])
     if row.get("search", {}).get("status") == "unknown":

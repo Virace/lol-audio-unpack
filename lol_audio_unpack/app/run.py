@@ -95,12 +95,14 @@ def prepare(request):
         args.offline,
     )
     if sum(actions) > 1:
-        raise ValueError("收藏、审计、核对和离线读取不能同时使用")
+        raise ValueError("入库、审计、核对和离线读取不能同时使用")
     if args.format not in (None, "wem", "wav"):
         raise ValueError("导出格式需为 wem 或 wav")
     if args.search is not None:
         if not args.search.strip() or not (args.champion or args.offline):
-            raise ValueError("--search 需要英雄或英雄收藏及非空技能关键词")
+            raise ValueError(
+                "--search 需要指定英雄或读取媒体库中的英雄目录，技能关键词不能为空"
+            )
         args.events = ""
     if args.format and not args.export:
         raise ValueError("--format 只适用于 --export")
@@ -114,7 +116,7 @@ def prepare(request):
             or args.play
             or args.pcm
         ):
-            raise ValueError("--export 不能与收藏、核对、审计或单条交付同时使用")
+            raise ValueError("--export 不能与入库、核对、审计或单条交付同时使用")
         args.format = args.format or "wem"
     if args.changes_only and (not args.compare or args.summary):
         raise ValueError("--changes-only 需搭配 --compare，不能和 --summary 同用")
@@ -137,7 +139,7 @@ def prepare(request):
         or not re.fullmatch("[a-z0-9][a-z0-9_-]{0,63}", args.snapshot)
     ):
         raise ValueError(
-            "--snapshot 用于收藏、核对或离线读取，名称限 1 至 64 个小写字母、数字、短横线或下划线，以字母或数字开头"
+            "--snapshot 用于入库、核对或离线读取，名称限 1 至 64 个小写字母、数字、短横线或下划线，以字母或数字开头"
         )
     if args.skin is not None and args.skin < 0:
         raise ValueError("皮肤序号不能为负")
@@ -190,10 +192,17 @@ def prepare(request):
         ):
             raise ValueError("请使用 --target 或全量选项，不能另选对象或单条媒体")
     elif args.offline:
-        if any(
-            x is not None for x in (args.map, args.champion, args.locale, args.category)
+        if (
+            args.locale is not None
+            or args.category is not None
+            or args.ownership
+            or args.all_skins
         ):
-            raise ValueError("--offline 只允许在原范围内筛选皮肤和事件")
+            raise ValueError("--offline 请在已入库的范围内选择目标、皮肤或事件")
+        if args.map is not None and (
+            args.map < 0 or args.champion or args.skin is not None
+        ):
+            raise ValueError("--map 需要非负地图编号，不能和英雄或皮肤一起使用")
         if len(args.skin_ids) > 1:
             raise ValueError("--offline 一次可筛选一个皮肤")
         if args.event is None and args.events is None:
@@ -225,7 +234,7 @@ def prepare(request):
     exporting = bool(args.wem or args.wav or args.pcm or args.play)
     if args.collect or args.compare:
         if exporting:
-            raise ValueError("批量收藏和核对不能与单条交付同时使用")
+            raise ValueError("批量入库和核对不能与单条交付同时使用")
         if args.jobs is None:
             args.jobs = 1
         if not 1 <= args.jobs <= 8:
@@ -241,7 +250,7 @@ def prepare(request):
     return args
 
 
-def execute(args, result, elapsed, on_progress, catalog=None):
+def execute(args, result, elapsed, on_progress, catalog=None, version=None):
     # 单条查找和试听无需加载批量写入与内容摘要模块。
     with ExitStack() as stack:
         client = Client(stack)
@@ -309,7 +318,7 @@ def execute(args, result, elapsed, on_progress, catalog=None):
             if args.collect or args.compare:
                 from .collection import batch
 
-                batch(args, client, locations, relations, result, on_progress)
+                batch(args, client, locations, relations, result, on_progress, version)
                 if args.changes_only:
                     result["changes"] = [
                         row

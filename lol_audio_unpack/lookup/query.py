@@ -15,6 +15,15 @@ from .resources import ChoiceRequired, find_media, media
 from .search import search
 
 
+def game_versions(game, client):
+    versions = {}
+    for kind in ("code", "content"):
+        metadata = game / f"{kind}-metadata.json"
+        if client.track(metadata):
+            versions[kind] = json.loads(metadata.read_text("utf-8-sig"))["version"]
+    return versions
+
+
 def discover(options, client, result):
     game = options.client.resolve() / "Game"
     if options.map is not None:
@@ -42,12 +51,7 @@ def discover(options, client, result):
         raise ValueError(f"语言 {locale} 不可用，可选 {sorted(languages)}")
     if not locale and languages:
         raise ChoiceRequired("locale", f"指定语言 {sorted(languages)}")
-    versions = {}
-    for kind in ("code", "content"):
-        metadata = game / f"{kind}-metadata.json"
-        if client.track(metadata):
-            versions[kind] = json.loads(metadata.read_text("utf-8-sig"))["version"]
-    result.update(locale=locale, versions=versions)
+    result.update(locale=locale, versions=game_versions(game, client))
     client.add(base)
     if locale:
         client.add(languages[locale])

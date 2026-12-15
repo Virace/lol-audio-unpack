@@ -1,8 +1,5 @@
-"""显式收藏原始媒体。每个目录记录一次选择，完整清单最后发布。"""
+"""管理本地媒体库。每个目标目录记录一次选择，完整清单最后发布。"""
 
-import hashlib
-import json
-import re
 from collections import Counter, defaultdict, deque
 from functools import partial
 from pathlib import Path
@@ -11,62 +8,53 @@ from ..lookup.events import incomplete
 from ..lookup.query import select
 from ..lookup.resources import ChoiceRequired, Clip
 from ..lookup.search import search
-from .delivery import output
+from .library import (
+    Objects,
+    begin_version,
+    encode,
+    fingerprint,
+    read_json,
+    resolve_target,
+    store,
+    target_dir,
+)
 from .report import relations_report, ticker
 
 
-def encode(value):
-    return json.dumps(
-        value, ensure_ascii=False, sort_keys=True, separators=(",", ":")
-    ).encode()
+def target_name(scope):
+    return scope["champion"] or ("bank" if "bank" in scope else f"map-{scope['map']}")
 
 
-def store(path, data, check):
-    """只能复用内容完全相等的普通文件，不替换已有内容。"""
-    if path.is_symlink():
-        raise ValueError(f"目标是符号链接 {path}")
-    if path.exists():
-        if not path.is_file() or path.read_bytes() != data:
-            raise FileExistsError(f"已有内容与本次不符，拒绝覆盖 {path}")
-        return False
-    with output(path, check) as file:
-        file.write(data)
-    return True
-
-
-def object_path(root, digest):
-    if not re.fullmatch("[0-9a-f]{64}", digest):
-        raise ValueError("收藏清单中的 SHA-256 无效")
-    path = root / f"{digest}.wem"
-    if path.is_symlink():
-        raise ValueError(f"收藏引用了符号链接 {path}")
-    return path
-
-
-def read_object(root, item):
-    path = object_path(root, item["sha256"])
-    data = path.read_bytes()
-    if len(data) != item["bytes"] or hashlib.sha256(data).hexdigest() != item["sha256"]:
-        raise ValueError(f"收藏文件内容已变化 {path}")
-    return data
-
-
-def manifest_path(root, name, snapshot):
-    return root / (f"{name}.{snapshot}.json" if snapshot else f"{name}.json")
-
-
-def read_manifest(root, snapshot=None):
-    path = manifest_path(root, "collection", snapshot)
-    if path.is_symlink() or not path.is_file():
-        raise ValueError(f"缺少完整收藏清单 {path}，请用原请求继续收藏")
-    data = json.loads(path.read_bytes())
-    if data["format"] != (2 if "skins" in data["scope"] else 1) or not data["items"]:
-        raise ValueError("无法识别收藏清单")
+def read_manifest(root, snapshot=None, name=None):
+    # 早期 V4 目标目录只读，不能把旧文件混入新的共享内容池。
+    root = root.absolute()
+    legacy = root / (f"collection.{snapshot}.json" if snapshot else "collection.json")
+    if legacy.is_file() and root.parent.parent.name != "versions":
+        data = read_json(legacy)
+        expected = 2 if "skins" in data["scope"] else 1
+        objects = Objects(root, flat=True)
+    else:
+        folder, info = resolve_target(root, snapshot, name)
+        data = read_json(folder / "collection.json")
+        plan = read_json(folder / "selection.json")
+        if (
+            data["versions"] != info["versions"]
+            or data["versions"] != plan["versions"]
+            or data["scope"] != plan["scope"]
+            or target_name(data["scope"]).casefold() != folder.name.casefold()
+        ):
+            raise ValueError(f"媒体库目标与版本清单不一致 {folder}")
+        expected = 3
+        objects = Objects(folder.parents[2] / "objects")
+    if data["format"] != expected or not data["items"]:
+        raise ValueError("无法识别媒体库清单")
+    if name and target_name(data["scope"]).casefold() != name.casefold():
+        raise ValueError(f"指定的对象 {name} 与媒体库清单不符")
     keys = {(item["id"], item["source"]) for item in data["items"]}
     if len(keys) != len(data["items"]) or any(
         tuple(pair) not in keys for event in data["events"] for pair in event["targets"]
     ):
-        raise ValueError("收藏清单有重复记录或引用了范围外媒体")
+        raise ValueError("媒体库清单有重复记录或引用了范围外媒体")
     if "skins" in data["scope"]:
         members = {(i["id"], i["source"]): set(i["skins"]) for i in data["items"]}
         scope = set(data["scope"]["skins"])
@@ -79,20 +67,20 @@ def read_manifest(root, snapshot=None):
             )
             for event in data["events"]
         ):
-            raise ValueError("收藏清单中存在跨皮肤引用")
-    return data
+            raise ValueError("媒体库清单中存在跨皮肤引用")
+    return data, objects
 
 
 def offline(options, result):
-    root = options.client
-    manifest = read_manifest(root, options.snapshot)
+    name = options.champion if options.map is None else f"map-{options.map}"
+    manifest, objects = read_manifest(options.client, options.snapshot, name)
     scope = manifest["scope"]
     result.update(scope=scope, versions=manifest["versions"], locale=scope["locale"])
     events = manifest["events"]
     items = manifest["items"]
     if options.skin is not None:
         if options.skin not in scope.get("skins", [scope["skin"]]):
-            raise ValueError("皮肤不在本次收藏范围内")
+            raise ValueError("皮肤不在本次入库范围内")
         if "skins" in scope:
             items = [i for i in items if options.skin in i["skins"]]
             events = [e for e in events if options.skin in e["skins"]]
@@ -117,12 +105,12 @@ def offline(options, result):
     if options.event:
         matches = [e for e in events if e["name"] == options.event]
         if len(matches) != 1:
-            raise ChoiceRequired("skin", "收藏中未记录该事件或有多份声明")
+            raise ChoiceRequired("skin", "媒体库中未记录该事件或有多份声明")
         event = result["relation"] = matches[0]
         if event.get("play_status", event["status"]) != "complete" or event.get(
             "unresolved_events"
         ):
-            raise ValueError(f"收藏中的事件关系未确认 {event['status']}")
+            raise ValueError(f"媒体库中的事件关系未确认 {event['status']}")
         if event.get("missing_media"):
             result["missing_media"] = [event]
             result["status"] = "partial"
@@ -133,17 +121,17 @@ def offline(options, result):
             continue
         location = dict(item)
         if "recovery_issue" not in item:
-            path = object_path(root, item["sha256"])
+            path = objects.path(item["sha256"])
             location["file"] = str(path)
             if not path.is_file() or path.stat().st_size != item["bytes"]:
                 result.setdefault("unresolved", []).append(
-                    f"收藏文件缺失或长度异常 {path}"
+                    f"媒体库文件缺失或长度异常 {path}"
                 )
         locations.setdefault(item["id"], []).append(
-            Clip(location, partial(read_object, root, item))
+            Clip(location, partial(objects.read, item))
         )
     if not locations:
-        raise ValueError("本次收藏未包含该事件对应的媒体")
+        raise ValueError("本地媒体库中没有该事件对应的媒体")
     return locations
 
 
@@ -200,10 +188,6 @@ def link_events(relations, pairs):
     return events
 
 
-def fingerprint(data):
-    return hashlib.sha256(data).hexdigest()
-
-
 def contents(pairs, jobs):
     """游标和写入都由主线程独占。并行计算摘要时限制待交付条数与字节数。"""
     if jobs == 1:
@@ -233,12 +217,12 @@ def contents(pairs, jobs):
             yield number, clip, data, future.result()
 
 
-def batch(options, client, locations, relations, result, on_progress):
+def batch(options, client, locations, relations, result, on_progress, version):
     pairs = selected(options, locations)
     pairs.sort(key=lambda pair: (pair[1].location["source"], pair[1].offset))
     keys = {(n, c.location["source"]) for n, c in pairs}
     if len(keys) != len(pairs):
-        raise ValueError("同一容器中存在同号记录，无法确定收藏身份")
+        raise ValueError("同一容器中存在同号记录，无法唯一确定入库的媒体")
     entries = []
     available = []
     for number, clip in pairs:
@@ -251,8 +235,7 @@ def batch(options, client, locations, relations, result, on_progress):
     if not available:
         raise ValueError("本次选择没有可确定的媒体")
     scope = scope_of(options, result)
-    root = options.collect
-    if root:
+    if options.collect:
         plan = {
             "scope": scope,
             "versions": result["versions"],
@@ -262,22 +245,33 @@ def batch(options, client, locations, relations, result, on_progress):
             "members": fingerprint(encode(sorted(keys))),
         }
         client.check()
-        if options.snapshot:
-            base = read_manifest(root)
-            if selection(base["scope"]) != selection(scope):
-                raise ValueError("新增快照须与初始收藏范围一致")
-        root.mkdir(exist_ok=True)
-        if not (root / "selection.json").exists() and any(root.iterdir()):
-            raise ValueError(f"收藏目录非空且缺少原始选择，请另选目录 {root}")
-        store(
-            manifest_path(root, "selection", options.snapshot),
-            encode(plan),
-            client.check,
-        )
+        if version is not None:
+            name = result["target"]
+            if version.builds != result["versions"]:
+                raise ValueError("入库过程中客户端版本变化，请重新启动任务")
+        else:
+            name = target_name(scope)
+            version = begin_version(
+                options.collect,
+                result["versions"],
+                {
+                    "targets": {name: selection(scope)},
+                    "locale": scope["locale"],
+                    "ownership": options.ownership,
+                },
+                options.snapshot,
+                client.check,
+            )
+            result["version_dir"] = version.folder
+        folder = target_dir(version.folder, name, create=True)
+        store(folder / "selection.json", encode(plan), client.check)
+        objects = version.objects
     else:
-        previous = read_manifest(options.compare, options.snapshot)
+        previous, objects = read_manifest(
+            options.compare, options.snapshot, target_name(scope)
+        )
         if selection(previous["scope"]) != selection(scope):
-            raise ValueError(f"收藏与本次查询范围不同，请核对 {previous['scope']}")
+            raise ValueError(f"入库范围与本次查询范围不同，请核对 {previous['scope']}")
 
     stats = result["batch"] = {
         "total": len(pairs),
@@ -292,8 +286,8 @@ def batch(options, client, locations, relations, result, on_progress):
     for number, clip, data, digest in contents(available, options.jobs):
         record = record_of(number, clip)
         record["sha256"] = digest
-        if root:
-            created = store(object_path(root, digest), data, client.check)
+        if options.collect:
+            created = store(objects.path(digest), data, client.check)
             stats["written" if created else "reused"] += 1
             if created:
                 stats["written_bytes"] += len(data)
@@ -304,7 +298,7 @@ def batch(options, client, locations, relations, result, on_progress):
             update()
     events = link_events(relations, pairs)
     snapshot = {
-        "format": 2 if "skins" in scope else 1,
+        "format": 3,
         "scope": scope,
         "versions": result["versions"],
         "items": entries,
@@ -323,20 +317,16 @@ def batch(options, client, locations, relations, result, on_progress):
     result["status"] = (
         "partial"
         if result["relation_issues"]
-        or (root and result["missing_media"])
+        or (options.collect and result["missing_media"])
         or stats["unavailable"]
         or result.get("ownership_issues")
         else "ok"
     )
-    if root:
-        store(
-            manifest_path(root, "collection", options.snapshot),
-            encode(snapshot),
-            client.check,
-        )
-        result["collection"] = root
+    if options.collect:
+        store(folder / "collection.json", encode(snapshot), client.check)
+        result["collection"] = folder
     else:
-        compare(options.compare, previous, snapshot, result)
+        compare(objects, previous, snapshot, result)
         client.check()
 
 
@@ -411,7 +401,7 @@ def compare_events(previous, current, result):
     result["event_counts"] = dict(counts)
 
 
-def compare(root, previous, current, result):
+def compare(objects, previous, current, result):
     """只对照已核验的原始媒体。旧侧独有的条目不推断为删除。"""
     old = {(r["id"], r["source"]): r for r in previous["items"]}
     new = {(r["id"], r["source"]): r for r in current["items"]}
@@ -441,7 +431,7 @@ def compare(root, previous, current, result):
             row["content"] = "new"
             continue
         try:
-            read_object(root, old[key])
+            objects.read(old[key])
         except (OSError, ValueError) as exc:
             row.update(content="unverified", error=str(exc))
             result["status"] = "partial"
