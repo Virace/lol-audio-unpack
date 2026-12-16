@@ -11,7 +11,7 @@
     "preview": "vite preview --outDir ../.temp/.docs-site/dist --host 127.0.0.1 --port 4173 --strictPort"
   },
   "devDependencies": {
-    "vite": "8.3.4",
+    "vite": "8.4.4",
     "vitepress": "2.0.0-alpha.19",
     "vue": "^3.5.40"
   }
