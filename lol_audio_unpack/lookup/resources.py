@@ -55,6 +55,7 @@ class Client:
         self.files = {}
         self.stamps = {}
         self.catalog = None
+        self.lobby = None
 
     def track(self, path):
         try:
@@ -83,7 +84,9 @@ class Client:
     @property
     def bytes_read(self):
         total = sum(reader.bytes_read for reader, _ in self.files.values())
-        return total + (self.catalog.bytes_read if self.catalog else 0)
+        return total + sum(
+            group.bytes_read for group in (self.catalog, self.lobby) if group
+        )
 
     def entries(self, path):
         matches = []

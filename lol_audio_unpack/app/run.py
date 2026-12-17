@@ -52,6 +52,7 @@ class Request:
     organized: bool = False
     descriptive: bool = False
     preferred_events: dict | None = None
+    lobby: bool = False
     collect: Path | None = None
     audit: bool = False
     compare: Path | None = None
@@ -118,6 +119,25 @@ def prepare(request):
         raise ValueError("硬链接只用于导出原始音频")
     if args.filename and args.multiple:
         raise ValueError("自定义文件名只适用于单个对象中的一条音频")
+    if args.lobby and (
+        args.offline
+        or args.category not in (None, "Lobby")
+        or args.event
+        or args.skins
+        or args.champions is not None
+        or args.events is not None
+        or args.search is not None
+        or not (
+            args.champion
+            or args.all_champions
+            or any(not t.lower().startswith("map:") for t in args.target or ())
+        )
+    ):
+        raise ValueError(
+            "大厅音频仅适用于客户端英雄的媒体查询，可用 --category Lobby 单独查看"
+        )
+    if args.lobby:
+        args.media = True
     if args.search is not None:
         if not args.search.strip() or not (args.champion or args.offline):
             raise ValueError(
@@ -287,6 +307,11 @@ def execute(
             else:
                 locations, relations = query(args, client, result, catalog)
             client.check()
+            # 大厅用逻辑英雄编号归组，三种 OGG 共用编号不代表媒体存在歧义。
+            multiple = sum(
+                len(clips) > 1 and not all(c.location.get("lobby") for c in clips)
+                for clips in locations.values()
+            )
             if (
                 args.audit
                 or args.summary
@@ -297,8 +322,14 @@ def execute(
                 result.update(
                     ids=len(locations),
                     positions=sum(len(v) for v in locations.values()),
-                    multiple_sources=sum(len(v) > 1 for v in locations.values()),
+                    multiple_sources=multiple,
                 )
+                if args.lobby or result.get("scope", {}).get("lobby"):
+                    result["lobby_positions"] = sum(
+                        "lobby" in c.location
+                        for clips in locations.values()
+                        for c in clips
+                    )
                 if any(
                     "recovery_issue" in c.location
                     for clips in locations.values()
@@ -313,9 +344,7 @@ def execute(
             ):
                 describe(locations, result)
             result.update(query_wad_bytes=client.bytes_read, query_ms=elapsed())
-            if result.get("unresolved") or any(
-                len(items) != 1 for items in locations.values()
-            ):
+            if result.get("unresolved") or multiple or not all(locations.values()):
                 result["status"] = "partial"
             if args.audit:
                 from .collection import link_events, selected
@@ -368,6 +397,13 @@ def execute(
                 return
             clip = select(locations, args.select, args.source)
             result["selected"] = clip.location
+            args.input_ext = "ogg" if clip.location.get("lobby") else "wem"
+            if (
+                args.input_ext == "ogg"
+                and args.wem
+                and args.wem.suffix.lower() != ".ogg"
+            ):
+                raise ValueError("大厅原始音频需使用 .ogg 扩展名")
             if not args.offline and (
                 args.wem or args.wav or args.play or on_pcm or wav_buffer is not None
             ):
@@ -394,6 +430,12 @@ def execute(
             result["wad_bytes"] = client.bytes_read
             if args.summary:
                 compact(result)
+            if (
+                result.get("lobby_missing")
+                and result.get("status") == "ok"
+                and not args.select_ids
+            ):
+                result["status"] = "partial"
 
 
 def run(request: Request, on_progress=None, *, wav_buffer=None, on_pcm=None):

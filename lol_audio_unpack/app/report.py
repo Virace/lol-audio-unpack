@@ -102,6 +102,8 @@ def totals(rows, planned, catalog_bytes):
     }
     for key in ("positions", "multiple_sources", "checked"):
         data[key] = sum(row.get(key, 0) for row in rows)
+    if any("lobby_positions" in row for row in rows):
+        data["lobby_positions"] = sum(row.get("lobby_positions", 0) for row in rows)
     data["catalog_wad_bytes"] = catalog_bytes
     data["wad_bytes"] = catalog_bytes + sum(row.get("wad_bytes", 0) for row in rows)
     for key in (

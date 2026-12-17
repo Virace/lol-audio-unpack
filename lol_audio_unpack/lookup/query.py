@@ -73,6 +73,34 @@ def discover(options, client, result):
 
 
 def query(options, client, result, catalog=None):
+    if not options.lobby:
+        return _query(options, client, result, catalog)
+    from .lobby import append_lobby
+
+    catalog = catalog or Catalog(client, options.client.resolve(), options.locale)
+    client.stamps.update(catalog.archives.stamps)
+    hero = catalog.find(options.champion)
+    options.champion = hero["alias"]
+    result.update(champion=hero, metadata_locale=catalog.language)
+    if options.category == "Lobby":
+        discover(options, client, result)
+        result.update(sources=[], categories=["Lobby"])
+        if options.all_skins or any(options.skin_ids):
+            skins = catalog.skins(hero)
+            if not set(options.skin_ids) <= skins.keys():
+                raise ValueError("所选皮肤不在当前英雄名单中")
+        if options.all_skins or len(options.skin_ids) > 1:
+            result["skin_ids"] = (
+                list(skins) if options.all_skins else list(options.skin_ids)
+            )
+        locations, relations = {}, ()
+    else:
+        locations, relations = _query(options, client, result, catalog)
+    append_lobby(options, client, result, hero, locations)
+    return locations, relations
+
+
+def _query(options, client, result, catalog):
     if options.champions is not None:
         catalog = Catalog(client, options.client.resolve(), options.locale)
         result.update(

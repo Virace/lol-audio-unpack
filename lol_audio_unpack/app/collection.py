@@ -147,7 +147,7 @@ def offline(options, result):
             continue
         location = dict(item)
         if "recovery_issue" not in item:
-            path = objects.path(item["sha256"])
+            path = objects.path(item["sha256"], lobby=bool(item.get("lobby")))
             location["file"] = str(path)
             if not path.is_file() or path.stat().st_size != item["bytes"]:
                 result.setdefault("unresolved", []).append(
@@ -172,6 +172,8 @@ def scope_of(options, result):
         "ids": sorted(options.select_ids),
         "source": options.source,
     }
+    if options.lobby:
+        scope["lobby"] = True
     if options.champion is None and options.map is None:
         scope["bank"] = options.client.name
     if "skin_ids" in result:
@@ -313,7 +315,11 @@ def batch(options, client, locations, relations, result, on_progress, version):
         record = record_of(number, clip)
         record["sha256"] = digest
         if options.collect:
-            created = store(objects.path(digest), data, client.check)
+            created = store(
+                objects.path(digest, lobby=bool(record.get("lobby"))),
+                data,
+                client.check,
+            )
             stats["written" if created else "reused"] += 1
             if created:
                 stats["written_bytes"] += len(data)

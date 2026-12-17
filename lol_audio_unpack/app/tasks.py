@@ -54,6 +54,7 @@ def request(options, name, numbers):
     task.all_maps = False
     if name.startswith("map-"):
         task.map = int(name[4:])
+        task.lobby = False
     else:
         task.champion = name
         task.skin_ids = numbers or []
@@ -121,6 +122,8 @@ def run_targets(options, result, elapsed, execute, on_progress):
                 "locale": options.locale,
                 "category": options.category,
             }
+            if options.lobby:
+                plan["lobby"] = True
             version = begin_version(
                 options.collect, builds, plan, options.snapshot, client.check
             )

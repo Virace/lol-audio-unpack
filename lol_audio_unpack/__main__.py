@@ -70,7 +70,12 @@ def argument_parser():
         help="媒体 ID，批量时可重复",
     )
     parser.add_argument("--source", help="同号时选择 locations 中的 source")
-    parser.add_argument("--wem", type=Path, help="保存原始 WEM")
+    parser.add_argument(
+        "--lobby",
+        action="store_true",
+        help="附加英雄选用、禁用语音和选人音效，可用 --category Lobby 单独查询",
+    )
+    parser.add_argument("--wem", type=Path, help="保存原始 WEM，大厅原件使用 .ogg 路径")
     parser.add_argument("--pcm", action="store_true", help="解码首块 PCM，不播放")
     parser.add_argument(
         "--play", action="store_true", help="通过 Windows 默认设备同步试听所选一条"
