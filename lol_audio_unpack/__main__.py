@@ -75,7 +75,14 @@ def argument_parser():
     parser.add_argument(
         "--play", action="store_true", help="通过 Windows 默认设备同步试听所选一条"
     )
-    parser.add_argument("--wav", type=Path, help="导出完整 PCM16 WAV")
+    parser.add_argument("--wav", type=Path, help="导出完整 WAV")
+    parser.add_argument(
+        "--sample-format",
+        "--wav-format",
+        choices=("pcm16", "pcm24", "pcm32", "float", "auto"),
+        default="pcm16",
+        help="WAV 采样格式，默认 pcm16",
+    )
     parser.add_argument(
         "--export", type=Path, help="从客户端或本地媒体库批量导出音频到目录"
     )

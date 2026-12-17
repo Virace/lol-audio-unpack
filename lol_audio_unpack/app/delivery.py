@@ -8,6 +8,8 @@ import wave
 from contextlib import ExitStack, contextmanager, nullcontext
 from io import BytesIO
 
+SAMPLE_FORMATS = ("auto", "pcm16", "pcm24", "pcm32", "float")
+
 
 @contextmanager
 def defer_interrupt():
@@ -88,10 +90,14 @@ def wav_destination(path, check, reuse):
             raise FileExistsError(f"已有 WAV 与本次内容不符，拒绝覆盖 {path}")
 
 
-def deliver(data, options, result, elapsed, check, *, reuse=False):
+def deliver(
+    data, options, result, elapsed, check, *, reuse=False, wav_buffer=None, on_pcm=None
+):
+    if options.sample_format not in SAMPLE_FORMATS:
+        raise ValueError(f"不支持的采样格式 {options.sample_format}")
     if not data:
-        raise ValueError("选中的 WEM 为空")
-    result["wem_bytes"] = len(data)
+        raise ValueError("选中的音频为空")
+    result[f"{options.input_ext}_bytes"] = len(data)
     if options.wem:
         with output(options.wem, check) as file:
             file.write(data)
@@ -101,43 +107,70 @@ def deliver(data, options, result, elapsed, check, *, reuse=False):
 
     from pyvgmstream import DecodeConfig, SampleFormat, open_stream_from_buffer
 
-    config = DecodeConfig(sample_format=SampleFormat.PCM16, ignore_loop=True)
+    requested = (
+        None
+        if options.sample_format == "auto"
+        else SampleFormat[options.sample_format.upper()]
+    )
+    config = DecodeConfig(sample_format=requested, ignore_loop=True)
     with open_stream_from_buffer(
-        data, filename_hint=f"{options.select}.wem", config=config
+        data, filename_hint=f"{options.select}.{options.input_ext}", config=config
     ) as stream:
-        if stream.sample_format != SampleFormat.PCM16 or stream.channels <= 0:
+        actual = stream.sample_format
+        sample_size = stream.sample_size
+        expected_size = {
+            SampleFormat.PCM16: 2,
+            SampleFormat.PCM24: 3,
+            SampleFormat.PCM32: 4,
+            SampleFormat.FLOAT: 4,
+        }
+        if (
+            (requested is not None and actual != requested)
+            or sample_size != expected_size.get(actual)
+            or stream.channels <= 0
+        ):
             raise ValueError("解码输出格式不符")
-        width = stream.channels * 2
-        block = stream.read_pcm16(4096)
+        width = stream.channels * sample_size
+        block = stream.read_frames(4096)
         if not block or len(block) % width:
             raise ValueError("未取得有效首块 PCM")
         result["pcm"] = {
-            "format": "PCM16",
+            "format": actual.name,
             "ignore_loop": True,
             "channels": stream.channels,
             "rate": stream.sample_rate,
+            "play_samples": stream.play_samples,
             "first_frames": len(block) // width,
             "ready_ms": elapsed(),
             "played": False,
         }
-        if not (options.wav or options.play):
+        if on_pcm is not None:
+            # 解码器只在回调期间有效，首块已经消耗，交给试听端继续读。
+            on_pcm(stream, block, check)
+            return
+        if not (options.wav or options.play or wav_buffer is not None):
             return
         frames = 0
-        # 仅显式试听需要整条内存 WAV。普通导出始终分块写盘。
-        destination = (
-            nullcontext(BytesIO())
-            if options.play
-            else wav_destination(options.wav, check, reuse)
-        )
+        # 命令行播放使用整条内存 WAV。普通导出始终分块写盘。
+        if wav_buffer is not None:
+            destination = nullcontext(wav_buffer)
+        elif options.play:
+            destination = nullcontext(BytesIO())
+        else:
+            destination = wav_destination(options.wav, check, reuse)
         with destination as file, wave.open(file, "wb") as wav:
+            # PCM32 与浮点同为四字节，必须按实际格式标记 WAV 并为浮点写入 fact。
             wav.setparams(
                 (
                     stream.channels,
-                    2,
+                    sample_size,
                     stream.sample_rate,
                     stream.play_samples,
                     "NONE",
                     "",
+                    wave.WAVE_FORMAT_IEEE_FLOAT
+                    if actual == SampleFormat.FLOAT
+                    else wave.WAVE_FORMAT_PCM,
                 )
             )
             while block:
@@ -145,10 +178,13 @@ def deliver(data, options, result, elapsed, check, *, reuse=False):
                     raise ValueError("PCM 尾块帧不完整")
                 frames += len(block) // width
                 wav.writeframesraw(block)
-                block = stream.read_pcm16(4096)
+                block = stream.read_frames(4096)
             if not stream.done or frames != stream.play_samples:
                 raise ValueError(f"解码未完整结束 {frames}/{stream.play_samples}")
         result["frames"] = frames
+        if wav_buffer is not None:
+            check()
+            return
         if not options.play:
             result["wav"] = str(options.wav)
             if reuse:

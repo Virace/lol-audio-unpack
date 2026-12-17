@@ -10,7 +10,7 @@ from time import perf_counter
 from ..lookup.catalog import is_special_alias
 from ..lookup.query import describe, query, select
 from ..lookup.resources import Client
-from .delivery import deliver
+from .delivery import SAMPLE_FORMATS, deliver
 from .report import compact, failure, progress, relations_report
 
 
@@ -43,6 +43,8 @@ class Request:
     wav: Path | None = None
     export: Path | None = None
     format: str | None = None
+    sample_format: str = "pcm16"
+    input_ext: str = "wem"
     collect: Path | None = None
     audit: bool = False
     compare: Path | None = None
@@ -101,6 +103,8 @@ def prepare(request):
         raise ValueError("入库、审计、核对和离线读取不能同时使用")
     if args.format not in (None, "wem", "wav"):
         raise ValueError("导出格式需为 wem 或 wav")
+    if args.sample_format not in SAMPLE_FORMATS:
+        raise ValueError("未知的 WAV 采样格式")
     if args.search is not None:
         if not args.search.strip() or not (args.champion or args.offline):
             raise ValueError(
@@ -250,8 +254,18 @@ def prepare(request):
     return args
 
 
-def execute(args, result, elapsed, on_progress, catalog=None, version=None):
-    # 单条查找和试听无需加载批量写入与内容摘要模块。
+def execute(
+    args,
+    result,
+    elapsed,
+    on_progress,
+    catalog=None,
+    version=None,
+    *,
+    wav_buffer=None,
+    on_pcm=None,
+):
+    # 列表和参数探测不创建媒体库。仅在取用原件时打开写入路径。
     with ExitStack() as stack:
         client = Client(stack)
         try:
@@ -280,7 +294,12 @@ def execute(args, result, elapsed, on_progress, catalog=None, version=None):
                     for c in clips
                 ):
                     result["status"] = "partial"
-            elif args.events is None and args.champions is None and not args.skins:
+            elif (
+                on_pcm is None
+                and args.events is None
+                and args.champions is None
+                and not args.skins
+            ):
                 describe(locations, result)
             result.update(query_wad_bytes=client.bytes_read, query_ms=elapsed())
             if result.get("unresolved") or any(
@@ -333,15 +352,38 @@ def execute(args, result, elapsed, on_progress, catalog=None, version=None):
             data = clip.read()
             client.check()
             result.update(wem_ms=elapsed(), status="ok")
-            deliver(data, args, result, elapsed, client.check)
+            deliver(
+                data,
+                args,
+                result,
+                elapsed,
+                client.check,
+                wav_buffer=wav_buffer,
+                on_pcm=on_pcm,
+            )
         finally:
             result["wad_bytes"] = client.bytes_read
             if args.summary:
                 compact(result)
 
 
-def run(request: Request, on_progress=None):
-    """返回本次结果。无效请求抛出 ValueError，执行中的失败或取消保留已完成部分。"""
+def run(request: Request, on_progress=None, *, wav_buffer=None, on_pcm=None):
+    """无效请求抛出 ValueError，执行失败或取消时保留已完成部分。
+
+    单条试听可提供内存流接收完整 WAV，或用 on_pcm 在解码器关闭前按需读取。
+    """
+    if wav_buffer is not None or on_pcm is not None:
+        if wav_buffer is not None and on_pcm is not None:
+            raise ValueError("一次只能选一种试听方式")
+        if (
+            request.select is None
+            or request.batch
+            or request.play
+            or request.wem
+            or request.wav
+        ):
+            raise ValueError("试听仅接受单条选择，不能同时保存或播放")
+        request = replace(request, pcm=True)
     args = prepare(request)
     start = perf_counter()
 
@@ -359,7 +401,9 @@ def run(request: Request, on_progress=None):
 
             run_targets(args, result, elapsed, execute, on_progress)
         else:
-            execute(args, result, elapsed, on_progress)
+            execute(
+                args, result, elapsed, on_progress, wav_buffer=wav_buffer, on_pcm=on_pcm
+            )
     except KeyboardInterrupt:
         result["status"] = "cancelled"
     except Exception as exc:  # noqa: BLE001  保留各格式库的失败类型和已完成的交付。
