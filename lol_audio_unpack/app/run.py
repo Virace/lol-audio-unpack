@@ -45,6 +45,13 @@ class Request:
     format: str | None = None
     sample_format: str = "pcm16"
     input_ext: str = "wem"
+    group_type: bool = False
+    group_event: bool = False
+    filename: str | None = None
+    hardlink: bool = False
+    organized: bool = False
+    descriptive: bool = False
+    preferred_events: dict | None = None
     collect: Path | None = None
     audit: bool = False
     compare: Path | None = None
@@ -101,10 +108,16 @@ def prepare(request):
     )
     if sum(actions) > 1:
         raise ValueError("入库、审计、核对和离线读取不能同时使用")
-    if args.format not in (None, "wem", "wav"):
-        raise ValueError("导出格式需为 wem 或 wav")
+    if args.format not in (None, "wem", "wav", "both"):
+        raise ValueError("导出格式需为 wem、wav 或 both")
     if args.sample_format not in SAMPLE_FORMATS:
         raise ValueError("未知的 WAV 采样格式")
+    if (args.group_type or args.group_event or args.filename) and not args.export:
+        raise ValueError("输出分组和文件名仅适用于独立导出")
+    if args.hardlink and (not args.export or args.format == "wav"):
+        raise ValueError("硬链接只用于导出原始音频")
+    if args.filename and args.multiple:
+        raise ValueError("自定义文件名只适用于单个对象中的一条音频")
     if args.search is not None:
         if not args.search.strip() or not (args.champion or args.offline):
             raise ValueError(
@@ -330,7 +343,15 @@ def execute(
             if args.export:
                 from .export import export_files
 
-                export_files(args, client, locations, result, elapsed, on_progress)
+                export_files(
+                    args,
+                    client,
+                    locations,
+                    result,
+                    elapsed,
+                    on_progress,
+                    relations=None if args.offline else relations,
+                )
                 return
             if args.collect or args.compare:
                 from .collection import batch

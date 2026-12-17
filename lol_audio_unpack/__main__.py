@@ -84,10 +84,28 @@ def argument_parser():
         help="WAV 采样格式，默认 pcm16",
     )
     parser.add_argument(
-        "--export", type=Path, help="从客户端或本地媒体库批量导出音频到目录"
+        "--group-type", action="store_true", help="独立导出时按音频类型分目录"
     )
     parser.add_argument(
-        "--format", choices=("wem", "wav"), help="批量导出格式，默认 wem"
+        "--group-event", action="store_true", help="独立导出时按事件分目录"
+    )
+    parser.add_argument(
+        "--hardlink",
+        action="store_true",
+        help="同卷原件使用硬链接，原地改写也会影响库内原件",
+    )
+    parser.add_argument("--filename", help="单条独立导出的文件名，自动补齐格式后缀")
+    parser.add_argument(
+        "--export",
+        nargs="?",
+        type=Path,
+        const=True,
+        help="导出音频，省略目录时使用默认输出根目录下的 exports",
+    )
+    parser.add_argument(
+        "--format",
+        choices=("wem", "wav", "both"),
+        help="批量导出原件、WAV 或两者，默认原件",
     )
     task = parser.add_mutually_exclusive_group()
     task.add_argument(
@@ -143,6 +161,14 @@ def main():
     from .app import Request, run
 
     progress = values.pop("progress")
+    if values.get("export") is True:
+        from .app.paths import layout
+
+        try:
+            values["export"] = Path(layout()["output"])
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc))
+        values["organized"] = values["descriptive"] = True
     request = Request(**values)
     if progress and not (request.batch or request.media):
         parser.error("--summary 和 --progress 适用于批量任务或媒体目录")

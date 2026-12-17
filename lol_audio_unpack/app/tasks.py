@@ -59,7 +59,7 @@ def request(options, name, numbers):
         task.skin_ids = numbers or []
         task.all_skins = numbers is None
         task.ownership = True
-    if options.export:
+    if options.export and not options.organized:
         child = options.export / name
         if child.is_symlink() or child.is_junction():
             raise ValueError(f"子目录为链接，拒绝写入 {child}")
