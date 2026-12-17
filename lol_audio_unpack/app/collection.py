@@ -25,11 +25,33 @@ def target_name(scope):
     return scope["champion"] or ("bank" if "bank" in scope else f"map-{scope['map']}")
 
 
-def read_manifest(root, snapshot=None, name=None):
+def read_manifest(root, snapshot=None, name=None, *, baseline=False):
+    from . import automatic
+
     # 早期 V4 目标目录只读，不能把旧文件混入新的共享内容池。
     root = root.absolute()
     legacy = root / (f"collection.{snapshot}.json" if snapshot else "collection.json")
-    if legacy.is_file() and root.parent.parent.name != "versions":
+    if not baseline and not snapshot and (root / "library.json").is_file():
+        from .library import versions
+
+        folder = versions(root)
+        choices = [
+            p
+            for p in folder.glob("auto-*")
+            if (p / "automatic.json").is_file() and automatic.summary(p)
+        ]
+        choices.extend(folder.glob("v*"))
+        if len(choices) == 1 and automatic.is_automatic(choices[0]):
+            root = choices[0]
+        elif len(choices) > 1 and any(automatic.is_automatic(p) for p in choices):
+            raise ValueError(
+                f"请指定版本目录 {folder}，可选 {[p.name for p in choices]}"
+            )
+    if not baseline and not snapshot and automatic.is_automatic(root):
+        data = automatic.manifest(root, name)
+        expected = 3
+        objects = Objects(root.parents[1] / "objects")
+    elif legacy.is_file() and root.parent.parent.name != "versions":
         data = read_json(legacy)
         expected = 2 if "skins" in data["scope"] else 1
         objects = Objects(root, flat=True)
@@ -79,11 +101,12 @@ def offline(options, result):
     events = manifest["events"]
     items = manifest["items"]
     if options.skin is not None:
-        if options.skin not in scope.get("skins", [scope["skin"]]):
+        requested = set(options.skin_ids)
+        if not requested.issubset(scope.get("skins", [scope["skin"]])):
             raise ValueError("皮肤不在本次入库范围内")
         if "skins" in scope:
-            items = [i for i in items if options.skin in i["skins"]]
-            events = [e for e in events if options.skin in e["skins"]]
+            items = [i for i in items if not requested.isdisjoint(i["skins"])]
+            events = [e for e in events if not requested.isdisjoint(e["skins"])]
     if "ownership" in manifest:
         paths = {item["path"] for item in items}
         result["ownership"] = {
@@ -271,7 +294,7 @@ def batch(options, client, locations, relations, result, on_progress, version):
         objects = version.objects
     else:
         previous, objects = read_manifest(
-            options.compare, options.snapshot, target_name(scope)
+            options.compare, options.snapshot, target_name(scope), baseline=True
         )
         if selection(previous["scope"]) != selection(scope):
             raise ValueError(f"入库范围与本次查询范围不同，请核对 {previous['scope']}")

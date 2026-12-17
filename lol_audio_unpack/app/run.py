@@ -212,8 +212,6 @@ def prepare(request):
             args.map < 0 or args.champion or args.skin is not None
         ):
             raise ValueError("--map 需要非负地图编号，不能和英雄或皮肤一起使用")
-        if len(args.skin_ids) > 1:
-            raise ValueError("--offline 一次可筛选一个皮肤")
         if args.event is None and args.events is None:
             args.media = True
     elif args.map is not None:
@@ -349,7 +347,17 @@ def execute(
                 return
             clip = select(locations, args.select, args.source)
             result["selected"] = clip.location
-            data = clip.read()
+            if not args.offline and (
+                args.wem or args.wav or args.play or on_pcm or wav_buffer is not None
+            ):
+                from .automatic import Originals
+
+                originals = Originals(
+                    args, client, result, [(args.select, clip)], relations
+                )
+                data = originals.read(args.select, clip)
+            else:
+                data = clip.read()
             client.check()
             result.update(wem_ms=elapsed(), status="ok")
             deliver(
@@ -396,6 +404,15 @@ def run(request: Request, on_progress=None, *, wav_buffer=None, on_pcm=None):
     )
     result = {"request": selection, "status": "ok"}
     try:
+        if args.collect:
+            from .paths import settings
+
+            if settings().get("moving"):
+                raise ValueError("正在迁移原件，请在工作台完成迁移后再建立基线")
+        if args.export:
+            from .paths import prepare_output
+
+            prepare_output(args.export)
         if args.multiple:
             from .tasks import run_targets
 

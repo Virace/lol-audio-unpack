@@ -154,7 +154,7 @@ class Objects:
         self.write = write
         self.flat = flat
 
-    def path(self, digest):
+    def path(self, digest, *, lobby=False):
         if not re.fullmatch("[0-9a-f]{64}", digest):
             raise ValueError("媒体库清单中的 SHA-256 无效")
         parent = self.root
@@ -164,13 +164,13 @@ class Objects:
             if parent is None:
                 parent = directory(self.root / prefix, create=self.write)
                 self.shards[prefix] = parent
-        path = parent / f"{digest}.wem"
+        path = parent / (digest + (".ogg" if lobby else ".wem"))
         if not self.write and path.is_symlink():
             raise ValueError(f"媒体库引用了符号链接 {path}")
         return path
 
     def read(self, item):
-        path = self.path(item["sha256"])
+        path = self.path(item["sha256"], lobby=bool(item.get("lobby")))
         data = path.read_bytes()
         if len(data) != item["bytes"] or fingerprint(data) != item["sha256"]:
             raise ValueError(f"媒体库文件内容已变化 {path}")
