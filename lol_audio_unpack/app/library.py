@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..lookup.catalog import is_special_alias
 from .delivery import output
 
 
@@ -64,7 +65,9 @@ def versions(root, *, create=False):
 
 
 def target_dir(version, name, *, create=False):
-    if not (name.isalnum() or re.fullmatch(r"map-[0-9]+", name)):
+    if not (
+        name.isalnum() or is_special_alias(name) or re.fullmatch(r"map-[0-9]+", name)
+    ):
         raise ValueError(f"无效的媒体库目标 {name}")
     return directory(version / name, create=create)
 

@@ -2,7 +2,7 @@
 
 import json
 
-from .catalog import Catalog
+from .catalog import Catalog, is_special_alias
 from .events import EventIndex, declarations
 from .ownership import (
     describe_owners,
@@ -34,6 +34,13 @@ def discover(options, client, result):
         folder = game / "DATA/FINAL/Champions"
         name = options.champion
         path = skin_path(name, options.skin)
+        if is_special_alias(name):
+            # 只借用已核实的物理包。皮肤 BIN、事件范围及交付身份都保留特殊英雄。
+            hero = result.get("champion")
+            if not hero:
+                catalog = Catalog(client, options.client.resolve(), options.locale)
+                hero = catalog.find(name)
+            name = hero["prime_alias"]
     base = folder / f"{name}.wad.client"
     if not base.is_file():
         raise FileNotFoundError(f"找不到资源 {base}")
@@ -79,6 +86,7 @@ def query(options, client, result, catalog=None):
         or options.ownership
         or grouped
         or options.search
+        or is_special_alias(options.champion)
         or not options.champion.isascii()
         or options.champion.isdigit()
     ):
@@ -135,7 +143,7 @@ def query(options, client, result, catalog=None):
         if options.search:
             result["events"] = search(
                 result["events"],
-                options.champion,
+                hero.get("prime_alias", options.champion),
                 options.search,
                 result,
                 catalog.abilities(hero),

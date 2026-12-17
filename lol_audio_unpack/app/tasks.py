@@ -5,7 +5,7 @@ import re
 from contextlib import ExitStack
 from copy import copy
 
-from ..lookup.catalog import Catalog
+from ..lookup.catalog import Catalog, is_special_alias
 from ..lookup.query import game_versions
 from ..lookup.resources import Client
 from .library import begin_version, resolve_version, target_dir
@@ -75,6 +75,7 @@ def compare_targets(options, groups, result, previous):
         name
         for name in previous
         if (options.all_maps if name.startswith("map-") else options.all_champions)
+        and not is_special_alias(name)
     }
     if names != groups.keys():
         result["target_changes"] = {

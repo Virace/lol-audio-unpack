@@ -98,7 +98,10 @@ def offline(options, result):
         ]
         if options.search:
             result["events"] = search(
-                result["events"], scope["champion"], options.search, result
+                result["events"],
+                manifest.get("prime_alias") or scope["champion"],
+                options.search,
+                result,
             )
         return {}
     targets = None
@@ -304,6 +307,8 @@ def batch(options, client, locations, relations, result, on_progress, version):
         "items": entries,
         "events": events,
     }
+    if prime := result.get("champion", {}).get("prime_alias"):
+        snapshot["prime_alias"] = prime
     if "ownership" in result:
         snapshot["ownership"] = {
             **result["ownership"],

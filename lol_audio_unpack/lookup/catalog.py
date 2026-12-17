@@ -6,6 +6,13 @@ from dataclasses import dataclass
 
 from .resources import ChoiceRequired, Client
 
+CLASSIC = "经典召唤师峡谷"
+
+
+def is_special_alias(name: str) -> bool:
+    """只放行已知结构的内部名。实际身份须由本版名单和详情核实。"""
+    return bool(re.fullmatch(r"jade_[a-z0-9]+", name, re.ASCII | re.IGNORECASE))
+
 
 @dataclass(frozen=True)
 class Skin:
@@ -52,17 +59,43 @@ class Catalog:
             archives.add(path)
         self.archives = archives
         self.heroes = []
+        self._classic = []
+        self._ordinary = {}
         game = root / "Game/DATA/FINAL/Champions"
         for row in self.read("champion-summary"):
             alias = row["alias"]
-            if not alias.isalnum() or row["id"] <= 0:
+            if row["id"] <= 0:
                 continue
-            if (game / f"{alias}.wad.client").is_file():
-                self.heroes.append(
-                    {k: row[k] for k in ("id", "alias", "name", "description")}
-                )
+            if is_special_alias(alias):
+                self._classic.append(row)
+            elif alias.isalnum() and (game / f"{alias}.wad.client").is_file():
+                self._ordinary[row["id"]] = row
+                self.heroes.append(self._summary(row))
         if not self.heroes:
             raise ValueError("本地名单没有匹配的英雄资源包")
+
+    @staticmethod
+    def _summary(row):
+        return {k: row[k] for k in ("id", "alias", "name", "description")}
+
+    def _linked(self, row):
+        # Jade_Wukong 实际使用 MonkeyKing.wad.client，不能用去前缀或 ID 偏移推断。
+        detail = self.details(row)
+        prime = self._ordinary.get(detail.get("relatedPrimeItemId"))
+        if (
+            prime is None
+            or not prime.get("contentId")
+            or detail.get("relatedPrimeContentId") != prime["contentId"]
+            or not row.get("contentId")
+            or detail.get("contentId") != row["contentId"]
+        ):
+            raise ValueError(f"无法核实 {row['alias']} 的原英雄及资源包")
+        return dict(
+            self._summary(row),
+            special=CLASSIC,
+            prime_id=prime["id"],
+            prime_alias=prime["alias"],
+        )
 
     def read(self, name):
         path = f"plugins/rcp-be-lol-game-data/global/{self.language}/v1/{name}.json"
@@ -72,11 +105,32 @@ class Catalog:
 
     def search(self, keyword):
         word = keyword.casefold()
-        return [
-            h for h in self.heroes if any(word in str(v).casefold() for v in h.values())
-        ]
+
+        def matches(row):
+            return any(word in str(v).casefold() for v in row.values())
+
+        results = [hero for hero in self.heroes if matches(hero)]
+        # 只有命中关键词的经典英雄才需要读详情以核实共用包。
+        for row in self._classic:
+            if word not in CLASSIC and not matches(self._summary(row)):
+                continue
+            try:
+                results.append(self._linked(row))
+            except FileNotFoundError, ValueError:
+                # 缺资料或原英雄包的条目不加入可用名单，按别名点查仍报告原因。
+                continue
+        return results
 
     def find(self, name):
+        # 两个模式可能共用显示名。只有精确内部名或编号才选择特殊英雄。
+        if name.isdigit() or is_special_alias(name):
+            special = [
+                h
+                for h in self._classic
+                if name.casefold() in (h["alias"].casefold(), str(h["id"]))
+            ]
+            if len(special) == 1:
+                return self._linked(special[0])
         matches = [h for h in self.heroes if name.casefold() == h["alias"].casefold()]
         if not matches:
             matches = [

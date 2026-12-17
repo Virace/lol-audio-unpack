@@ -7,6 +7,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from time import perf_counter
 
+from ..lookup.catalog import is_special_alias
 from ..lookup.query import describe, query, select
 from ..lookup.resources import Client
 from .delivery import deliver
@@ -174,7 +175,9 @@ def prepare(request):
             )
         ):
             raise ValueError("名单查询仅接受客户端、语言和相应的英雄或关键词")
-        if args.champion and not args.champion.isalnum():
+        if args.champion and not (
+            args.champion.isalnum() or is_special_alias(args.champion)
+        ):
             raise ValueError("请用英雄内部名查询")
         return args
     if args.multiple:
@@ -212,7 +215,9 @@ def prepare(request):
     elif args.map is not None:
         if args.map < 0 or args.champion is not None or args.skin is not None:
             raise ValueError("--map 需要非负地图编号，不能和英雄或皮肤一起使用")
-    elif not args.champion or not args.champion.isalnum():
+    elif not args.champion or not (
+        args.champion.isalnum() or is_special_alias(args.champion)
+    ):
         raise ValueError("请使用英雄内部名或 --map 地图编号")
     else:
         args.skin_ids = args.skin_ids or [0]
