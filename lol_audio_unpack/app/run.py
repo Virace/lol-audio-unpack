@@ -78,6 +78,8 @@ def prepare(request):
         select_ids=list(dict.fromkeys(request.select_ids)),
         target=list(request.target) if request.target else None,
     )
+    if not args.offline and args.client.is_file():
+        raise ValueError("请选择英雄联盟客户端目录，不支持独立音频包")
     modes = (
         args.champions is not None,
         args.skins,
@@ -210,13 +212,6 @@ def prepare(request):
     elif args.map is not None:
         if args.map < 0 or args.champion is not None or args.skin is not None:
             raise ValueError("--map 需要非负地图编号，不能和英雄或皮肤一起使用")
-    elif args.champion is None and args.client.suffix.lower() in (".bnk", ".wpk"):
-        if args.audit:
-            raise ValueError("--audit 需要客户端的英雄或地图声明")
-        if not args.media or any(
-            x is not None for x in (args.skin, args.locale, args.category)
-        ):
-            raise ValueError("独立 BNK/WPK 只接受 --media，不带皮肤、语言或分类")
     elif not args.champion or not args.champion.isalnum():
         raise ValueError("请使用英雄内部名或 --map 地图编号")
     else:

@@ -9,7 +9,7 @@ from pathlib import Path
 def argument_parser():
     parser = argparse.ArgumentParser(description="从本地客户端查找英雄和地图音频")
     parser.add_argument(
-        "client", type=Path, help="客户端目录、独立 BNK/WPK 文件或本地媒体库目录"
+        "client", type=Path, help="英雄联盟客户端目录，离线恢复时传入已保存的库目录"
     )
     parser.add_argument("champion", nargs="?", help="英雄内部名")
     parser.add_argument("--map", type=int, help="地图编号，0 表示 Common")

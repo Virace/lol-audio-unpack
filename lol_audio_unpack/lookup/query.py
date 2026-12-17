@@ -11,7 +11,7 @@ from .ownership import (
     read_units,
     skin_path,
 )
-from .resources import ChoiceRequired, find_media, media
+from .resources import ChoiceRequired, find_media
 from .search import search
 
 
@@ -73,19 +73,6 @@ def query(options, client, result, catalog=None):
             metadata_locale=catalog.language,
         )
         return {}, ()
-    if options.champion is None and options.map is None:
-        path = options.client.resolve()
-        client.track(path)
-        stream = client.stack.enter_context(path.open("rb"))
-        origin = {"path": path.name}
-        result.update(locale=None, versions={}, sources=[origin])
-        locations = {}
-        for number, clip in media(stream, origin, client.stack):
-            locations.setdefault(number, []).append(clip)
-        if not locations:
-            raise ValueError(f"文件中没有可列出的媒体 {path}")
-        return dict(sorted(locations.items())), ()
-
     grouped = options.all_skins or len(options.skin_ids) > 1
     if options.champion and (
         options.skins
