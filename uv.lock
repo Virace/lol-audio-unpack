@@ -29,7 +29,7 @@ reference = [{ name = "lxml", specifier = ">=6.2.1" }]
 [[package]]
 name = "lol-audio-unpack"
 version = "4.0.0.dev0"
-source = { virtual = "." }
+source = { editable = "." }
 dependencies = [
     { name = "league-tools" },
     { name = "pyvgmstream" },

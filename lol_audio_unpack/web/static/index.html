@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LoL Audio Unpack · 声音工作台</title>
+  <link rel="stylesheet" href="./base.css">
+  <link rel="stylesheet" href="./workbench.css">
+  <link rel="stylesheet" href="./player.css">
+  <link rel="stylesheet" href="./batch.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body class="page-root">
+  <header class="topbar">
+    <div class="tb-group">
+      <svg width="25" height="25" viewBox="0 0 26 26" fill="none" stroke="var(--primary)" stroke-linecap="round" stroke-width="2.6" aria-hidden="true">
+        <path d="M3 11v4m5-9v14m5-17v20m5-15v10m5-7v4"/>
+      </svg>
+      <b class="brand">LoL Audio Unpack</b>
+      <nav class="seg" aria-label="工作模式">
+        <button id="find-tab" class="active">找声音</button>
+        <button id="batch-tab">批量处理</button>
+      </nav>
+    </div>
+    <div class="tb-group">
+      <button class="src-btn" id="task" hidden></button>
+      <button class="src-btn" id="source"><span class="dot"></span><span id="source-label">游戏客户端</span> ▾</button>
+      <button class="btn btn-ghost btn-sm" id="guide">帮助</button>
+      <button class="btn btn-sec btn-sm" id="settings">
+        <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4m6 0h8M3 17h8m6 0h4"/><circle cx="10" cy="7" r="3"/><circle cx="14" cy="17" r="3"/></svg>设置
+      </button>
+    </div>
+  </header>
+  <div id="offline" class="disconnect-bar" hidden>本机服务未连接，请检查启动窗口。<button id="reconnect">重新连接</button></div>
+  <main id="find" class="tri-layout" hidden>
+    <aside class="col col-left">
+      <div class="cat-tabs" id="categories"></div>
+      <div class="left-search-box">
+        <input class="input" id="roster-search" type="search" placeholder="中文、拼音简写、内部名或媒体 ID" aria-label="搜索目录">
+        <button class="id-hit" id="locate" hidden></button>
+        <div id="recent" class="recent-strip"></div>
+      </div>
+      <div class="roster-wrap">
+        <div class="roster-scroll" id="roster"></div>
+        <div class="az-rail" id="alphabet"></div>
+      </div>
+    </aside>
+    <section class="col col-mid">
+      <div class="mid-hero-hd">
+        <div class="hero-row">
+          <div class="hero-id" id="hero"></div>
+          <div class="seg" id="views"></div>
+        </div>
+        <div class="filter-bar">
+          <input class="input" type="search" id="search" placeholder="搜技能、动作、原始事件或媒体 ID" aria-label="搜索当前对象">
+          <div class="seg" id="types"></div>
+        </div>
+        <div id="families" class="filter-bar" role="group" aria-label="事件大类" hidden></div>
+        <div id="tags" class="filter-bar" role="group" aria-label="事件分类" hidden></div>
+        <div id="refine" class="filter-bar" hidden></div>
+      </div>
+      <div id="result-summary"></div>
+      <div id="selection-bar" class="line space">
+        <label class="line"><input type="checkbox" id="select-results"><span id="select-label">全选筛选结果</span></label>
+        <div class="line">
+          <label class="line"><input id="chosen-only" type="checkbox" disabled>仅看已选</label>
+          <button class="btn btn-ghost btn-xs" data-action="clear" disabled>清空全部</button>
+          <button class="btn btn-ghost btn-xs" data-action="undo" disabled>撤销</button>
+        </div>
+      </div>
+      <div id="results" class="mid-scroll"></div>
+    </section>
+    <aside class="col col-right" id="inspector">
+      <div class="right-hd"><b>当前试听</b><span id="position" class="muted"></span></div>
+      <div class="right-scroll">
+        <div id="player"></div>
+        <div id="details"></div>
+      </div>
+      <div class="right-foot" id="actions"></div>
+    </aside>
+  </main>
+  <main id="batch" class="app-area" hidden></main>
+  <div id="welcome" class="onboard-wrap" hidden>
+    <div class="onboard-card"><h2>连接英雄联盟客户端</h2><p>确认客户端、音频语言和输出目录后即可开始。</p>
+      <button class="btn btn-primary" id="choose">设置客户端</button>
+    </div>
+  </div>
+  <dialog id="dialog"></dialog>
+  <div id="notice" role="status" class="toast" hidden></div>
+</body>
+</html>

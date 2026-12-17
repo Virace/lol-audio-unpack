@@ -1,0 +1,105 @@
+export const $ = id => document.getElementById(id);
+export function esc(value) {
+  return String(value ?? '').replace(/[&<>"']/g, ch =>
+    ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'})[ch]);
+}
+
+let noticeTimer;
+export function toast(text, folder) {
+  const el = $('notice');
+  el.textContent = text;
+  if (folder) {
+    const open=document.createElement("button");
+    open.textContent="打开所在文件夹";
+    open.onclick=folder;
+    el.append(open);
+  }
+  el.hidden = false;
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => el.hidden = true, 4200);
+}
+
+export async function api(route, data={}, signal) {
+  let response;
+  try {
+    response = await fetch('/api/' + route, {
+      method: 'POST', signal, body: JSON.stringify(data),
+      headers: {'Content-Type':'application/json', 'X-Workbench':'1'}
+    });
+    $('offline').hidden = true;
+  } catch (err) {
+    if (err.name === 'AbortError') throw err;
+    $('offline').hidden = false;
+    throw new Error('无法联系本机服务');
+  }
+  if (!response.ok) {
+    const detail = await response.json().catch(() => ({}));
+    throw new Error(detail.error || '本机服务无法完成请求');
+  }
+  if (route === 'portrait' || route === 'item-icon') return response.blob();
+  return response.json();
+}
+
+export function modal(title, body, footer='') {
+  const dialog = $('dialog');
+  dialog.innerHTML = `<header class="modal-hd"><b>${esc(title)}</b>
+    <button class="btn btn-ghost btn-sm" aria-label="关闭" id="close">✕</button></header>
+    <section class="modal-body">${body}</section><div class="error" role="alert" id="problem" hidden></div>
+    ${footer ? `<footer class="modal-ft">${footer}</footer>` : ''}`;
+  $('close').onclick = () => dialog.close();
+  if (!dialog.open) dialog.showModal();
+  return dialog;
+}
+
+export function problem(error) {
+  if (!$('dialog').open) return toast(error.message);
+  $('problem').textContent = error.message;
+  $('problem').hidden = false;
+}
+
+export function field(label, id, value, hint='') {
+  return `<label class="field" for="${id}">${label}
+    <span class="line"><input id="${id}" class="input" placeholder="${esc(hint)}" value="${esc(value)}">
+    <button class="btn btn-sec" data-pick="${id}">浏览…</button></span></label>`;
+}
+
+let currentScope;
+const images = new Map();
+export function setPortraitSource(source) {
+  images.forEach(p => p.then(url => { if (url) URL.revokeObjectURL(url); }));
+  images.clear();
+  currentScope = source.scope;
+}
+
+export function avatar(entry, size=28) {
+  const photo = ((entry.group === 'champion' && entry.number) || entry.icon);
+  const symbol = entry.group === 'map' ? entry.number : entry.name?.[0];
+  const portrait = entry.group==='item' ? 'item:'+entry.number : entry.id;
+  return `<span class="av" style="width:${size}px;height:${size}px" ${photo ? `data-portrait="${esc(portrait)}"` : ''}>${esc(symbol)}</span>`;
+}
+
+// 仅请求进入视口的头像。离线库不借其他客户端的资料。
+const portraits = new IntersectionObserver(entries => {
+  for (const {target, isIntersecting} of entries) {
+    if (!isIntersecting) continue;
+    portraits.unobserve(target);
+    const champion = target.dataset.portrait;
+    if (!images.has(champion)) {
+      const item = champion.startsWith('item:');
+      images.set(champion, (item ? api('item-icon',{...currentScope,id:Number(champion.slice(5))}) :
+        api('portrait', {...currentScope,champion}))
+        .then(blob => URL.createObjectURL(blob)).catch(() => null));
+    }
+    images.get(champion).then(url => {
+      if (!url || !target.isConnected) return;
+      const img = new Image();
+      img.alt = '';
+      img.src = url;
+      target.replaceChildren(img);
+    });
+  }
+});
+export function observePortraits() {
+  portraits.disconnect();
+  for (const el of document.querySelectorAll('[data-portrait]:not(:has(img))')) portraits.observe(el);
+}

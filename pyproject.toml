@@ -10,6 +10,17 @@ dependencies = [
     "pyvgmstream>=0.1.1",
 ]
 
+[project.scripts]
+lau = "lol_audio_unpack.__main__:main"
+lau-web = "lol_audio_unpack.web.__main__:main"
+
+[build-system]
+requires = ["uv_build>=0.13,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-root = ""
+
 # 联调期间，已发布的同号包缺少当前接口。两库发布后再更新下限并移除此覆盖。
 [tool.uv.sources]
 league-tools = { path = "../league-tools" }

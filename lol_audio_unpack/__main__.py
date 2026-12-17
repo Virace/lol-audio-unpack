@@ -7,7 +7,10 @@ from pathlib import Path
 
 
 def argument_parser():
-    parser = argparse.ArgumentParser(description="从本地客户端查找英雄和地图音频")
+    parser = argparse.ArgumentParser(
+        prog=None if __name__ == "__main__" else "lau",
+        description="从本地客户端查找英雄和地图音频",
+    )
     parser.add_argument(
         "client", type=Path, help="英雄联盟客户端目录，离线恢复时传入已保存的库目录"
     )

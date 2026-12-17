@@ -1,0 +1,110 @@
+.batch .roster-scroll { padding: 10px; }
+.batch .roster-item { min-height: 34px; }
+.batch .batch-line,
+.batch .b-row label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.batch .batch-line { flex-wrap: wrap; }
+.batch .b-row label {
+  min-width: 0;
+  flex: 1;
+  cursor: pointer;
+  gap: 9px;
+}
+.batch .b-row label > * { flex-shrink: 0; }
+.batch .b-row label > .batch-hint,
+.batch .b-row label > b {
+  flex-shrink: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.batch .b-row label > .batch-hint { color: var(--text-3); }
+.batch input { accent-color: var(--primary); }
+.batch .input { width: 100%; min-width: 0; }
+.batch .batch-line > .input { width: 0; flex: 1; }
+.batch .batch-line > [data-field="search"] { min-width: 140px; height: 28px; font-size: 12px; }
+.batch .batch-label,
+.batch-results .batch-hint,
+.batch .batch-hint {
+  color: var(--text-2);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+.batch .batch-label { padding: 9px 6px 6px; font-weight: 600; }
+.batch .right-hd .batch-hint { text-align: right; max-width: 68%; }
+.batch button:disabled,
+.batch-results button:disabled { opacity: .5; cursor: not-allowed; }
+.batch .pop-row {
+  margin: 6px 0;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.batch .pop-row.active { background: var(--active-bg); border-color: var(--primary); }
+.batch .pop-row:hover { border-color: var(--border-strong); }
+.batch .pop-row.active:hover { border-color: var(--primary); }
+#batch-baselines { margin-top: 12px; }
+#batch-baselines > .batch-hint { margin: 8px 4px; }
+#batch-options, .batch-diff { display: grid; gap: 10px; font-size: 12px; }
+#batch-options .info-card { margin: 0; }
+#batch-options .info-card .batch-label { padding-left: 0; }
+#batch-options .info-card > .input, #batch-options .info-card > .batch-hint { margin-top: 8px; }
+#batch-options .batch-line > .fchip { padding: 0 7px; }
+.batch-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.batch-actions .fchip { height: 30px; flex: 1; }
+.batch-paste { width: 100%; margin-top: 6px; }
+.batch-option:not([hidden]) { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+#batch-lobby { margin-top: 10px; }
+.batch select.input { width: auto; height: 28px; }
+#batch-go { height: 36px; }
+#batch-task { margin-top: 14px; }
+#batch-task > .info-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-size: 12px;
+}
+.batch progress { width: 100%; height: 8px; accent-color: var(--primary); }
+.batch-error { color: var(--err); font-size: 12px; overflow-wrap: anywhere; }
+.batch-diff { border-top: 1px solid var(--border); margin-top: 4px; padding-top: 10px; }
+.batch dialog,
+.batch-results {
+  max-height: 82vh;
+  padding: 0;
+  background: var(--bg-main);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+}
+.batch dialog::backdrop,
+.batch-results::backdrop { background: rgba(9,11,15,.56); }
+.batch-skins { width: min(420px, 90vw); }
+.batch-skins .modal-body { font-size: 13px; max-height: 60vh; }
+.batch-skins textarea.input { min-height: 88px; resize: vertical; }
+.batch-skins [data-review] { white-space: pre-line; }
+.batch-targets {
+  max-height: 26vh;
+  overflow-y: auto;
+  background: var(--bg-rail);
+  border-radius: 6px;
+  padding: 7px 10px;
+  line-height: 1.7;
+}
+.batch-skins .batch-line { padding: 12px 16px 6px; }
+.batch-results { width: min(760px, 90vw); font-size: 13px; }
+.batch-results .modal-hd { gap: 12px; }
+.batch-results .modal-hd b { flex: 1; }
+.batch-results .modal-body { display: block; max-height: 70vh; overflow-wrap: anywhere; }
+.batch-results details { margin-top: 8px; }
+.batch-results details summary { cursor: pointer; }
+.batch-results details[open] > summary { margin-bottom: 8px; color: var(--primary); }
+.batch-pages { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; margin-top: 8px; }
+.batch-pages:empty { display: none; }
+.batch-records { max-height: 38vh; overflow-y: auto; }
+.batch-records details { padding-bottom: 7px; border-bottom: 1px solid var(--border); font-size: 12px; }
+.batch-records pre { white-space: pre-wrap; background: var(--bg-rail); padding: 8px; }
