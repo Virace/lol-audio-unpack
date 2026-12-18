@@ -252,6 +252,9 @@ body:not(.theme-light) .mid-hero-hd {
   border-left: 1px solid var(--border);
   font-size: 12px;
 }
+#result-summary [data-action='all-music'] {
+  color: var(--primary);
+}
 #chosen-only {
   margin-left: auto;
   color: var(--primary);

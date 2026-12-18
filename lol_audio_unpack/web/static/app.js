@@ -2,7 +2,7 @@ import { appearance } from './Studio.tsx';
 import { $, api, esc, field, modal, observePortraits, problem, setPortraitSource, toast } from './common.js';
 import { chooseClient, migrationView, outputField, watchOutput } from './setup.js';
 import { setupDevices } from './devices.js';
-import { mountBatch, updateTask, resultInfo, addTarget, showReport } from './batch.js';
+import { mountBatch, leaveBatch, updateTask, resultInfo, addTarget, showReport } from './batch.js';
 import { mountFind, showFavorites } from './find.js';
 import { settings, loadSettings, persist } from './preferences.js';
 import { setFavorites, archiveFavorites, refreshLibrary } from './favorites.js';
@@ -48,6 +48,7 @@ function switchMode(next) {
   if (!ctx.source && (next!=='favorites' || !profileDirectory || boot.outputError)) return choose();
   const previous=mode;
   mode = next;
+  if (previous==='batch' && next!=='batch') leaveBatch();
   $('source').hidden = mode === 'favorites';
   $('welcome').hidden = true;
   $('find').hidden = mode === 'batch';
@@ -122,7 +123,10 @@ function bindFormat(change=()=>{}) {
 }
 function exportOptions() {
   return {format:$('format').value,sample_format:$('sampling').value,
-    group_type:$('group_type').checked,group_event:$('group_event').checked,hardlink:$('format').value!=='wav' && $('hardlink').checked};
+    group_type:$('group_type').checked,group_event:$('group_event').checked,hardlink:$('hardlink').checked};
+}
+function deliveryOptions(options) {
+  return {...options,hardlink:options.format!=='wav' && options.hardlink};
 }
 
 async function preferences(page='general') {
@@ -208,7 +212,7 @@ function deliver(tracks, format, picked=false, favorites=false) {
     ${single?`<label class="field" for="filename">文件名（可选）<input class="input" id="filename" placeholder="可写一句台词或备注"></label>`:''}
     <small id="export-path" class="mono"></small>
     ${tracks.some(t=>!t.scope.library) ? `<small class="export-library">原件同时保留在本地媒体库<span class="mono">${esc(settings.library)}</span></small>` : ''}
-    <details><summary id="advanced">高级设置</summary>${deliveryFields(format,true)}</details>`,
+    <details><summary id="advanced">高级设置</summary>${deliveryFields(format,true)}<small>提交导出后记住以上设置，另存目录仅本次使用。</small></details>`,
     '<button class="btn btn-sec" id="back">取消</button><button class="btn btn-primary" id="send">导出</button>');
   const button=$('send');
   const path=$('export-path');
@@ -232,7 +236,7 @@ function deliver(tracks, format, picked=false, favorites=false) {
     path.textContent=folder+'\n'+(name||first.stem)+suffix+more;
   }
   async function preview() {
-    const options=exportOptions();
+    const options=deliveryOptions(exportOptions());
     const request=++serial;
     $('advanced').textContent='高级设置 · '+formats[options.format]+(options.hardlink?' · 硬链接':'');
     if (!single) return display();
@@ -259,10 +263,12 @@ function deliver(tracks, format, picked=false, favorites=false) {
   preview();
   $('back').onclick = () => dialog.close();
   button.onclick = async () => {
-    const options = {...exportOptions(),filename:$('filename')?.value.trim(),organized:$('default-output').checked};
+    const preferences = exportOptions();
+    const options = {...deliveryOptions(preferences),filename:$('filename')?.value.trim(),organized:$('default-output').checked};
     button.disabled = true;
     try {
       await start({kind:'selection',action:'export',label:'导出 '+formats[options.format]+' · '+items.length+' 条',items,output:destination(),...options});
+      persist(preferences);
       if (button.isConnected) dialog.close();
     } catch (err) { problem(err); }
     finally { button.disabled=false; }
@@ -346,7 +352,7 @@ function taskInfo() {
       </div>`).join('')}</div>`,
     `<button class="btn btn-ghost" id="task-log">任务记录</button>
     ${work ? '<button class="btn btn-sec" id="abort">取消任务</button>' :
-      status !== 'ok' ? '<button class="btn btn-sec" id="retry">按原选择重试</button>' : ''}
+      !['ok','skipped'].includes(status) ? '<button class="btn btn-sec" id="retry">按原选择重试</button>' : ''}
     ${ctx.task.retryable ? '<button class="btn btn-sec" id="retry-failed">仅重试失败项</button>' : ''}
     ${rows.length ? '<button class="btn btn-sec" id="report">完整报告</button>' : ''}
     ${result?.output ? '<button class="btn btn-sec" id="folder">打开所在文件夹</button>' : ''}
@@ -364,12 +370,12 @@ function taskInfo() {
 
 $('choose').onclick = $('source').onclick = choose;
 $('guide').onclick = () => modal('找声音与导出',`
-  <div><b>找声音</b><p>滚动英雄名单或靠近名单右缘，点浮出的首字母跳转。悬停大类或点击旁边的箭头展开筛选，例如“互动 → 对话”。使用列表右侧的目录跳转。也能直接搜“初遇 亚索”“对话 基兰”“大招”或原始事件名。关联对象有多个时选任意一个即可。没识别的可在“其他”里找。用 id:238018645 可搜指定音频。</p></div>
+  <div><b>找声音</b><p>滚动英雄名单或靠近名单右缘，点浮出的首字母跳转。悬停大类或点击旁边的箭头展开筛选，例如“互动 → 对话”。选“音乐”后，点结果数旁的“查看全部”可听到未关联事件的音乐。使用列表右侧的目录跳转。也能直接搜“初遇 亚索”“对话 基兰”“大招”或原始事件名。关联对象有多个时选任意一个即可。没识别的可在“其他”里找。用 id:238018645 可搜指定音频。</p></div>
   <div><b>试听与收藏</b><p>点声音试听，用 ↑ ↓ 切换，空格暂停或继续。播放器可切换播放顺序，在设置中可开启 A/B 区间循环。点爱心保存原件并加入“我的收藏”。取消收藏仍保留原件。</p></div>
   <div><b>本地媒体库</b><p>按游戏版本和语言找回已保存的声音。游戏更新或卸载后仍可试听和导出。相同原件只存一份。默认浏览、试听不入库，可在“设置 → 存储与导出”分别开启自动保存。</p></div>
   <div><b>普通与经典</b><p>同一款皮肤只列一次。点“展开模式”查看两种模式的不同声音，也可以切换模式或输入完整皮肤 ID 单独选择。批量勾选整位英雄会包含经典模式。只想取当前列表时，用“全选结果”。“＋ 批量”带入所选皮肤，包含共用声音，无需另选原皮。</p></div>
-  <div><b>批量处理</b><p>批量入库和音频导出默认包含英雄的选人音频。只想要独有声音，可勾选“仅取独有音频”。同一英雄的相同原件默认只导出一份，需要保留不同来源时可在高级设置中分别导出。事件检查只读。</p></div>
-  <div><b>导出</b><p>右下角默认导出当前声音，有勾选时只导出清单内的声音。也可右键任意声音，选择“导出此条”，不影响已有勾选。媒体库和找声音各自保留选择。另存只更改本次文件的去向，从游戏导出的原件仍保留在媒体库。</p></div>
+  <div><b>批量处理</b><p>选“音乐”后，中栏自动列出有音乐的英雄和皮肤，以及地图和公共资源。切换音频内容会保留原来的勾选。批量入库和音频导出默认包含相应的选人音频，可勾选“仅取独有音频”。同一英雄的相同原件默认只导出一份，可在高级设置中按来源分别导出。事件检查只读。</p></div>
+  <div><b>导出</b><p>右下角默认导出当前声音，有勾选时只导出清单内的声音。也可右键选择“导出此条”，不影响已有勾选。媒体库和找声音各自保留选择。默认按音频类型分目录。批量高级设置自动保存，导出弹窗在提交后记住设置。另存只更改本次文件的去向，从游戏导出的原件仍保留在媒体库。</p></div>
   <div><b>节省空间</b><p>高级设置里的硬链接只适用于同一卷上的原始音频。两个文件名共用一份数据，删除导出文件不影响原件，原地修改会同时改动原件。用于剪辑时建议保持关闭。</p></div>`);
 $('settings').onclick = () => preferences(mode==='favorites' ? 'delivery' : 'general');
 $('find-tab').onclick = () => switchMode('find');

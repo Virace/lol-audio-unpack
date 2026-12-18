@@ -538,6 +538,9 @@ async function enter(entry, number, keep=false, mediaId='', lobby=false, reloadi
   } else present();
 }
 
+// 原始分类按事件过滤，会漏掉没有事件映射的音乐。预览数量与点击后的媒体范围保持一致。
+const musicView = {view:'media', type:'MUS', raw:''};
+
 function refresh() {
   const m = model;
   const before = m.filters;
@@ -567,8 +570,12 @@ function refresh() {
   m.available = [...available.values()];
   $('warning').hidden=!m.warning;
   $('warning').textContent=m.warning||'';
+  const music = m.type==='MUS' || (m.type==='ALL' && (m.group==='音乐' || /_MUS$/i.test(m.raw)));
+  const musicCount = music && !m.busy && !m.q.trim() && (m.view==='events' || m.raw)
+    ? groups({...m,...musicView}).reduce((n,g)=>n+g.list.length,0) : 0;
   $('result-summary').innerHTML = (m.view==='events'?list.length+' 个事件 · ':'')+
     count+(m.mixed?' 份音频':' 个媒体位置')+(hidden?' · 已隐藏 '+hidden+' 条共享':'')+
+    (musicCount>count?` <button class="btn btn-ghost btn-xs" data-action="all-music">查看全部 ${musicCount} ${m.mixed?'份音乐':'个音乐位置'} ›</button>`:'')+
     (m.busy?'<span id="media-loading" aria-label="正在关联事件"></span>':'');
   renderSelection();
   m.parameters.reset();
@@ -956,6 +963,9 @@ $('find').onclick = event => {
   } else if (d.action==='export') {
     if (chosen.size) ctx.deliver([...chosen.values()],ctx.settings.format,true);
     else if (focused()) exportOne(focused());
+  } else if (d.action==='all-music') {
+    Object.assign(model,musicView);
+    refresh();
   } else if (d.action==='reveal') {
     model.hideShared = false;
     refresh();

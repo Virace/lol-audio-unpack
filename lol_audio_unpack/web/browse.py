@@ -7,6 +7,7 @@ from pathlib import Path
 
 from ..app import Request, automatic
 from ..app.collection import link_events
+from ..app.layout import media_kind
 from ..app.library import Objects, encode, fingerprint
 from ..app.run import prepare
 from ..lookup import ranges
@@ -18,7 +19,6 @@ from ..lookup.ownership import read_units, skin_path
 from ..lookup.query import discover, query, select
 from ..lookup.resources import Client, identity
 from . import cache
-from .batch import media_kind
 from .interactions import annotate
 from .sharing import ordinary_matches, shared_skins
 
@@ -45,11 +45,11 @@ def _request(scope):
     )
 
 
-def _stamp(args, evidence=None):
+def _stamp(args, evidence=None, *, hero=None):
     with ExitStack() as stack:
         inputs = _Inputs(stack)
         if args.champion or args.map is not None:
-            result = {}
+            result = {"champion": hero} if hero else {}
             discover(args, inputs, result)
             if args.champion:
                 for path in asset_paths(args.client.resolve(), args.locale):

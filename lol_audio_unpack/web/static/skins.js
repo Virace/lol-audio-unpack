@@ -105,7 +105,7 @@ function skinRows(groups,mode,query,only,collapse,expanded) {
   return rows;
 }
 
-function rowMarkup({id,items,modeRow,child,fold,open,split,link,hint},index,initial) {
+function rowMarkup({id,items,modeRow,child,fold,open,split,link,hint},index,initial,music) {
   const s = items[0];
   const title = modeRow ? modeName(s) : nameOf(s);
   const details = [];
@@ -116,7 +116,7 @@ function rowMarkup({id,items,modeRow,child,fold,open,split,link,hint},index,init
     else if (s.unique!=null && s.unique<s.positions) details.push((s.positions-s.unique)+' 个与普通版各款共用');
   }
   const note = hint || details.join(' · ');
-  const labels = split ? `<span class="badge b-CTRL">${link.same===false?'模式差异':'待核实'}</span>` :
+  const labels = music ? '' : split ? `<span class="badge b-CTRL">${link.same===false?'模式差异':'待核实'}</span>` :
     s.shared!=null ? `<span class="badge b-CTRL">与${s.shared?'主款':'原皮'}共用</span>` :
     (s.skin || s.classic || s.special) ? badges(s.types) : '';
   const active = items.some(v=>initial.has(v.id));
@@ -153,10 +153,15 @@ export function chooseFamily({scope,classic,selected,signal},apply,batch=false) 
   });
 }
 
-async function choose({selected,signal,batch,apply,classic,load}) {
-  const dialog = modal('选择皮肤及炫彩',
+// 只有命中的皮肤可以选择，不为音乐列表再次查询整套语音、音效和共享关系。
+export function chooseMusic({ordinary,classic,selected,signal},apply) {
+  return choose({selected,signal,apply,batch:true,music:true,load:()=>({ordinary,classic})});
+}
+
+async function choose({selected,signal,batch,apply,classic,load,music=false}) {
+  const dialog = modal(music?'选择有音乐的皮肤':'选择皮肤及炫彩',
     `<input class="input" type="search" placeholder="皮肤名、序号或完整 ID" id="skin-search">
-     <div class="line wrap">
+     <div class="line wrap" ${music?'hidden':''}>
        ${classic?'<select id="skin-mode" class="input" aria-label="筛选模式" disabled></select>':''}
        <label class="line"><input id="independent-only" type="checkbox" disabled>仅显示有独立音频的皮肤</label>
        <label class="line" hidden id="shared-option"><input id="collapse-skins" type="checkbox" checked>收起重复款式</label>
@@ -200,7 +205,7 @@ async function choose({selected,signal,batch,apply,classic,load}) {
   const collapse = $('collapse-skins');
   const only = $('independent-only');
   only.disabled = !family.ordinary.sharing?.independent;
-  if (!family.ordinary.sharing) dialog.querySelector('footer small').textContent = '独立音频未核实，已列出所有款式';
+  if (!music && !family.ordinary.sharing) dialog.querySelector('footer small').textContent = '独立音频未核实，已列出所有款式';
   const shared = variants.some(s=>s.shared!=null);
   if (picks.size<variants.length) {
     for (const g of groups) {
@@ -213,6 +218,11 @@ async function choose({selected,signal,batch,apply,classic,load}) {
   }
   function commit(ids) {
     if (!valid() || !ids.size) return;
+    // 音乐列表只展示一部分皮肤。原样应用时保留其他类型下的完整选择。
+    if (music && ids === picks && ids.size === initial.size && [...ids].every(id=>initial.has(id))) {
+      dialog.close();
+      return;
+    }
     const result = new Map();
     for (const side of [family.ordinary,family.classic].filter(Boolean)) {
       const numbers = side.skins.filter(s=>ids.has(s.id ?? s.skin)).map(s=>s.skin);
@@ -250,7 +260,7 @@ async function choose({selected,signal,batch,apply,classic,load}) {
     $('shared-option').hidden = only.checked || !shared;
     rows = skinRows(groups,mode?.value,filter.value.trim().toLowerCase(),only.checked,collapse.checked,expanded);
     visible = new Set(rows.flatMap(r=>r.items.map(s=>s.id)));
-    list.innerHTML = rows.map((row,i)=>rowMarkup(row,i,initial)).join('') || '无匹配皮肤';
+    list.innerHTML = rows.map((row,i)=>rowMarkup(row,i,initial,music)).join('') || '无匹配皮肤';
     update();
   };
   filter.oninput = collapse.onchange = only.onchange = () => {

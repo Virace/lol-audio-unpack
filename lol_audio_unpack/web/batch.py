@@ -12,11 +12,15 @@ from ..app.library import directory
 from ..app.report import compact, failure, ticker, totals
 from ..app.run import execute as execute_target
 from ..app.run import prepare
+from ..app.tasks import request as target_request
 from ..app.tasks import run_targets
-from ..lookup.catalog import is_special_alias
+from ..lookup.catalog import Catalog, is_special_alias
 from ..lookup.exclusive import exclusive_pairs
-from ..lookup.query import query, select
-from ..lookup.resources import Client
+from ..lookup.ownership import parse_units, skin_path
+from ..lookup.query import discover, query, select
+from ..lookup.resources import Client, find_media
+from . import cache
+from .browse import _stamp
 
 
 def _archive(args, client, row, pairs, relations, progress):
@@ -104,6 +108,82 @@ def _shared_lobby(client, clip, prime_id):
     return clip.read() == data
 
 
+def _resolve(
+    args,
+    client,
+    row,
+    catalog,
+    kind,
+    unique_only,
+    *,
+    keys=None,
+    retry_files=None,
+    statistics=False,
+):
+    """按本次任务的类型和独有条件筛选实际交付位置。"""
+    if args.offline:
+        locations, relations = offline(args, row), None
+    else:
+        locations, relations = query(args, client, row, catalog)
+    if row.get("unresolved") and not args.offline:
+        raise ValueError("来源不完整，无法确认所选媒体")
+    client.check()
+    if statistics or unique_only:
+        row.update(
+            ids=len(locations),
+            multiple_sources=sum(
+                len(clips) > 1 and not all(c.location.get("lobby") for c in clips)
+                for clips in locations.values()
+            ),
+            query_wad_bytes=client.bytes_read,
+        )
+    if retry_files is not None:
+        failed = {(n, source) for n, source, _ in retry_files}
+        if keys is not None and not failed <= keys:
+            raise ValueError("失败文件不在原选择范围内")
+        keys = failed
+    if keys is not None:
+        if not keys:
+            raise ValueError("请先选择要处理的媒体位置")
+        pairs = [(n, select(locations, n, source)) for n, source in sorted(keys)]
+        if kind and any(media_kind(clip.location) != kind for _, clip in pairs):
+            raise ValueError("失败项的音频分类已变化，请重新选择")
+    else:
+        pairs = [
+            (n, clip)
+            for n, clips in locations.items()
+            for clip in clips
+            if not kind or media_kind(clip.location) == kind
+        ]
+    if unique_only and args.champion:
+        before = len(pairs)
+        prime = row.get("champion", {}).get("prime_id")
+        pairs = [
+            (n, clip)
+            for n, clip in exclusive_pairs(args, client, row, pairs, catalog)
+            if not _shared_lobby(client, clip, prime)
+        ]
+        client.check()
+        row["shared_positions"] = before - len(pairs)
+        if keys and row["shared_positions"]:
+            raise ValueError("失败项已不属于独有音频范围，请重新核对")
+    row["positions"] = len(pairs)
+    if args.lobby or row.get("scope", {}).get("lobby"):
+        row["lobby_positions"] = sum("lobby" in c.location for _, c in pairs)
+    if not pairs:
+        reason = (
+            "所选范围全部共用，没有独有音频"
+            if row.get("shared_positions")
+            else "没有匹配的音频类型"
+        )
+        row.update(status="skipped", reason=reason, wad_bytes=client.bytes_read)
+        if row.get("lobby_missing"):
+            row.update(status="partial", reason="缺少选人音频，未能取得匹配内容")
+        elif row.get("ownership_issues"):
+            row.update(status="partial", reason="媒体归属未能完整核实")
+    return locations, relations, pairs
+
+
 def _deliver(
     args,
     row,
@@ -121,64 +201,18 @@ def _deliver(
 ):
     with ExitStack() as stack:
         client = Client(stack)
-        if args.offline:
-            locations, relations = offline(args, row), None
-        else:
-            locations, relations = query(args, client, row, catalog)
-        if row.get("unresolved") and not args.offline:
-            raise ValueError("来源不完整，无法确认所选媒体")
-        client.check()
-        if merged is not None or unique_only:
-            row.update(
-                ids=len(locations),
-                multiple_sources=sum(
-                    len(clips) > 1 and not all(c.location.get("lobby") for c in clips)
-                    for clips in locations.values()
-                ),
-                query_wad_bytes=client.bytes_read,
-            )
-        if retry_files is not None:
-            failed = {(n, source) for n, source, _ in retry_files}
-            if keys is not None and not failed <= keys:
-                raise ValueError("失败文件不在原选择范围内")
-            keys = failed
-        if keys is not None:
-            if not keys:
-                raise ValueError("请先选择要处理的媒体位置")
-            pairs = [(n, select(locations, n, source)) for n, source in sorted(keys)]
-            if kind and any(media_kind(clip.location) != kind for _, clip in pairs):
-                raise ValueError("失败项的音频分类已变化，请重新选择")
-        else:
-            pairs = [
-                (n, clip)
-                for n, clips in locations.items()
-                for clip in clips
-                if not kind or media_kind(clip.location) == kind
-            ]
-        if unique_only and args.champion:
-            before = len(pairs)
-            prime = row.get("champion", {}).get("prime_id")
-            pairs = [
-                (n, clip)
-                for n, clip in exclusive_pairs(args, client, row, pairs, catalog)
-                if not _shared_lobby(client, clip, prime)
-            ]
-            client.check()
-            row["shared_positions"] = before - len(pairs)
-            if keys and row["shared_positions"]:
-                raise ValueError("失败项已不属于独有音频范围，请重新核对")
-        row["positions"] = len(pairs)
-        if args.lobby or row.get("scope", {}).get("lobby"):
-            row["lobby_positions"] = sum("lobby" in c.location for _, c in pairs)
+        locations, relations, pairs = _resolve(
+            args,
+            client,
+            row,
+            catalog,
+            kind,
+            unique_only,
+            keys=keys,
+            retry_files=retry_files,
+            statistics=merged is not None,
+        )
         if not pairs:
-            reason = (
-                "所选范围全部共用，没有独有音频"
-                if row.get("shared_positions")
-                else "没有匹配的音频类型"
-            )
-            row.update(status="skipped", reason=reason, wad_bytes=client.bytes_read)
-            if row.get("lobby_missing"):
-                row.update(status="partial", reason="缺少选人音频，未能取得匹配内容")
             return
         if archive:
             _archive(args, client, row, pairs, relations, progress)
@@ -197,7 +231,12 @@ def _deliver(
                 prime=prime_hero,
             )
         row["wad_bytes"] = client.bytes_read
-        if row.get("lobby_missing") and row["status"] == "ok" and not keys:
+        if (
+            row.get("lobby_missing")
+            and row["status"] == "ok"
+            and not keys
+            and retry_files is None
+        ):
             row["status"] = "partial"
 
 
@@ -265,20 +304,108 @@ def _path(value):
     return path
 
 
-def execute(payload, on_progress, capture=None, *, merge_history=None):
-    """同一客户端范围可保存原件、导出文件或只读检查事件。"""
-    action = payload["action"]
+def _scope(payload):
     scope = payload["scope"]
     groups = _groups(payload["targets"])
     client = _path(scope["client"])
     if scope.get("offline") or not client.is_dir() or not scope.get("locale"):
         raise ValueError("批量处理仅支持英雄联盟客户端目录")
-    args = Request(
-        client=client,
-        locale=scope.get("locale"),
-        summary=action == "export",
+    args = Request(client=client, locale=scope["locale"], media=True)
+    content = payload.get("filter", "all")
+    kind = None
+    if content == "category":
+        args.category = payload["category"].strip()
+        if not args.category:
+            raise ValueError("请填写原始分类")
+        if args.category == "Lobby" and any(n.startswith("map-") for n in groups):
+            raise ValueError("大厅分类不能用于地图")
+    elif content != "all":
+        if payload.get("action") == "audit" or content not in ("VO", "SFX", "MUS"):
+            raise ValueError("当前操作不支持此音频类型")
+        kind = content
+    args.lobby = bool(
+        payload.get("lobby") and any(not n.startswith("map-") for n in groups)
     )
+    return args, groups, kind
+
+
+def _music_skins(options, hero, catalog):
+    """仅对可能引用音乐的皮肤解析声明，再从音乐容器确认实际媒体。"""
+    alias = hero["alias"]
+    key = (_stamp(options, hero=hero), options.locale, alias)
+    cached = cache.music_skins.get(key)
+    if cached is not None:
+        return cached
+
+    skins = catalog.skins(hero)
+    with ExitStack() as stack:
+        client = Client(stack)
+        discover(options, client, {"champion": hero})
+        banks = {}
+        for number in skins:
+            path = skin_path(alias, number)
+            entry = client.unique(path)
+            with entry.open() as stream:
+                data = stream.read()
+            if len(data) != entry.record.size:
+                raise EOFError(f"皮肤声明不完整 {path}")
+            # 当前两种音乐容器名都含 MUS_。原始字节只用于排除，不能据此判定命中。
+            if b"mus_" not in data.lower():
+                continue
+            units = parse_units(data, path)
+            if not units:
+                raise ValueError(f"无法核实皮肤音频声明 {path}")
+            for unit in units:
+                for bank in unit.bank_path:
+                    if media_kind({"path": bank}) == "MUS":
+                        banks.setdefault(bank, set()).add(number)
+
+        locations = {}
+        row = {"sources": []}
+        find_media(client, banks, locations, None, row)
+        if row.get("unresolved"):
+            raise ValueError(row["unresolved"][0])
+        found = {
+            number
+            for clips in locations.values()
+            for clip in clips
+            for number in banks[clip.location["path"]]
+        }
+        client.check()
+    catalog.archives.check()
+    if key[0] != _stamp(options, hero=hero):
+        raise ValueError("查找期间来源已变化，请重试")
+    result = [skins[n].describe() for n in sorted(found)]
+    cache.music_skins.put(key, result)
+    return result
+
+
+def music_skins(payload):
+    """一次返回每个英雄来源含音乐的皮肤，后续切换皮肤只需取交集。"""
+    args, groups, _ = _scope(payload)
+    if any(name.startswith("map-") for name in groups):
+        raise ValueError("只需查找英雄的音乐")
+    result = {}
+    with ExitStack() as stack:
+        client = Client(stack)
+        catalog = Catalog(client, args.client.resolve(), args.locale)
+        for name in groups:
+            try:
+                hero = catalog.find(name)
+                options = target_request(args, hero["alias"], None)
+                result[name] = {"skins": _music_skins(options, hero, catalog)}
+            except Exception as exc:  # noqa: BLE001  缺失或读取失败不能当成无音乐。
+                result[name] = {"error": str(exc)}
+        client.check()
+    return result
+
+
+def execute(payload, on_progress, capture=None, *, merge_history=None):
+    """同一客户端范围可保存原件、导出文件或只读检查事件。"""
+    action = payload["action"]
+    args, groups, kind = _scope(payload)
     if action == "export":
+        args.summary = True
         args.export = directory(_path(payload["output"]))
         args.format = payload["format"]
         args.hardlink = bool(payload.get("hardlink"))
@@ -292,28 +419,14 @@ def execute(payload, on_progress, capture=None, *, merge_history=None):
     elif action != "archive":
         raise ValueError("未知的批量操作")
 
-    content = payload.get("filter", "all")
-    kind = None
-    if content == "category":
-        args.category = payload["category"].strip()
-        if not args.category:
-            raise ValueError("请填写原始分类")
-        if args.category == "Lobby" and any(n.startswith("map-") for n in groups):
-            raise ValueError("大厅分类不能用于地图")
-    elif content != "all":
-        if action == "audit" or content not in ("VO", "SFX", "MUS"):
-            raise ValueError("当前操作不支持此音频类型")
-        kind = content
-
     retries = {item["target"]: item for item in payload.get("retry", [])}
     if retries:
         if not retries.keys() <= groups.keys():
             raise ValueError("失败对象不在本次范围内")
         groups = {name: groups[name] for name in retries}
+        if all(name.startswith("map-") for name in groups):
+            args.lobby = False
 
-    args.lobby = bool(
-        payload.get("lobby") and any(not n.startswith("map-") for n in groups)
-    )
     unique_only = action != "audit" and bool(payload.get("unique_only"))
     merge = action == "export" and not (payload.get("separate") or args.group_event)
     family = None
@@ -335,6 +448,7 @@ def execute(payload, on_progress, capture=None, *, merge_history=None):
         nonlocal family
         retry = retries.get(row["target"], {})
         try:
+            unique = unique_only and bool(options.champion)
             # 同一英雄的两个目标相邻，切到下一位时即可释放本轮的内容摘要。
             combine = merge and options.champion
             prime_hero = None
@@ -377,7 +491,7 @@ def execute(payload, on_progress, capture=None, *, merge_history=None):
                 retry_files=files,
                 keys=keys,
                 archive=action == "archive",
-                unique_only=unique_only and bool(options.champion),
+                unique_only=unique,
                 merged=merged if combine else None,
                 prime_hero=prime_hero,
             )

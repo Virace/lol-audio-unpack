@@ -6,6 +6,7 @@ import sqlite3
 from contextlib import closing, contextmanager
 
 from ..app import paths
+from ..app.layout import media_kind
 from .browse import retain
 
 _FLAGS = {
@@ -14,6 +15,7 @@ _FLAGS = {
     "collapsed",
     "group_type",
     "group_event",
+    "separate",
     "hide_base",
     "recent",
     "region",
@@ -165,6 +167,15 @@ def read():
             json.loads(track)
             for (track,) in db.execute("SELECT track FROM favorites ORDER BY seq DESC")
         ]
+    # 旧收藏可能把英雄的 MUS 容器记成音效。按原始来源修正展示，不改收藏身份和记录。
+    for track in favorites:
+        if (
+            track.get("type") == "SFX"
+            and media_kind({"path": track["source"]}) == "MUS"
+        ):
+            track["type"] = "MUS"
+            if track.get("title") == "音效":
+                track["title"] = "音乐"
     return {"settings": settings, "favorites": favorites}
 
 

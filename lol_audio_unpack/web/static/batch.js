@@ -1,6 +1,8 @@
 import {esc, avatar, observePortraits} from './common.js'
-import {chooseFamily, chooseSkin} from './skins.js'
+import {chooseFamily, chooseMusic, chooseSkin} from './skins.js'
 import {entryMatcher} from './hero-search.js'
+import {batchMusic} from './batch-matches.js'
+import {persist} from './preferences.js'
 import {revealChange, selectChoice, updateSegments} from './interaction.js'
 
 // 等待原生 dialog 的离场过渡，关闭的业务处理仍在 close 事件中立即执行。
@@ -15,7 +17,8 @@ const types = {all: '全部', VO: '语音', SFX: '音效', MUS: '音乐', onlyLo
 const lobbyLabels = {all: '选用语音、禁用语音和选人音效', VO: '选用语音和禁用语音', SFX: '选人音效'}
 const samples = {pcm16: 'PCM 16 位', pcm24: 'PCM 24 位', pcm32: 'PCM 32 位', float: '浮点 32 位', auto: '自动'}
 const formats = {wav: 'WAV', wem: '原始文件', both: '两种格式'}
-let state, ctx, view, task
+const preferences = ['hardlink', 'format', 'sample_format', 'group_type', 'group_event', 'separate']
+let state, ctx, view, task, music, range, noticeTimer
 
 // 头像和计数以英雄为单位，选择和提交始终保留各模式自己的内部名和皮肤序号。
 function groupEntries(entries) {
@@ -30,25 +33,25 @@ function groupEntries(entries) {
 }
 
 const isSelected = id => state.groups.get(id).some(e => state.selected.has(e.id))
-const selectedGroups = () => [...state.groups.values()].filter(([e]) => isSelected(e.id))
 const targetsOf = group => group.filter(e => state.selected.has(e.id)).map(e => ({id: e.id, skins: state.selected.get(e.id)}))
 
 function mountBatch(root, context) {
   ctx = context
+  leaveBatch()
   const key = JSON.stringify([ctx.source.scope, ctx.source.builds, ctx.source.entries.map(e => [e.id, e.prime_alias])])
   if (state?.key !== key) {
     state = {
       key, selected: new Map(), preset: '', tab: 'all', search: '', scroll: 0,
-      action: 'export', filter: 'all', advanced: false, settings: {}, lobby: true, unique_only: false, separate: false
+      action: 'export', filter: 'all', advanced: false, lobby: true, unique_only: false
     }
+  }
+  if (state.source !== ctx.source) {
+    state.source = ctx.source
+    music = batchMusic(ctx.api, ctx.source.scope, () => renderList())
   }
   state.groups = groupEntries(ctx.source.entries)
-  for (const field of ['output', 'hardlink', 'format', 'sample_format', 'group_type', 'group_event']) {
-    if (state.settings[field] !== ctx.settings[field] || state[field] === undefined) {
-      state[field] = ctx.settings[field] ?? ''
-      state.settings[field] = ctx.settings[field]
-    }
-  }
+  if (state.defaultOutput !== ctx.settings.output) state.output = state.defaultOutput = ctx.settings.output
+  for (const field of preferences) state[field] = ctx.settings[field]
   if (!Object.hasOwn(formats, state.format)) state.format = 'wav'
   if (!Object.hasOwn(samples, state.sample_format)) state.sample_format = 'pcm16'
   view = document.createElement('div')
@@ -60,7 +63,7 @@ function mountBatch(root, context) {
       <div class="roster-scroll">
         <div class="batch-label">快速选择</div>
         <div id="batch-presets"></div>
-        ${ctx.source.entries.some(e => e.special) ? '<div class="batch-label">勾选英雄包含普通和经典模式。点头像下的皮肤按钮可单独选择。</div>' : ''}
+        <div class="batch-label" id="batch-preset-hint"></div>
         <button class="btn btn-sec btn-sm batch-paste" data-b="paste">粘贴多个 ID…</button>
       </div>
     </aside>
@@ -75,7 +78,14 @@ function mountBatch(root, context) {
             <button class="btn btn-ghost btn-xs" data-b="preset" data-value="clear">清空全部</button>
           </div>
         </div>
-        <div class="filter-bar" id="batch-tabs"></div>
+        <div class="batch-tools">
+          <div class="filter-bar" id="batch-tabs"></div>
+          <div id="batch-scan" role="status" hidden>
+            <span></span>
+            <progress aria-label="查找英雄音乐" hidden></progress>
+            <button class="btn btn-ghost btn-xs" data-b="recheck" hidden>重试</button>
+          </div>
+        </div>
       </div>
       <div class="mid-scroll" id="batch-list"></div>
     </section>
@@ -106,8 +116,9 @@ function mountBatch(root, context) {
     const key = e.target.dataset.field
     if (!key) return
     state[key] = e.target.type === 'checkbox' ? e.target.checked : e.target.value
-    if (key === 'search') renderList(true)
-    if (key === 'group_event' || key === 'unique_only') updateScope()
+    if (preferences.includes(key)) persist({[key]:state[key]})
+    if (key === 'search' || key === 'unique_only' || key === 'lobby') renderList(true)
+    if (key === 'group_event') updateScope()
     if (key === 'output') $('output-hint').textContent = outputHint()
     if (key === 'hardlink') $('options').querySelector('summary').textContent = advancedLabel()
     if (key === 'output') syncButton()
@@ -117,6 +128,11 @@ function mountBatch(root, context) {
   updateTask(ctx.task)
 }
 
+export function leaveBatch() {
+  music?.stop()
+  clearTimeout(noticeTimer)
+}
+
 const $ = id => view.querySelector(`#batch-${id}`)
 const busy = () => ['running', 'cancelling'].includes(task?.status)
 function renderChoices(group, key, options) {
@@ -124,11 +140,106 @@ function renderChoices(group, key, options) {
   for (const button of group.children) button.dataset.b = key
 }
 
-function filtered() {
-  const matches = entryMatcher(state.search)
-  return [...state.groups.values()].filter(([e,classic]) =>
-    (state.tab === 'all' || state.tab === e.group || (state.tab === 'selected' && isSelected(e.id))) &&
-    (matches(e) || classic && matches(classic))).map(([e]) => e)
+function filters() {
+  const active = state.action !== 'audit'
+  return {
+    unique_only: active && state.unique_only,
+    filter: !active ? 'all' : onlyLobby() ? 'category' : state.filter,
+    category: onlyLobby() ? 'Lobby' : '',
+    lobby: onlyLobby() || (active && state.lobby && !!lobbyLabels[state.filter])
+  }
+}
+
+const onlyLobby = () => state.action !== 'audit' && state.filter === 'onlyLobby'
+const onlyMusic = () => state.action !== 'audit' && state.filter === 'MUS'
+const includesMap = () => range.selected.some(({group}) => group[0].group === 'map')
+const hasHero = () => range.selected.some(({group}) => group[0].group === 'champion')
+
+// 选择记录只在用户主动操作时修改。计数、确认和提交都取同一份有效范围。
+function contentRange() {
+  const test = entryMatcher(state.search)
+  const available = [], selected = [], visible = [], failures = []
+  const chosen = [], others = []
+  let pending = 0, waiting = false, incomplete = false, found = 0, hidden = 0, maps = 0
+  for (const group of state.groups.values()) {
+    const [entry] = group
+    const checked = isSelected(entry.id)
+    const current = (state.tab === 'all' || state.tab === entry.group || (state.tab === 'selected' && checked)) && group.some(test)
+    const targets = checked ? targetsOf(group) : group.map(e => ({id:e.id, skins:null}))
+    let effective = targets
+    if (entry.group === 'map') {
+      maps++
+      if (onlyLobby()) continue
+    } else if (onlyMusic()) {
+      const needed = checked || current
+      if (needed) (checked ? chosen : others).push(targets.map(t => t.id))
+      if (targets.some(t => !music.get(t.id))) {
+        if (needed) pending++
+        else incomplete = true
+        if (checked) waiting = true
+        continue
+      }
+      effective = []
+      let failed = false
+      for (const {id,skins} of targets) {
+        const row = music.get(id)
+        if (row.error) {
+          if (needed) failures.push({id, error:row.error, checked})
+          failed = true
+          continue
+        }
+        const hits = row.skins.filter(s => !skins || skins.includes(s.skin))
+        if (hits.length) effective.push({id, skins:hits.map(s => s.skin)})
+      }
+      if (!effective.length) {
+        if (needed && !failed) hidden++
+        continue
+      }
+      if (needed) found++
+    }
+    const item = {group, targets:effective}
+    available.push(item)
+    if (checked) selected.push(item)
+    if (current) visible.push(item)
+  }
+  if (onlyMusic()) music.check([...chosen, ...others])
+  else music.stop()
+  return {available, selected, visible, failures, pending, waiting, incomplete, found, hidden, maps, total:chosen.length+others.length}
+}
+
+function updateScan() {
+  const box = $('scan')
+  const {pending, total, found, hidden, failures, maps} = range
+  const bar = box.querySelector('progress')
+  const retry = box.querySelector('button')
+  const message = box.querySelector('span')
+  const wasError = !retry.hidden
+  const running = !!pending
+  const finished = !running && !bar.hidden && onlyMusic() && total > 0
+  const showMaps = onlyLobby() && maps && box.dataset.filter !== 'onlyLobby'
+  const changed = box.dataset.filter !== state.filter || state.action === 'audit'
+  box.dataset.filter = state.action === 'audit' ? '' : state.filter
+  bar.hidden = !running
+  retry.hidden = running || !failures.length
+  if (running) {
+    bar.max = total
+    bar.value = total - pending
+    message.textContent = `正在查找英雄音乐 · ${bar.value}/${total} · 已找到 ${found} 位`
+  } else if (failures.length) {
+    message.textContent = `${failures.length} 个来源读取失败，未计入本次范围`
+    message.dataset.tip = failures.map(f => f.id + ' · ' + f.error).join('\n')
+  } else if (finished) {
+    message.textContent = `找到 ${found} 位有音乐的英雄 · 已隐藏 ${hidden} 位`
+  } else if (showMaps) {
+    message.textContent = `仅选人已隐藏 ${maps} 个地图及公共资源`
+  } else if (!changed && !box.hidden && !wasError && noticeTimer) return
+  if (retry.hidden) delete message.dataset.tip
+  clearTimeout(noticeTimer)
+  noticeTimer = undefined
+  box.hidden = !running && !failures.length && !finished && !showMaps
+  if (!box.hidden && !running && !failures.length) {
+    noticeTimer = setTimeout(() => box.hidden = true, 3800)
+  }
 }
 
 function objectTile(entry) {
@@ -142,6 +253,7 @@ function objectTile(entry) {
       <input type="checkbox" data-b="toggle" data-value="${id}" aria-label="${esc(entry.name)}">
       ${avatar(entry, 56)}
       <span class="batch-name">${esc(name)}</span>
+      ${entry.group === 'champion' ? '<span class="batch-music" hidden></span>' : ''}
     </label>
     ${entry.group === 'champion' ? `<button class="skin-pill-btn" data-b="skins" data-value="${id}" hidden></button>` : ''}
   </div>`
@@ -163,46 +275,83 @@ function scopeLabel(entry) {
   return `${mode || '已选'} ${skins.length} 款`
 }
 
-function updateTile(tile, entry) {
+function updateTile(tile, {group:[entry], targets}) {
   const checked = isSelected(entry.id)
   tile.querySelector('input').checked = checked
   const button = tile.querySelector('button')
   if (!button) return
+  const names = tile.querySelector('.batch-music')
+  names.hidden = !onlyMusic()
+  if (onlyMusic()) {
+    const skins = targets.flatMap(t => music.get(t.id).skins.filter(s => t.skins.includes(s.skin)))
+    names.textContent = skins.map(s => s.name).join('\n')
+    names.dataset.tip = skins.map(s => s.name + ' #' + s.skin).join(' · ')
+  }
   button.hidden = !checked
   if (!checked) return
-  const label = scopeLabel(entry)
+  const label = onlyMusic() ? targets.flatMap(t => t.skins).map(n => '#' + n).join('、') : scopeLabel(entry)
   if (button.textContent === label + ' ▾') return
   button.textContent = label + ' ▾'
   button.setAttribute('aria-label', `${entry.name} ${label}`)
   button.dataset.tip = `选择${entry.name}的皮肤 · ${label}`
 }
 
+function renderScopes() {
+  const {available, selected} = range
+  const all = [...state.groups.values()]
+  const heroes = all.filter(([e]) => e.group === 'champion')
+  const maps = onlyLobby() ? 0 : range.maps
+  const classics = ctx.source.entries.filter(e => e.special)
+  const groups = [['all', '全部']]
+  if (heroes.length) groups.push(['champion', '英雄'])
+  if (maps) groups.push(['map', '地图'])
+
+  // 快捷选择重设整个范围。未查过的分组不预报数量，也不为了显示数量额外发起查询。
+  const musicCount = groups => {
+    if (!onlyMusic()) return groups.length
+    if (groups.some(group => group.some(e => !music.get(e.id)?.skins))) return null
+    return groups.filter(group => group.some(e => music.get(e.id).skins.length)).length
+  }
+  const heroCount = musicCount(heroes)
+  const counts = {all: heroCount == null ? null : heroCount + maps, champion:heroCount, map:maps}
+  const presets = groups.map(([id,label]) => [id, id === 'all' ? '全部对象' : '全部' + label, counts[id]])
+  if (classics.length) presets.push(['classic','仅经典模式',musicCount(classics.map(e => [e]))])
+  $('presets').innerHTML = presets.map(([id, label, n]) => `
+    <button class="roster-item ${state.preset === id ? 'active' : ''}" data-b="preset" data-value="${id}" ${n === 0 ? 'disabled' : ''}>
+      <span>${label}</span><span class="mono">${n ?? (range.pending ? '…' : '')}</span>
+    </button>`).join('')
+  const hint = $('preset-hint')
+  hint.hidden = !onlyMusic() && !classics.length
+  hint.textContent = onlyMusic()
+    ? '快捷选择会重选完整范围。只勾选当前音乐结果，请用「全选当前」。'
+    : '勾选英雄包含普通和经典模式。点头像下的皮肤按钮可单独选择。'
+  const tabs = groups.map(([id,label]) => {
+    const n = available.filter(({group}) => id === 'all' || group[0].group === id).length
+    const unknown = onlyMusic() && id !== 'map' && !range.pending && range.incomplete
+    return [id, `${label} (${unknown ? '…' : n})`]
+  })
+  tabs.push(['selected', `已选 (${selected.length})`])
+  renderChoices($('tabs'), 'tab', tabs)
+}
+
 function renderList(reset = false) {
-  const entries = [...state.groups.values()].map(([e]) => e)
+  if (onlyLobby() && state.tab === 'map') state.tab = 'all'
+  range = contentRange()
   const focused = document.activeElement
   const list = $('list')
   const switching = list.dataset.tab && state.tab !== list.dataset.tab
   list.dataset.tab = state.tab
   const oldIndex = list.contains(focused) ? [...list.children].indexOf(focused.closest('.batch-tile')) : -1
-  const groups = [['all', '全部', entries.length]]
-  for (const [group, name] of [['champion', '英雄'], ['map', '地图']]) {
-    const n = entries.filter(e => e.group === group).length
-    if (n) groups.push([group, name, n])
-  }
-  const presets = groups.map(([id,label,n]) => [id, id === 'all' ? '全部对象' : '全部' + label, n])
-  const classics = ctx.source.entries.filter(e => e.special).length
-  if (classics) presets.push(['classic','仅经典模式',classics])
-  $('presets').innerHTML = presets.map(([id, label, n]) => `
-    <button class="roster-item ${state.preset === id ? 'active' : ''}" data-b="preset" data-value="${id}">
-      <span>${label}</span><span class="mono">${n}</span>
-    </button>`).join('')
-  const count = selectedGroups().length
-  renderChoices($('tabs'), 'tab', [...groups, ['selected', '已选', count]].map(([id, label, n]) =>
-    [id, `${label} (${n})`]))
-  const visible = filtered()
+  renderScopes()
+  updateScan()
+  for (const key of ['add','remove']) view.querySelector(`[data-b="${key}"]`).disabled = !!range.pending
+  const visible = range.visible
   // 普通勾选和切换皮肤不重建宫格，保留头像、焦点和滚动位置。
-  if (reset || !list.children.length || state.tab === 'selected' && list.children.length !== visible.length) {
-    list.innerHTML = visible.map(objectTile).join('') || '<div class="batch-label">没有符合条件的对象</div>'
+  const ids = visible.map(item => item.group[0].id).join(',')
+  if (reset || list.dataset.ids !== ids || !visible.length) {
+    list.dataset.ids = ids
+    const empty = range.pending ? '正在查找有音乐的英雄…' : '没有符合条件的对象'
+    list.innerHTML = visible.map(item => objectTile(item.group[0])).join('') || `<div class="batch-label">${empty}</div>`
     list.scrollTop = reset ? 0 : state.scroll
     observePortraits()
   }
@@ -217,7 +366,7 @@ function renderList(reset = false) {
   }
   list.onscroll = () => {state.scroll = list.scrollTop}
   if (reset) state.scroll = 0
-  $('count').textContent = `已选 ${count} 个对象`
+  $('count').textContent = `已选 ${range.selected.length} 个对象`
   updateScope()
   syncButton()
 }
@@ -290,15 +439,14 @@ function pasteTargets() {
   dialog.showModal()
 }
 
-function targetSummary(group, lobby) {
-  const [entry] = group
-  const rows = group.filter(e => state.selected.has(e.id)).map(e => {
-    const skins = state.selected.get(e.id)
-    const mode = group.length > 1 ? (e.special ? '经典' : '普通') + ' · ' : ''
-    const label = e.group !== 'champion' || lobby ? '' : skins ? ' · 皮肤 ' + skins.join('、') : ' · 全部皮肤'
-    return `<div class="batch-hint">${esc(mode + e.id + label)}</div>`
+function targetSummary({group, targets}, lobby) {
+  const rows = targets.map(({id, skins}) => {
+    const entry = group.find(e => e.id === id)
+    const mode = group.length > 1 ? (entry.special ? '经典' : '普通') + ' · ' : ''
+    const label = entry.group !== 'champion' || lobby ? '' : skins ? ' · 皮肤 ' + skins.join('、') : ' · 全部皮肤'
+    return `<div class="batch-hint">${esc(mode + id + label)}</div>`
   })
-  return `<div>${esc(entry.name)}${rows.join('')}</div>`
+  return `<div>${esc(group[0].name)}${rows.join('')}</div>`
 }
 
 function confirmTask(payload, groups) {
@@ -313,6 +461,7 @@ function confirmTask(payload, groups) {
         ? '仅英雄选人阶段的' + lobbyLabels.all
         : types[payload.filter] + (payload.lobby ? ' · 含' + lobbyLabels[payload.filter] : '')}</div>`}
       ${payload.action !== 'audit' && hasHero() ? `<div class="batch-hint">${scopeHint(payload.unique_only)}</div>` : ''}
+      ${range.failures.filter(f => f.checked).map(f => `<div class="batch-error">${esc(f.id)} 音乐读取失败，本次不处理 · ${esc(f.error)}</div>`).join('')}
       <div class="batch-targets">${groups.map(group => targetSummary(group,payload.category==='Lobby')).join('')}</div>
       ${isExport ? `<div>${formats[payload.format]}${payload.format === 'wem' ? '' : ` · ${samples[payload.sample_format]}`}
         ${payload.group_type ? ' · 按类型' : ''}${payload.group_event ? ' · 按事件' : ''}
@@ -341,9 +490,9 @@ async function chooseSkins(id) {
   const group = state.groups.get(id)
   const scope = {...ctx.source.scope,champion:id}
   const signal = new AbortController().signal
-  if (group.length === 2) {
+  if (onlyMusic() || group.length === 2) {
     const selected = new Map(targetsOf(group).map(t => [t.id,t.skins]))
-    return chooseFamily({scope, classic:group[1].id, selected, signal}, selection => {
+    const apply = selection => {
       if (view!==owner || !isSelected(id)) return
       state.preset = ''
       for (const entry of group) {
@@ -351,7 +500,12 @@ async function chooseSkins(id) {
         else state.selected.delete(entry.id)
       }
       renderList()
-    },true)
+    }
+    if (onlyMusic()) {
+      const [ordinary,classic] = group.map(e => ({alias:e.id, skins:music.get(e.id)?.skins || []}))
+      return chooseMusic({ordinary,classic,selected,signal}, apply)
+    }
+    return chooseFamily({scope, classic:group[1].id, selected, signal}, apply, true)
   }
   const {skins} = await ctx.api('details', scope)
   if (view !== owner || !view.isConnected || view.closest('[hidden]') || !state.selected.has(id)) return
@@ -389,10 +543,6 @@ function renderDelivery() {
   syncButton()
 }
 
-const includesMap = () => [...state.selected.keys()].some(id => id.startsWith('map:'))
-const hasHero = () => [...state.selected.keys()].some(id => !id.startsWith('map:'))
-const onlyLobby = () => state.action !== 'audit' && state.filter === 'onlyLobby'
-
 function scopeHint(unique) {
   if (!unique) return onlyLobby() ? '包含所选模式的共用选人音频。' : '包含所选皮肤共用的声音，无需另选原皮。'
   if (onlyLobby()) return '若选普通模式，保留全部选人音频。经典模式只取与普通版不同的选人音频。'
@@ -403,6 +553,7 @@ function scopeHint(unique) {
 function updateScope() {
   const audit = state.action === 'audit'
   view.classList.toggle('lobby-only', onlyLobby())
+  view.classList.toggle('music-only', onlyMusic())
   $('scope').textContent = audit ? '检查范围' : '音频内容'
   const contents = view.querySelector('.batch-contents')
   contents.hidden = audit
@@ -410,12 +561,7 @@ function updateScope() {
   options.hidden = audit
   if (audit) return
   renderChoices(contents, 'filter', Object.entries(types))
-  const only = contents.querySelector('[data-value="onlyLobby"]')
-  const maps = includesMap()
-  only.disabled = maps && !onlyLobby()
-  if (only.disabled) only.dataset.tip = '仅选人不适用于地图'
-  else delete only.dataset.tip
-  const heroOptions = !state.selected.size || hasHero()
+  const heroOptions = !range.selected.length || hasHero()
   const include = lobbyLabels[state.filter] && heroOptions
   $('unique').hidden = !heroOptions
   $('unique').querySelector('input').checked = state.unique_only
@@ -431,9 +577,8 @@ function updateScope() {
   $('lobby').querySelector('span').textContent = include ? '包含' + lobbyLabels[state.filter] : ''
   const message = $('lobby-info')
   message.hidden = !onlyLobby()
-  message.className = maps ? 'error' : 'batch-hint'
-  message.textContent = maps ? '仅选人不适用于地图。请取消地图或切换音频内容。'
-    : '只处理' + lobbyLabels.all + '，按所选模式获取，不分皮肤。'
+  message.className = 'batch-hint'
+  message.textContent = '只处理' + lobbyLabels.all + '，按所选模式获取，不分皮肤。'
 }
 
 const advancedLabel = () => '高级设置 · ' + formats[state.format] + (state.hardlink && state.format !== 'wav' ? ' · 硬链接' : '')
@@ -474,6 +619,7 @@ function deliveryOptions() {
           <label class="batch-option"><input type="checkbox" data-field="group_event" ${state.group_event ? 'checked' : ''}>按事件分目录</label>
         </div>
         <label class="batch-option"><input type="checkbox" data-field="separate">按来源分别导出，保留重复原件</label>
+        <div class="batch-hint">以上设置自动保存。按事件分目录时会保留各来源的文件。</div>
       </div>
     </details>`
 }
@@ -481,6 +627,7 @@ function deliveryOptions() {
 function changeFormat(format) {
   if (state.format === format) return
   state.format = format
+  persist({format})
   const fields = $('format-fields')
   const before = fields.getBoundingClientRect().height
   for (const animation of fields.getAnimations()) animation.cancel()
@@ -498,7 +645,7 @@ function changeFormat(format) {
 }
 
 function syncButton() {
-  if ($('go')) $('go').disabled = busy() || !state.selected.size || (state.action === 'export' && !state.output.trim()) || (onlyLobby() && includesMap())
+  if ($('go')) $('go').disabled = busy() || !range.selected.length || range.waiting || (state.action === 'export' && !state.output.trim())
 }
 
 
@@ -508,6 +655,7 @@ function resultInfo(row) {
   const text = []
   if (b) text.push(`新增 ${b.written} · 复用 ${b.reused} · 不可用 ${b.unavailable}`)
   if (b?.merged) text.push(`已合并 ${b.merged} 个重复文件`)
+  if (row.statuses?.skipped) text.push(`已跳过 ${row.statuses.skipped} 个无匹配来源，普通和经典分开统计`)
   if (row.shared_positions) text.push(`已跳过 ${row.shared_positions} 个共用位置`)
   if (row.lobby_positions) text.push(`选人音频 ${row.lobby_positions} 条`)
   if (r && (!row.lobby_positions || r.events || r.issues || r.missing_media)) text.push(`事件 ${r.events} · 关系未决 ${r.issues} · 缺媒体 ${r.missing_media}`)
@@ -644,18 +792,15 @@ function updateTask(next) {
 }
 
 async function startTask() {
-  if (busy()) return
+  if (busy() || range.waiting) return
   const mode = state.action
   const scope = ctx.source.scope
-  const groups = selectedGroups()
-  if (onlyLobby() && includesMap()) throw new Error('仅选人不适用于地图，请取消地图或切换音频内容')
+  const groups = range.selected
   const payload = {
-    kind: 'batch', scope, targets: groups.flatMap(targetsOf),
-    unique_only: mode !== 'audit' && state.unique_only && hasHero(),
-    filter: mode === 'audit' ? 'all' : onlyLobby() ? 'category' : state.filter,
-    category: onlyLobby() ? 'Lobby' : '',
-    lobby: onlyLobby() || (mode !== 'audit' && state.lobby && !!lobbyLabels[state.filter] && hasHero())
+    kind: 'batch', scope, targets: groups.flatMap(item => item.targets), ...filters()
   }
+  payload.lobby &&= hasHero()
+  payload.unique_only &&= hasHero()
   if (mode === 'export') {
     payload.output = state.output.trim()
     payload.format = state.format
@@ -689,6 +834,7 @@ async function handleClick(event) {
   if (b === 'preset') {
     selected.clear()
     for (const e of ctx.source.entries) {
+      if (onlyLobby() && e.group === 'map') continue
       if (value === 'all' || e.group === value || (value === 'classic' && e.special)) selected.set(e.id, null)
     }
     state.preset = value
@@ -702,7 +848,7 @@ async function handleClick(event) {
     renderList(true)
   } else if (b === 'toggle' || b === 'add' || b === 'remove') {
     // 先固定点击时实际可见的集合，避免“已选”页在修改选择时扩展到全部。
-    const ids = b === 'toggle' ? [value] : filtered().map(e => e.id)
+    const ids = b === 'toggle' ? [value] : range.visible.map(item => item.group[0].id)
     const adding = b === 'toggle' ? btn.checked : b === 'add'
     for (const id of ids) {
       if (adding && isSelected(id)) continue
@@ -713,15 +859,18 @@ async function handleClick(event) {
     }
     state.preset = ''
     renderList()
+  } else if (b === 'recheck') {
+    music.retry()
+    renderList()
   } else if (b === 'skins') await chooseSkins(value)
   else if (b === 'paste') pasteTargets()
   else if (b === 'format') changeFormat(value)
   else if (b === 'filter' && state.filter !== value) {
     state.filter = value
-    updateScope()
-    syncButton()
+    renderList(true)
   } else if (b === 'action' && state.action !== value) {
     state.action = value
+    renderList()
     renderDelivery()
     updateTask(task)
   } else if (b === 'default-output') {

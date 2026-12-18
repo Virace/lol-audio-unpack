@@ -80,6 +80,10 @@ def dispatch(server, route, data):
             from .selection import preview
 
             return preview(data)
+        case "batch-music":
+            from .batch import music_skins
+
+            return music_skins(data)
         case "details":
             return sources.details(data)
         case "skin-sharing":
@@ -224,7 +228,9 @@ class Handler(BaseHTTPRequestHandler):
         content = asset.read_bytes()
         if asset.name == "index.html":
             theme = profile.startup_theme()
-            content = content.replace(b'data-startup="light"', f'data-startup="{theme}"'.encode(), 1)
+            content = content.replace(
+                b'data-startup="light"', f'data-startup="{theme}"'.encode(), 1
+            )
         self._send(content, TYPES[asset.suffix] + "; charset=utf-8")
 
     def do_POST(self):

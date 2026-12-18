@@ -20,7 +20,8 @@ def media_kind(location):
     if location.get("type") in ("VO", "SFX", "MUS"):
         return location["type"]
     parts = location["path"].replace("\\", "/").upper().split("/")
-    if parts[-1].startswith("MUS_"):
+    # 地图常用 MUS_Map11，英雄也会在 SFX 目录中声明 Sona_Skin06_MUS_audio。
+    if parts[-1].startswith("MUS_") or "_MUS_AUDIO" in parts[-1]:
         return "MUS"
     for kind in ("VO", "SFX"):
         if kind in parts[:-1] or f"_{kind}_AUDIO" in parts[-1]:

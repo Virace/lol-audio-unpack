@@ -51,3 +51,4 @@ probes = Recent(128, bytes_limit=24 * 1024 * 1024, weight=lambda entry: len(entr
 
 sharing = Recent(32)
 families = Recent(16)
+music_skins = Recent(512)

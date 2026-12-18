@@ -15,8 +15,13 @@ def skin_path(alias, number):
 def read_units(client, path):
     entry = client.unique(path)
     with entry.open() as stream:
-        groups = BIN(stream, source=path).data
-    return entry.origin, [unit for group in groups for unit in group.bank_units]
+        return entry.origin, parse_units(stream, path)
+
+
+def parse_units(source, path):
+    """已读取的皮肤声明可直接解析，避免再次打开和解压同一份 BIN。"""
+    groups = BIN(source, source=path).data
+    return [unit for group in groups for unit in group.bank_units]
 
 
 def signature(units):

@@ -35,6 +35,7 @@
   scrollbar-gutter: stable;
 }
 #batch-list > .batch-label { grid-column: 1 / -1; }
+.batch.music-only #batch-list { grid-template-columns: repeat(auto-fill, minmax(108px, 1fr)); }
 .batch-tile { position: relative; min-width: 0; }
 .batch-tile label {
   display: flex;
@@ -75,6 +76,40 @@
   white-space: nowrap;
 }
 .batch-name { max-width: 100%; font-size: 12px; line-height: 18px; }
+.batch-tile .batch-music {
+  margin-top: -9px;
+  color: var(--text-2);
+  font-size: 11px;
+  line-height: 1.5;
+  text-align: center;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.batch-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+  min-height: 32px;
+}
+.batch-tools .filter-bar { margin: 0; }
+#batch-scan {
+  margin-left: auto;
+  padding: 4px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+#batch-scan progress { display: block; height: 5px; margin-top: 2px; }
+#batch-scan button { margin-left: 6px; color: var(--primary); }
+@media (prefers-reduced-motion: no-preference) {
+  #batch-scan { animation: reveal-content .18s ease-out; }
+}
 .batch.lobby-only .skin-pill-btn { display: none; }
 /* 皮肤入口叠在头像与名称的空隙内，勾选时不改变行高。 */
 .batch-tile .skin-pill-btn {

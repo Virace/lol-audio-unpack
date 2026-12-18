@@ -182,7 +182,10 @@ def run_targets(options, result, elapsed, execute, on_progress, *, family_order=
                 if row["status"] == "cancelled" or len(rows) == len(groups):
                     result["totals"] = totals(rows, len(groups), client.bytes_read)
                     result["wad_bytes"] = result["totals"]["wad_bytes"]
-            if row["status"] != "ok":
+            if row["status"] not in {"ok", "skipped"}:
                 result["status"] = "partial"
-        if all(row["status"] == "failed" for row in rows):
+        processed = {row["status"] for row in rows} - {"skipped"}
+        if not processed:
+            result["status"] = "skipped"
+        elif processed == {"failed"}:
             result["status"] = "failed"

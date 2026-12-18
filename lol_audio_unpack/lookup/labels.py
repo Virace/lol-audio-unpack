@@ -159,7 +159,7 @@ def classify(name, category, champion):
     if not match:
         if name.casefold().startswith(("play_sfx_hud_", "stop_sfx_hud_")):
             return Hint("界面")
-        if name.lower().startswith(("play_mus_", "stop_mus_")):
+        if name.lower().startswith(("play_mus_", "stop_mus_", "mus_")):
             return Hint("音乐")
         return Hint("其他")
     body = match[1].removeprefix("Base_")
