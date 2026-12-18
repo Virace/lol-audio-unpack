@@ -1,5 +1,14 @@
 [hidden] { display: none !important; }
-:root { --text-3: #8a99af; color-scheme: dark; }
+:root { --text-3: #8a99af; color-scheme: dark; background: transparent; }
+:root:has(body.theme-light) { color-scheme: light; }
+/* 模块执行前只绘制对应主题的底色，避免先画出另一套工具栏。 */
+html[data-startup] { color-scheme: light; background: #fff; }
+html[data-startup="dark"] { color-scheme: dark; background: #06131f; }
+@media (prefers-color-scheme: dark) {
+  html[data-startup="auto"] { color-scheme: dark; background: #06131f; }
+}
+html[data-startup] body { visibility: hidden; }
+html[data-startup] * { transition: none !important; }
 body.theme-light { color-scheme: light; }
 html { min-width: 0; }
 body { overflow-x: auto; }
@@ -29,6 +38,11 @@ small, .muted { font-size: 11.5px; color: var(--text-2); }
 #roster-search { width: 100%; font-size: 12px; }
 #recent .recent-pill { padding-right: 6px; }
 #recent .muted { flex: none; }
+#roster { position: relative; overflow-anchor: none; scroll-padding-top: 26px; }
+#roster .letter-hd {
+  color: var(--text-2); background: color-mix(in srgb, var(--bg-rail) 76%, transparent);
+  backdrop-filter: blur(7px); border-radius: 7px;
+}
 #roster .roster-item { min-height: 40px; }
 .roster-item .muted { font-size: 11px; max-width: 45%; text-align: right; }
 .entry-name { font-size: 13px; color: var(--text); }
@@ -38,7 +52,7 @@ small, .muted { font-size: 11.5px; color: var(--text-2); }
 .object-title b { font-size: 15px; }
 #hero { flex: 1; }
 #hero .skin-inline-btn { min-width: 0; }
-#hero .skin-inline-btn span, .track-copy b, .track-copy .badge {
+#hero .skin-inline-btn span {
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 #hero small { white-space: nowrap; }
@@ -53,25 +67,6 @@ small, .muted { font-size: 11.5px; color: var(--text-2); }
 .skin-space, .skin-row input { width: 14px; margin: 0; flex-shrink: 0; }
 .skin-shared:disabled { opacity: 1; cursor: default; }
 #search { min-width: 155px; flex: 1; font-size: 12px; }
-#families, #tags { gap: 5px; }
-#families button, #tags button { padding: 0 8px; }
-#tags { margin-top: 6px; }
-#result-summary { padding: 6px 18px 0; font-size: 11.5px; color: var(--text-2); }
-#result-summary > .line { flex-wrap: wrap; gap: 4px; }
-#empty-events { margin: 0; accent-color: var(--primary); }
-#results { padding-top: 6px; }
-.ev-sec-hd { border-bottom: 1px solid var(--border); margin-bottom: 4px; }
-.ev-sec-hd .mono { font-size: 11px; }
-.ev-sec-hd small { flex: none; }
-.ev-name { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; overflow-wrap: anywhere; }
-.ev-name .mono, .track-copy .mono { color: var(--text-2); }
-.track-copy { flex: 1; min-width: 0; }
-.track-copy .mono { margin-top: 3px; font-size: 11px; }
-.track-copy .badge { max-width: 65%; }
-.track-copy b { font-weight: 550; }
-.trk-row input { accent-color: var(--primary); margin: 0; }
-.trk-row .row-add { opacity: .78; }
-#more { margin: 4px auto; display: flex; }
 #selection-bar { padding: 3px 16px; font-size: 12px; flex-shrink: 0; border-bottom: 1px solid var(--border); }
 #selection-bar label { cursor: pointer; gap: 6px; }
 #selection-bar input { margin: 0; }
@@ -83,6 +78,16 @@ small, .muted { font-size: 11.5px; color: var(--text-2); }
 .client-option.current { border-color: var(--primary); }
 .client-path { display: grid; text-align: left; gap: 6px; width: 100%; margin-bottom: 10px; }
 #output-note { display: block; margin-top: 6px; }
+.storage-paths dl {
+  display: grid;
+  grid-template-columns: auto minmax(0,1fr);
+  gap: 6px 12px;
+  margin: 10px 0 0;
+  font-size: 12px;
+}
+.storage-paths dd { margin: 0; font: 11.5px/1.5 var(--mono); overflow-wrap: anywhere; }
+.storage-paths dt, .export-library { color: var(--text-2); }
+.export-library, .export-library span { display: block; margin-top: 4px; }
 #move-progress { width: 100%; accent-color: var(--primary); }
 #export-path { display: block; white-space: pre-line; overflow-wrap: anywhere; color: var(--text-2); line-height: 1.6; }
 #dialog details summary { color: var(--text-2); }
@@ -127,7 +132,7 @@ summary { font-size: 12px; color: var(--text-2); cursor: pointer; margin-bottom:
 #notice { bottom: 84px; max-width: 540px; overflow-wrap: anywhere; }
 .task-counts { margin-bottom: 14px; line-height: 1.8; }
 #job-body .batch-hint { color: var(--text-2); font-size: 12px; }
-#categories:has(:nth-child(4)) { grid-template-columns: repeat(4, minmax(0,1fr)); padding-inline: 6px; gap: 1px; }
+#categories:has(:nth-child(4)) { grid-template-columns: 1.15fr 1.05fr 1fr 1fr; padding-inline: 6px; gap: 1px; }
 #categories:has(:nth-child(4)) .cat-tab { padding: 0 1px; font-size: 11.5px; }
 .roster-note { padding: 6px 8px 10px; font-size: 11.5px; color: var(--text-2); line-height: 1.6; }
 .roster-note .seg { margin-bottom: 6px; }
@@ -139,9 +144,6 @@ summary { font-size: 12px; color: var(--text-2); cursor: pointer; margin-bottom:
 #hero .object-title small { text-overflow: ellipsis; max-width: 148px; overflow: hidden; }
 #hero #lobby { padding: 0 7px; font-size: 11.5px; }
 #hero #to-batch { padding-inline: 4px; }
-#refine { margin-top: 8px; color: var(--text-2); font-size: 11.5px; gap: 6px 12px; }
-#refine .compact { width: auto; max-width: 170px; height: 26px; font-size: 11.5px; padding: 0 6px; }
-#refine .line { gap: 5px; }
 input[type="checkbox"] { accent-color: var(--primary); }
 .skin-row { padding: 2px 6px; }
 .skin-row .skin-opt { text-align: left; }
@@ -154,7 +156,6 @@ input[type="checkbox"] { accent-color: var(--primary); }
 .skin-row .mono { display: inline-block; min-width: 24px; text-align: right; color: var(--text-3); }
 .skin-row small { color: var(--text-2); }
 .event-select { flex-shrink: 0; }
-.ev-name { flex: 1; }
 .export-options { padding: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; display: grid; gap: 10px; }
 .export-options small { display: block; line-height: 1.55; margin-top: 5px; }
 .export-options label { display: inline-flex; gap: 4px; align-items: center; }
@@ -169,7 +170,6 @@ input[type="checkbox"] { accent-color: var(--primary); }
   .mid-hero-hd, #result-summary, #results { padding-inline: 12px; }
   .right-scroll, .right-foot { padding-inline: 10px; }
   .roster-item .muted { display: none; }
-  .trk-row { gap: 7px; padding-inline: 6px; }
 }
 @media (max-width: 995px) {
   #selection-bar { padding-inline: 8px; flex-wrap: wrap; gap: 2px; }

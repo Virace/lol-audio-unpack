@@ -1,144 +1,273 @@
-import { $, api, esc, modal } from './common.js';
+import { $, api, esc, modal, problem } from './common.js';
 
 const nameOf = s => s.skin === 0 ? '原皮肤' : s.name;
-const parentOf = s => s.parent == null ? null : s.parent % 1000;
+const modeName = s => s.classic || s.special ? '经典模式' : '普通模式';
 
-const independent = (info,id) => info.independent?.[id];
-const sharedOnly = (info,id) => id!==0 && independent(info,id)?.length===0;
-
-function badges(info,id) {
-  if (!id) return '';
-  const types=independent(info,id);
+function badges(types) {
   if (!types) return '<span class="badge b-CTRL">未核实</span>';
   if (!types.length) return '<span class="badge b-CTRL">无独立音频</span>';
-  const names={VO:'独立语音',SFX:'独立音效',MUS:'独立音乐'};
+  const names = {VO:'独立语音', SFX:'独立音效', MUS:'独立音乐'};
   return types.map(k=>`<span class="badge b-${names[k]?k:'ok'}">${names[k] || '独立音频'}</span>`).join('');
 }
 
-// 保留主皮和炫彩的层级。即使筛掉了炫彩，也能用其名字定位有独立声音的主皮。
-function tree(skins, info, query, collapse, expanded, only) {
-  const {shared={}} = info;
-  const children = new Map();
-  const roots = [];
-  for (const s of skins.values()) {
-    const parent = parentOf(s);
-    if (parent && skins.has(parent)) {
-      if (!children.has(parent)) children.set(parent, []);
-      children.get(parent).push(s);
-    } else roots.push(s);
-  }
-  for (const s of roots) {
-    if (shared[s.skin]===0 && !children.has(s.skin)) {
-      if (!children.has(0)) children.set(0,[]);
-      children.get(0).push(s);
+// 按完整皮肤 ID 保存勾选。只合并已经核对关联且序号相同的两款，
+// 关联到同一普通皮肤的其他经典炫彩仍挂在各自的主款下面。
+function skinGroups({ordinary,classic,links=[]}) {
+  const linked = new Map(links.map(link=>[link.skin,link]));
+  const groups = [];
+  const prime = new Map();
+  for (const side of [ordinary,classic].filter(Boolean)) {
+    for (const skin of side.skins) {
+      const isClassic = side === classic;
+      const link = isClassic ? linked.get(skin.skin) : null;
+      const shared = side.sharing?.shared?.[skin.skin];
+      const variant = {
+        ...skin, id:skin.id ?? skin.skin, alias:side.alias, classic:isClassic, special:side.special,
+        types:link && shared==null ? link.independent : side.sharing?.independent?.[skin.skin],
+        shared,
+        positions:link?.positions,
+        unique:link?.unique_positions,
+        sameSkin:link?.same_skin_positions,
+      };
+      const paired = link?.prime === skin.skin && prime.get(skin.skin);
+      if (paired) {
+        paired.variants[0].positions = link.prime_positions;
+        paired.variants.push(variant);
+        paired.link = link;
+      } else {
+        const group = {id:variant.id, variants:[variant]};
+        groups.push(group);
+        if (!isClassic) prime.set(skin.skin,group);
+      }
     }
   }
-  const matches = s => !query || (s.skin+' '+s.name+' '+nameOf(s)).toLowerCase().includes(query);
-  const rows = [];
-  function append(s, depth) {
-    const id = s.skin;
-    const kids = children.get(id) || [];
-    const own = matches(s);
-    const hits = kids.filter(matches);
-    if (!own && !hits.length) return;
-    const candidates = own ? kids : hits;
-    const folded = candidates.filter(k=>shared[k.skin]!=null);
-    const open = !only && (expanded.get(id) ?? !collapse);
-    const via = !own && !open ? folded.map(k=>k.name.replace(s.name,'').trim() || k.name) : [];
-    const show = !only || (independent(info,id)?.length && (own || via.length));
-    if (show) rows.push({s, depth, note:via.length?'匹配 '+via.join('、'):'', count:only?0:folded.length, open});
-    for (const k of candidates) if (open || shared[k.skin]==null) append(k,depth+(show?1:0));
+  return groups;
+}
+
+function matchSkin(s,query) {
+  if (!query) return true;
+  if (/^#?\d+$/.test(query)) {
+    const n = Number(query.replace('#',''));
+    return s.skin === n || s.id === n;
   }
-  for (const s of roots) if (shared[s.skin]!==0 || children.has(s.skin)) append(s,0);
+  return (s.name+' '+nameOf(s)).toLowerCase().includes(query);
+}
+
+function skinRows(groups,mode,query,only,collapse,expanded) {
+  const nodes = [];
+  const byId = new Map();
+  for (const {id,variants,link} of groups) {
+    let items = variants.filter(s=>!mode || s.alias===mode);
+    // 全 ID 精确定位某一侧，序号或名称选择整款。
+    if (/^#?\d{4,}$/.test(query)) items = items.filter(s=>matchSkin(s,query));
+    if (!items.length) continue;
+    // 仅声明不同仍在同一行选择，事件随原始目标分别保留。
+    const split = items.length>1 && link.same!==true;
+    const node = {id,items,split,link,kids:[],folded:!split && items.every(s=>s.shared!=null)};
+    nodes.push(node);
+    for (const s of items) byId.set(s.id,node);
+  }
+  const roots = [];
+  const parents = new Set(nodes.map(node=>node.items[0].parent));
+  for (const node of nodes) {
+    const s = node.items[0];
+    const parent = byId.get(s.parent);
+    // 主款和原皮共享时仍要能找到它自己的炫彩。
+    const foldIntoBase = node.folded && s.shared===0 && !parents.has(s.id);
+    if (parent && (parent.items[0].skin!==0 || foldIntoBase)) parent.kids.push(node);
+    else roots.push(node);
+  }
+  const rows = [];
+  function append(node,child) {
+    const {id,items,kids,split,link} = node;
+    const matches = items.some(s=>matchSkin(s,query));
+    const via = !matches && only ? kids.filter(k=>k.items.some(s=>matchSkin(s,query))) : [];
+    const show = (matches || via.length) && (!only || items.some(s=>s.types?.length));
+    const folded = kids.filter(k=>k.folded);
+    const open = expanded.get(id) ?? (!collapse || !!query);
+    const count = !only && !query ? folded.length : 0;
+    if (show) {
+      const fold = split ? (count?'详情':'模式') :
+        count ? count+' 款'+(items[0].skin?'炫彩':'') : '';
+      const parent = byId.get(items[0].parent)?.items[0];
+      const hint = via.length ? '匹配 '+via.map(k=>k.items[0].name).join('、') :
+        !child && parent?.skin ? '主款 '+parent.name : '';
+      rows.push({id,items,child,fold,open,split,link,hint});
+      if (split && open) {
+        for (const s of items) rows.push({items:[s],child:true,modeRow:true});
+      }
+    }
+    for (const k of kids) {
+      if (!show || open || !k.folded || query || only) append(k,show);
+    }
+  }
+  for (const node of roots) append(node,false);
   return rows;
 }
 
-export async function chooseSkin(model, apply, batch=false) {
-  const picks = new Set(model.numbers);
-  const skins = new Map(model.skins.map(s=>[s.skin,s]));
+function rowMarkup({id,items,modeRow,child,fold,open,split,link,hint},index,initial) {
+  const s = items[0];
+  const title = modeRow ? modeName(s) : nameOf(s);
+  const details = [];
+  if (!modeRow && s.classic && !title.includes('经典')) details.push('经典模式');
+  if ((modeRow || s.classic) && s.positions!=null) {
+    details.push(s.positions+' 个位置');
+    if (modeRow && s.sameSkin!=null) details.push(s.sameSkin+' 个与普通同款共用');
+    else if (s.unique!=null && s.unique<s.positions) details.push((s.positions-s.unique)+' 个与普通版各款共用');
+  }
+  const note = hint || details.join(' · ');
+  const labels = split ? `<span class="badge b-CTRL">${link.same===false?'模式差异':'待核实'}</span>` :
+    s.shared!=null ? `<span class="badge b-CTRL">与${s.shared?'主款':'原皮'}共用</span>` :
+    (s.skin || s.classic || s.special) ? badges(s.types) : '';
+  const active = items.some(v=>initial.has(v.id));
+  const info = items.map(v=>modeName(v)+' #'+v.id);
+  if (items.length>1 && link.same && !link.events_same) {
+    info.push(link.events_same===false?'声音相同，事件声明不同':'声音相同，事件声明待核实');
+  }
+  return `<div class="line skin-row ${child?'skin-child':''}">
+    <input type="checkbox" aria-label="勾选皮肤 ${s.skin} ${esc(title)}" value="${index}">
+    <button class="skin-opt ${active?'active':''} ${s.skin && s.types?.length===0?'skin-shared':''}"
+      data-skin="${index}" title="${esc(info.join(' · '))}">
+      <span class="mono">${s.skin}</span>
+      <span class="skin-name">${esc(title)}${note?`<small>${esc(note)}</small>`:''}${items.length>1?'<small data-partial hidden></small>':''}</span>
+      <span class="skin-labels">${labels}</span></button>
+    ${fold?`<button class="btn btn-ghost btn-xs skin-fold" data-fold="${id}" aria-expanded="${open}">${open?'收起':'展开'} ${fold} ${open?'▴':'▾'}</button>`:''}</div>`;
+}
+
+export function chooseSkin(model,apply,batch=false) {
+  const alias = model.scope.champion;
+  return choose({
+    selected:new Map([[alias,model.numbers]]), signal:model.signal, batch,
+    apply:result=>apply(result.get(alias)),
+    load:async () => {
+      model.sharing ??= await api('skin-sharing',model.scope,model.signal).catch(()=>null);
+      return {ordinary:{alias,skins:model.skins,sharing:model.sharing,special:model.entry?.special}};
+    },
+  });
+}
+
+export function chooseFamily({scope,classic,selected,signal},apply,batch=false) {
+  return choose({
+    selected, signal, batch, apply, classic,
+    load:()=>api('skin-family',{...scope,classic},signal),
+  });
+}
+
+async function choose({selected,signal,batch,apply,classic,load}) {
   const dialog = modal('选择皮肤及炫彩',
-    `<input class="input" type="search" placeholder="皮肤名或序号" id="skin-search">
+    `<input class="input" type="search" placeholder="皮肤名、序号或完整 ID" id="skin-search">
      <div class="line wrap">
+       ${classic?'<select id="skin-mode" class="input" aria-label="筛选模式" disabled></select>':''}
        <label class="line"><input id="independent-only" type="checkbox" disabled>仅显示有独立音频的皮肤</label>
        <label class="line" hidden id="shared-option"><input id="collapse-skins" type="checkbox" checked>收起重复款式</label>
      </div>
-     <div class="line space"><span class="muted" id="skin-count">正在查找独立音频…</span>
+     <div class="line space"><span class="muted" id="skin-count">${classic?'正在核对两种模式的声音…':'正在查找独立音频…'}</span>
        <div class="line">
        <button class="btn btn-sec btn-sm" id="skin-all" disabled>全选当前</button>
        <button class="btn btn-ghost btn-sm" id="skin-none">清空</button></div>
      </div><div id="skin-list"></div>`,
-    `<small>${batch?'勾选需要导出的款式':'点名称查看声音，勾选多款合并浏览'}</small>
+    `<small>${batch?'点名称只选该款，多选后应用':'点名称查看声音，勾选多款合并浏览'}</small>
      <button class="btn btn-primary" id="skin-apply" disabled>应用选择</button>`);
   const filter = $('skin-search');
   const list = $('skin-list');
   filter.focus();
-  const valid = () => dialog.open && list.isConnected && !model.signal.aborted;
-  function choose(numbers) {
-    if (!valid()) return;
-    dialog.close();
-    apply(numbers);
-  }
-  if (!model.sharing) {
-    try {
-      model.sharing = await api('skin-sharing', model.scope, model.signal);
-    } catch {
-      if (!valid()) return;
-      dialog.querySelector('footer small').textContent = '独立音频未核实，已列出所有款式';
+  const valid = () => dialog.open && list.isConnected && !signal.aborted;
+  let family;
+  try { family = await load(); }
+  catch(error) {
+    if (valid()) {
+      $('skin-count').textContent = '无法核对两种模式的皮肤';
+      problem(error);
     }
+    return;
   }
   if (!valid()) return;
-  const info = model.sharing || {};
+  const groups = skinGroups(family);
+  const variants = groups.flatMap(g=>g.variants);
+  const initial = new Set(variants.filter(s=>{
+    const ids = selected.get(s.alias);
+    return ids===null || ids?.includes(s.skin);
+  }).map(s=>s.id));
+  const picks = new Set(initial);
+  const expanded = new Map();
+  const mode = $('skin-mode');
+  if (mode) {
+    mode.add(new Option('全部模式',''));
+    mode.add(new Option('普通模式',family.ordinary.alias));
+    mode.add(new Option('经典模式',family.classic.alias));
+    mode.disabled = false;
+  }
   const collapse = $('collapse-skins');
   const only = $('independent-only');
-  only.disabled = !info.independent;
-  for (const id of picks) if (sharedOnly(info,id)) picks.delete(id);
-  const expanded = new Map();
-  $('shared-option').hidden = !Object.keys(info.shared || {}).length;
-  if (picks.size < skins.size) for (const id of picks) {
-    const parent = info.shared?.[id];
-    if (parent!=null) expanded.set(parent,true);
+  only.disabled = !family.ordinary.sharing?.independent;
+  if (!family.ordinary.sharing) dialog.querySelector('footer small').textContent = '独立音频未核实，已列出所有款式';
+  const shared = variants.some(s=>s.shared!=null);
+  if (picks.size<variants.length) {
+    for (const g of groups) {
+      for (const s of g.variants) {
+        if (!picks.has(s.id) || s.shared==null) continue;
+        const parent = groups.find(p=>p.variants.some(v=>v.id===s.parent));
+        if (parent) expanded.set(parent.id,true);
+      }
+    }
   }
-  let visible, total;
+  function commit(ids) {
+    if (!valid() || !ids.size) return;
+    const result = new Map();
+    for (const side of [family.ordinary,family.classic].filter(Boolean)) {
+      const numbers = side.skins.filter(s=>ids.has(s.id ?? s.skin)).map(s=>s.skin);
+      if (numbers.length) {
+        const all = batch && classic && numbers.length===side.skins.length;
+        result.set(side.alias,all ? null : numbers);
+      }
+    }
+    dialog.close();
+    apply(result);
+  }
+
+  let visible,rows;
   const update = () => {
-    const hidden = [...picks].filter(id => !visible.has(id)).length;
-    $('skin-count').textContent = `显示 ${total} / ${skins.size} 款 · 已选 ${picks.size}` +
-      (hidden ? `（含未显示的 ${hidden} 款）` : '');
+    for (const box of list.querySelectorAll('input')) {
+      const items = rows[box.value].items;
+      box.checked = items.every(s=>picks.has(s.id));
+      box.indeterminate = !box.checked && items.some(s=>picks.has(s.id));
+      const note = box.parentElement.querySelector('[data-partial]');
+      if (note) {
+        note.hidden = !box.indeterminate;
+        if (box.indeterminate) note.textContent = '仅选'+modeName(items.find(s=>picks.has(s.id)));
+      }
+    }
+    const hidden = groups.filter(g=>g.variants.some(s=>picks.has(s.id) && !visible.has(s.id))).length;
+    const picked = groups.filter(g=>g.variants.some(s=>picks.has(s.id))).length;
+    const shown = rows.filter(r=>!r.modeRow).length;
+    $('skin-count').textContent = `显示 ${shown} / ${groups.length} 款 · 已选 ${picked}` +
+      (hidden ? `（${hidden} 款含隐藏选择）` : '');
     $('skin-apply').disabled = !picks.size;
     $('skin-all').disabled = !visible.size;
     $('skin-all').textContent = visible.size && [...visible].every(n=>picks.has(n)) ? '取消当前' : '全选当前';
   };
   const refresh = () => {
-    const rows = tree(skins,info,filter.value.trim().toLowerCase(),collapse.checked,expanded,only.checked);
-    total=rows.length;
-    visible = new Set(rows.map(({s}) => s.skin).filter(id=>!sharedOnly(info,id)));
-    list.innerHTML = rows.map(({s,depth,note,count,open}) => `<div class="line skin-row ${depth?'skin-child':''}">
-      ${visible.has(s.skin)?`<input type="checkbox" aria-label="勾选皮肤 ${s.skin}" value="${s.skin}" ${picks.has(s.skin)?'checked':''}>`:'<span class="skin-space"></span>'}
-      <button class="skin-opt ${model.numbers.includes(s.skin)?'active':''} ${visible.has(s.skin)?'':'skin-shared'}"
-          ${!visible.has(s.skin)?(batch?'disabled':'title="查看共享声音"'):''} data-skin="${s.skin}">
-        <span class="mono">${s.skin}</span>
-        <span class="skin-name">${esc(nameOf(s))}${note?`<small>${esc(note)}</small>`:''}</span>
-        <span class="skin-labels">${badges(info,s.skin)}</span></button>
-      ${count?`<button class="btn btn-ghost btn-xs skin-fold" data-fold="${s.skin}" aria-expanded="${open}">${open?'收起':'展开'} ${count} 款${s.skin?'炫彩':''} ${open?'▴':'▾'}</button>`:''}</div>`
-    ).join('') || '无匹配皮肤';
+    $('shared-option').hidden = only.checked || !shared;
+    rows = skinRows(groups,mode?.value,filter.value.trim().toLowerCase(),only.checked,collapse.checked,expanded);
+    visible = new Set(rows.flatMap(r=>r.items.map(s=>s.id)));
+    list.innerHTML = rows.map((row,i)=>rowMarkup(row,i,initial)).join('') || '无匹配皮肤';
     update();
   };
-  filter.oninput = () => { expanded.clear(); refresh(); list.scrollTop = 0; };
-  collapse.onchange = () => { expanded.clear(); refresh(); };
-  only.onchange=()=>{
-    $('shared-option').hidden=only.checked || !Object.keys(info.shared || {}).length;
-    if (only.checked) for (const id of picks) if (!independent(info,id)?.length) picks.delete(id);
+  filter.oninput = collapse.onchange = only.onchange = () => {
     expanded.clear();
     refresh();
     list.scrollTop=0;
   };
+  if (mode) mode.onchange = filter.oninput;
   list.onchange = ({target}) => {
-    if (target.checked) picks.add(+target.value);
-    else picks.delete(+target.value);
+    for (const s of rows[target.value].items) {
+      if (target.checked) picks.add(s.id); else picks.delete(s.id);
+    }
     update();
   };
   list.onclick = e => {
     const b = e.target.closest('[data-skin]');
-    if (b) choose([+b.dataset.skin]);
+    if (b) commit(new Set(rows[b.dataset.skin].items.map(s=>s.id)));
     const f = e.target.closest('[data-fold]');
     if (f) {
       expanded.set(+f.dataset.fold, f.getAttribute('aria-expanded')!=='true');
@@ -149,9 +278,9 @@ export async function chooseSkin(model, apply, batch=false) {
   $('skin-all').onclick = () => {
     const remove = [...visible].every(n=>picks.has(n));
     for (const id of visible) if (remove) picks.delete(id); else picks.add(id);
-    refresh();
+    update();
   };
-  $('skin-none').onclick = () => { picks.clear(); refresh(); };
-  $('skin-apply').onclick = () => choose([...picks].sort((a,b)=>a-b));
+  $('skin-none').onclick = () => { picks.clear(); update(); };
+  $('skin-apply').onclick = () => commit(picks);
   refresh();
 }

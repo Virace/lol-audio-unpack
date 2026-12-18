@@ -7,8 +7,9 @@ const clean = path => path.trim().replace(/^"|"$/g,'');
 const same = (a,b) => a.replace(/[\\/]+$/,'').toLowerCase()===b.replace(/[\\/]+$/,'').toLowerCase();
 
 export function outputField(boot) {
-  return field('输出目录','output',boot.custom,boot.default) +
-    '<small id="output-note"></small>';
+  return '<div class="storage-paths">'+field('存储位置','output',boot.custom,boot.default)+
+    '<small id="output-note"></small><dl><dt>本地媒体库</dt><dd id="library-path"></dd>'+
+    '<dt>默认导出目录</dt><dd id="exports-path"></dd></dl></div>';
 }
 
 export function watchOutput(boot,button,ready=()=>true) {
@@ -18,9 +19,13 @@ export function watchOutput(boot,button,ready=()=>true) {
     const value=clean(input.value);
     const invalid=!value && /^c:/i.test(boot.default);
     const changed=!same(value || boot.default,boot.paths.root);
-    $('output-note').textContent = invalid ? '程序在 C 盘，请手动选择输出目录。' :
+    const root=(value || boot.default).replace(/[\\/]+$/,'');
+    $('library-path').textContent = invalid ? '待选择' : changed ? root+'\\library' : boot.paths.library;
+    $('exports-path').textContent = invalid ? '待选择' : changed ? root+'\\exports' : boot.paths.output;
+    $('output-note').textContent = invalid ? '程序在 C 盘，请手动选择存储位置。' :
+      boot.outputError && same(value,boot.custom) ? boot.outputError :
       changed && boot.stored ? '保存时会自动迁移已保存的原件，期间暂停使用。已导出的文件留在原目录。' :
-      '留空使用程序旁的 output 文件夹。';
+      '收藏和导出会把原件保存在媒体库，游戏更新后仍可使用。单次另存不改变这里的设置。';
     button.textContent=changed && boot.stored && !invalid ? '保存并迁移' : title;
     button.disabled=invalid || !ready();
   };
@@ -30,20 +35,31 @@ export function watchOutput(boot,button,ready=()=>true) {
 }
 
 export function chooseClient(boot,apply,message='') {
+  if (typeof boot.onboarding!=='boolean') {
+    modal('请重启本机服务','<p>当前页面和服务版本不一致。请重启 lau-web 后刷新页面。</p>');
+    return;
+  }
+  const onboarding=boot.onboarding;
   const clients=[...boot.clients];
-  let active=clients.find(c=>c.path===boot.client?.path) || (clients.length===1 ? clients[0] : null);
-  let locale=active?.locales.includes(boot.locale)?boot.locale:'';
+  const usable=clients.filter(c=>c.locales.length);
+  const preferred=usable.find(c=>c.path===boot.client?.path);
+  let active=preferred || (usable.length===1 ? usable[0] : null);
+  let locale=preferred?.locales.includes(boot.locale)?boot.locale:'';
   if (active?.locales.length===1) locale=active.locales[0];
   let serial=0, loading=false;
-  const dialog=modal(boot.configured?'客户端与输出目录':'开始使用',
-    `<div class="line space"><b>游戏客户端</b><button class="btn btn-ghost btn-sm" id="manual">选择其他目录…</button></div>
+  const dialog=modal(onboarding?'设置声音工作台':'切换客户端与音频语言',
+    `<div class="line space"><b>游戏客户端</b><button class="btn btn-ghost btn-sm" id="manual" ${usable.length?'':'hidden'}>选择其他目录…</button></div>
      <div id="clients"></div>
-     <div id="manual-path" ${clients.length?'hidden':''}>${field('游戏客户端目录','path','','选择或粘贴英雄联盟客户端目录')}</div>
-     ${outputField(boot)}`,
-    `<button id="load" class="btn btn-primary">${boot.configured?'保存':'进入工作台'}</button>`);
+     <div id="manual-path" ${usable.length?'hidden':''}>${field('游戏客户端目录','path','','选择或粘贴包含 Game 的客户端目录')}</div>
+     <small id="client-note" role="status"></small>
+     ${onboarding ? outputField(boot) : ''}`,
+    `<button id="cancel-client" class="btn btn-sec">取消</button>
+     <button id="load" class="btn btn-primary">${onboarding?'进入工作台':'应用切换'}</button>`);
   const area=$('clients'), button=$('load');
-  const sync=watchOutput(boot,button,()=>!!active && !!locale && !loading);
+  const ready=()=>!!active && !!locale && !loading;
+  const sync=onboarding ? watchOutput(boot,button,ready) : ()=>{ button.disabled=!ready(); };
   const valid=()=>dialog.open && area.isConnected;
+  $('cancel-client').onclick=()=>dialog.close();
   function render() {
     area.innerHTML=clients.map((c,i)=>`<div class="client-option ${active===c?'current':''}">
       <button class="client-path" data-client="${i}"><b>${esc(c.edition)} · ${esc(c.version)}</b>
@@ -52,6 +68,10 @@ export function chooseClient(boot,apply,message='') {
         ${c.locales.map(code=>`<button type="button" class="fchip ${c===active && code===locale?'active':''}"
           aria-pressed="${c===active && code===locale}" data-client="${i}" data-locale="${esc(code)}">${esc(lang(code))}</button>`).join('') || '<small>未找到音频语言包</small>'}
       </div></div>`).join('');
+    $('client-note').textContent = !active ?
+      (clients.some(c=>c.locales.length) ? '请选择一个客户端。' : '未检测到可用客户端，请选择游戏目录。') :
+      !active.locales.length ? '请选择已安装音频语言包的客户端。' :
+      !locale ? '请从已安装的语言中选择一种试听语言。' : '';
     sync();
   }
   function select(client,code) {
@@ -65,6 +85,7 @@ export function chooseClient(boot,apply,message='') {
     if (!b) return;
     serial++;
     $('manual-path').hidden=true;
+    $('manual').hidden=false;
     const next=clients[Number(b.dataset.client)];
     select(next,b.dataset.locale || (next===active ? locale : ''));
   };
@@ -72,8 +93,10 @@ export function chooseClient(boot,apply,message='') {
   $('path').oninput=()=>{
     const value=clean($('path').value);
     const token=++serial;
+    $('problem').hidden=true;
     active=null; locale=''; render();
     if (!value) return;
+    $('client-note').textContent='正在检查客户端…';
     setTimeout(async()=>{
       if (!valid() || token!==serial) return;
       try {
@@ -82,13 +105,20 @@ export function chooseClient(boot,apply,message='') {
         const index=clients.findIndex(c=>same(c.path,client.path));
         if (index<0) clients.push(client); else clients[index]=client;
         select(client);
-      } catch(error) { if (valid() && token===serial) problem(error); }
+      } catch(error) {
+        if (!valid() || token!==serial) return;
+        $('client-note').textContent='';
+        problem(error);
+      }
     },250);
   };
   button.onclick=async()=>{
     if (button.disabled) return;
     loading=true; sync();
-    try { await apply(active.path,locale); }
+    try {
+      if (onboarding) await apply(active.path,locale,clean($('output').value));
+      else await apply(active.path,locale);
+    }
     catch(error) { if (valid()) { loading=false; sync(); problem(error); } }
   };
   render();

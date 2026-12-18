@@ -1,7 +1,6 @@
 // 设备标识由浏览器按源分配，只在本机保存。失败时不改用其他设备发声。
+import { settings, persist } from './preferences.js';
 const media = navigator.mediaDevices;
-const savedKey = 'audio.output';
-let selected = localStorage.getItem(savedKey) || '';
 let player = null;
 let switching = Promise.resolve();
 
@@ -18,7 +17,7 @@ async function route(audio, id) {
 export async function connectOutput(audio) {
   player = audio;
   await switching;
-  if (player === audio) await route(audio, selected);
+  if (player === audio) await route(audio, settings.device);
 }
 
 export function disconnectOutput(audio) {
@@ -53,6 +52,7 @@ export function setupDevices(select, notify) {
       }
     }
     if (revision !== version) return;
+    const selected=settings.device;
     if (!options.has(selected)) options.set(selected, '上次的设备不可用，请重新选择或授权');
     select.replaceChildren(...Array.from(options, ([id, label]) => new Option(label, id)));
     select.value = selected;
@@ -63,8 +63,7 @@ export function setupDevices(select, notify) {
     select.disabled = grant.disabled = true;
     try {
       await route(player || new Audio(), id);
-      selected = id;
-      localStorage.setItem(savedKey, id);
+      await persist({device:id});
     } catch (error) {
       notify(error.message);
     } finally {

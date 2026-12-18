@@ -10,13 +10,13 @@ from pathlib import Path
 from threading import BoundedSemaphore
 
 from ..app import paths
-from . import audio, browse, sources
+from . import audio, browse, library, profile, sources
 from .jobs import Jobs
 from .setup import Setup
 
-STATIC = Path(__file__).with_name("static")
+STATIC = Path(__file__).with_name("dist")
 TYPES = {".css": "text/css", ".js": "text/javascript", ".html": "text/html"}
-ASSETS = {"/" + f.name: f for f in STATIC.iterdir() if f.suffix in TYPES}
+ASSETS = {"/" + f.name: f for f in STATIC.glob("*") if f.suffix in TYPES}
 
 
 def dispatch(server, route, data):
@@ -30,19 +30,44 @@ def dispatch(server, route, data):
             if setup.state.get("status") == "running":
                 raise ValueError("正在迁移，请等待完成")
             if route == "setup":
+                if server.previews.pending:
+                    raise ValueError("正在保存试听原件，请稍候再更改存储位置或客户端")
                 return setup.update(server, data)
             if setup.state.get("status") == "paused":
                 raise ValueError("请继续迁移")
             if route in {"retry", "retry-failed"}:
                 return server.jobs.control(route, data["id"])
-            if data["action"] not in {"export", "audit"}:
+            if data["action"] not in {"export", "archive", "audit"}:
                 raise ValueError("不支持此任务")
             if data["action"] == "export":
                 paths.prepare_output(Path(data["output"]))
             return server.jobs.start(data)
     if setup.state.get("status") in {"paused", "running"} and route != "release":
         raise ValueError("正在迁移，请等待完成")
+    catalog = route in {"library", "library-usage"}
+    if (
+        catalog
+        or route in {"parameters", "archive-favorite"}
+        or (route == "profile-update" and data.get("active") is True)
+    ):
+        # 迁移等目录查询和试听都退出，避免读取或提交原件期间移动索引。
+        with setup.library_read if catalog else server.playback:
+            if setup.state.get("status") in {"paused", "running"}:
+                raise ValueError("正在迁移，请等待完成")
+            if route == "archive-favorite":
+                return profile.archive(data["key"])
+            if route == "parameters":
+                return browse.parameters(data)
+            if route == "library":
+                return library.browse(data)
+            if route == "library-usage":
+                return library.usage()
+            return profile.update(data)
     match route:
+        case "profile":
+            return {**profile.read(), "directory": str(paths.config_dir())}
+        case "profile-update":
+            return profile.update(data)
         case "init":
             return setup.initial(server)
         case "inspect-client":
@@ -59,6 +84,12 @@ def dispatch(server, route, data):
             return sources.details(data)
         case "skin-sharing":
             return browse.skin_sharing(data)
+        case "skin-family":
+            from .family import family
+
+            return family(data)
+        case "family-media":
+            return browse.family_media(data)
         case "items":
             from .items import list_items
 
@@ -67,10 +98,10 @@ def dispatch(server, route, data):
             return browse.directory_response(data, relations=route == "relations")
         case "pcm":
             return audio.probe(browse.preview_request(data))
-        case "parameters":
-            return browse.parameters(data)
         case "preview":
             return server.previews.register(data)
+        case "preview-save":
+            return server.previews.status(data["key"])
         case "waveform":
             clip = server.previews.get(data["key"])
             return clip.waveform() if clip else None
@@ -190,7 +221,11 @@ class Handler(BaseHTTPRequestHandler):
         asset = ASSETS.get("/index.html" if path == "/" else path)
         if not asset:
             return self.send_error(404)
-        self._send(asset.read_bytes(), TYPES[asset.suffix] + "; charset=utf-8")
+        content = asset.read_bytes()
+        if asset.name == "index.html":
+            theme = profile.startup_theme()
+            content = content.replace(b'data-startup="light"', f'data-startup="{theme}"'.encode(), 1)
+        self._send(content, TYPES[asset.suffix] + "; charset=utf-8")
 
     def do_POST(self):
         # 只有同源工作台能向本机发出读写请求。禁止跨站表单及任意静态路径。
@@ -210,6 +245,15 @@ class Handler(BaseHTTPRequestHandler):
             route = self.path[5:]
             if route == "portrait":
                 self._send(sources.portrait(data), "image/png")
+            elif route == "cover":
+                from .artwork import cover
+
+                try:
+                    image = cover(data)
+                except FileNotFoundError:
+                    self._send(b"", "image/jpeg", 204)
+                else:
+                    self._send(image, "image/jpeg")
             elif route == "item-icon":
                 from .items import icon
 
@@ -235,14 +279,16 @@ def main():
     args = parser.parse_args()
     if args.path and args.path.is_file():
         parser.error("请选择英雄联盟客户端目录，不支持独立音频包")
+    if "/index.html" not in ASSETS:
+        parser.error("缺少工作台构建产物，请在仓库根目录运行 npm ci 和 npm run build")
     with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
         server.address = f"127.0.0.1:{server.server_port}"
         server.path = str(args.path.resolve()) if args.path else None
         server.locale = args.locale
         server.setup = Setup()
         server.jobs = Jobs()
-        server.previews = audio.Previews()
         server.playback = BoundedSemaphore(2)
+        server.previews = audio.Previews(server)
         print(f"声音工作台 http://{server.address}/  ·  Ctrl+C 停止", flush=True)
         try:
             server.serve_forever()
@@ -250,6 +296,8 @@ def main():
             task = server.jobs.snapshot()
             if task:
                 server.jobs.control("cancel", task["id"])
+        finally:
+            server.previews.close()
 
 
 if __name__ == "__main__":

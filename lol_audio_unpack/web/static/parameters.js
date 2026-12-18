@@ -1,4 +1,5 @@
-import { $, api } from './common.js';
+import { $, api, toast } from './common.js';
+import { settings } from './preferences.js';
 
 function duration(seconds) {
   if (seconds < 60) return seconds.toFixed(2) + ' 秒';
@@ -10,6 +11,10 @@ function duration(seconds) {
 export function watchParameters(signal) {
   const visible = new Map();
   let selected, timer, loading = false;
+  const canSave = t => settings.save_visible && !t.scope.library && !$('find').hidden && $('favorites').hidden;
+  const needsSave = t => canSave(t) && !t.saveAttempted;
+  window.addEventListener('preferences', schedule, {signal});
+  window.addEventListener('resume-find', schedule, {signal});
 
   function render(track, row) {
     const info = track.info;
@@ -33,20 +38,28 @@ export function watchParameters(signal) {
   }
 
   async function load() {
-    const pending = [...new Set([selected, ...visible.values()])]
-      .filter(t => t && !t.issue && !t.info).slice(0, 16);
-    if (!pending.length || signal.aborted) return;
+    const queue = [...new Set([selected, ...visible.values()])]
+      .filter(t => t && !t.issue && (!t.info || needsSave(t)));
+    if (!queue.length || signal.aborted) return;
     loading = true;
-    const {scope, stamp} = pending[0];
+    // 普通和经典可以同屏，各自的来源凭据与声明范围不能混用。
+    const {scope, stamp} = queue[0];
+    const pending = queue.filter(t => t.scope===scope && t.stamp===stamp).slice(0, 16);
     const items = pending.map(({id, source}) => ({id, source}));
     try {
-      const results = await api('parameters', {scope, stamp, items}, signal);
+      const save = canSave(pending[0]);
+      if (save) for (const track of pending) track.saveAttempted=true;
+      const results = await api('parameters', {scope, stamp, items, save}, signal);
       if (signal.aborted) return;
+      const failure=results.find(item => item.saveError);
+      if (save && results.some(item => !item.saveError)) window.dispatchEvent(new Event('library-changed'));
+      if (failure) toast('部分声音未能入库 · '+failure.error);
       pending.forEach((t, i) => {
         if (!results[i].error || !t.info) t.info = results[i];
       });
     } catch (error) {
       if (signal.aborted) return;
+      if (settings.save_visible) toast('自动保存失败 · '+error.message);
       for (const t of pending) t.info ||= {error:error.message};
     } finally {
       loading = false;
@@ -58,7 +71,7 @@ export function watchParameters(signal) {
 
   const observer = new IntersectionObserver(entries => {
     for (const {target, isIntersecting} of entries) {
-      if (isIntersecting && target.isConnected) {
+      if (isIntersecting && target.isConnected && target.track) {
         visible.set(target, target.track);
         render(target.track, target);
       } else visible.delete(target);
@@ -77,7 +90,12 @@ export function watchParameters(signal) {
     observe(row, track) {
       row.track = track;
       if (track.info) render(track, row);
-      else if (!track.issue) observer.observe(row);
+      if (!track.issue) observer.observe(row);
+    },
+    unobserve(row) {
+      observer.unobserve(row);
+      row.track = null;
+      visible.delete(row);
     },
     select(track) {
       selected = track;

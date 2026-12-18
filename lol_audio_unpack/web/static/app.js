@@ -1,23 +1,25 @@
+import { appearance } from './Studio.tsx';
 import { $, api, esc, field, modal, observePortraits, problem, setPortraitSource, toast } from './common.js';
 import { chooseClient, migrationView, outputField, watchOutput } from './setup.js';
 import { setupDevices } from './devices.js';
 import { mountBatch, updateTask, resultInfo, addTarget, showReport } from './batch.js';
-import { mountFind } from './find.js';
+import { mountFind, showFavorites } from './find.js';
+import { settings, loadSettings, persist } from './preferences.js';
+import { setFavorites, archiveFavorites, refreshLibrary } from './favorites.js';
+import { revealChange, selectChoice } from './interaction.js';
+import './controls.js';
 
-const defaults = {output:'', hardlink:false, format:'wav', theme:'dark',sample_format:'pcm16', group_type:false, group_event:false, hide_base:true};
-const settings = {...defaults, ...JSON.parse(localStorage.getItem('settings') || '{}')};
 const ctx = {source:null, task:null, settings, api, toast, pick, start, openFolder,
   save, batch:(id, skins) => { switchMode('batch'); addTarget(id,skins); },
-  retryFailed:()=>control('retry-failed'), cancel:() => control('cancel'), retry:() => control('retry'), refresh:preferences, deliver};
-let boot, mode = 'find';
+  retryFailed:()=>control('retry-failed'), cancel:() => control('cancel'), retry:() => control('retry'), refresh:()=>preferences(), deliver};
+let boot, profileDirectory, mode = 'find';
 const labels = {running:'处理中', cancelling:'正在取消', ok:'已完成', partial:'部分完成',
   cancelled:'已取消', failed:'失败', skipped:'已跳过'};
 const active = task => ['running','cancelling'].includes(task?.status);
 
 function save() {
-  localStorage.setItem('settings', JSON.stringify(Object.fromEntries(Object.keys(defaults).filter(k=>k!=='output').map(k=>[k,settings[k]]))));
-  document.body.classList.toggle('theme-light', settings.theme === 'light' ||
-    (settings.theme==='auto' && matchMedia('(prefers-color-scheme:light)').matches));
+  appearance(settings,save);
+  return persist();
 }
 
 async function pick(kind) {
@@ -43,14 +45,21 @@ $('dialog').addEventListener('click', async e => {
 });
 
 function switchMode(next) {
-  if (!ctx.source) return choose();
+  if (!ctx.source && (next!=='favorites' || !profileDirectory || boot.outputError)) return choose();
+  const previous=mode;
   mode = next;
+  $('source').hidden = mode === 'favorites';
   $('welcome').hidden = true;
-  for (const name of ['find','batch']) {
-    $(name).hidden = name !== mode;
-    $(name+'-tab').classList.toggle('active', name === mode);
+  $('find').hidden = mode === 'batch';
+  $('batch').hidden = mode !== 'batch';
+  if (mode !== 'batch') showFavorites(mode === 'favorites');
+  if (previous !== mode && mode === 'find') window.dispatchEvent(new Event('resume-find'));
+  selectChoice($('find-tab').parentElement, $(mode+'-tab'));
+  if (mode === 'batch') {
+    refreshLibrary();
+    mountBatch($('batch'), ctx);
   }
-  if (mode === 'batch') mountBatch($('batch'), ctx);
+  if (previous!==next) revealChange(next==='find' ? document.querySelector('#find .col-mid') : $(next));
   observePortraits();
 }
 
@@ -64,10 +73,10 @@ function attach(source) {
   switchMode('find');
 }
 
-async function applySetup(path,locale) {
-  const result=await api('setup',{path,locale,root:$('output').value});
+async function applySetup(path,locale,root) {
+  const result=await api('setup',{action:root===undefined?'client':'onboard',path,locale,root});
   if (result.moving) { migrationView(); return; }
-  const same=ctx.source?.scope.client===path && ctx.source?.locale===locale;
+  const same=ctx.source?.scope.client===path && ctx.source?.locale===locale && result.source?.label===ctx.source?.label;
   Object.assign(settings,result.paths);
   $('dialog').close();
   if (!same) attach(result.source);
@@ -78,6 +87,7 @@ async function choose() {
   try {
     boot=await api('init');
     if (boot.moving) return migrationView();
+    if (!boot.onboarding && boot.outputError) return preferences();
     chooseClient(boot,applySetup);
   } catch(error) { problem(error); }
 }
@@ -92,7 +102,7 @@ function selectBox(id,label,options,value) {
 function deliveryFields(format, single=false) {
   return `<div class="export-options">
     ${selectBox('format',single?'保存格式':'默认导出格式',formats,format)}
-    <div id="samples" ${single && format==='wem'?'hidden':''}>${selectBox('sampling','WAV 采样格式',samples,settings.sample_format)}</div>
+    <div id="samples" ${format==='wem'?'hidden':''}>${selectBox('sampling','WAV 采样格式',samples,settings.sample_format)}</div>
     <div class="line wrap"><span>输出分组</span>
       <label><input type="checkbox" id="group_type" ${settings.group_type?'checked':''}>按音频类型</label>
       <label><input type="checkbox" id="group_event" ${settings.group_event?'checked':''}>按事件</label></div>
@@ -115,52 +125,89 @@ function exportOptions() {
     group_type:$('group_type').checked,group_event:$('group_event').checked,hardlink:$('format').value!=='wav' && $('hardlink').checked};
 }
 
-async function preferences() {
-  if (!ctx.source) return choose();
+async function preferences(page='general') {
+  if (!ctx.source && !profileDirectory) return;
   try { boot=await api('init'); }
   catch(error) { return problem(error); }
   if (boot.moving) return migrationView();
-  const dialog = modal('工作台设置', `${outputField(boot)}
-    <details><summary>默认导出格式 · ${formats[settings.format]}</summary>${deliveryFields(settings.format,true)}</details>
+  if (boot.onboarding && mode!=='favorites') return chooseClient(boot,applySetup);
+  const pages = [['general','工作台'],['player','播放器'],['delivery','存储与导出']];
+  const option = (id, label, description, checked) => `<label class="pref-option">
+    <span>${label}<small>${description}</small></span>
+    <input type="checkbox" role="switch" aria-label="${label}" id="${id}" ${checked?'checked':''}></label>`;
+  const dialog = modal('工作台设置', `<div class="preferences">
+    <nav aria-label="设置分类">${pages.map(([id,name])=>`<button data-page="${id}" aria-controls="pref-${id}">${name}</button>`).join('')}</nav>
+    <section id="pref-general">
+    <div class="line space"><label for="theme">外观</label>
+      <select id="theme" class="input"><option value="dark">海克斯</option><option value="light">清爽</option><option value="auto">跟随系统</option></select></div>
+    ${option('show-recent','显示最近访问','在左栏保留本次访问的最近 4 个对象。关闭后清空记录。',settings.recent)}
+    ${option('hide-default','默认隐藏原皮共用的声音','查看其他皮肤时，优先显示独立声音。',settings.hide_base)}
+    </section>
+    <section id="pref-player" hidden>
     <div class="field"><label for="playback-device">试听输出设备</label>
       <div class="line"><select class="input" id="playback-device"></select></div>
       <small id="device-note">切换后立即生效。</small></div>
-    <label class="line"><input type="checkbox" id="hide-default" ${settings.hide_base?'checked':''}>默认隐藏原皮共用的声音</label>
-    <div class="line space"><label for="theme">外观</label>
-      <select id="theme" class="input"><option value="dark">深色工作室</option><option value="light">浅色桌面</option><option value="auto">跟随系统</option></select></div>`,
-    '<button class="btn btn-sec" id="reset-source">切换客户端</button><button class="btn btn-primary" id="save">保存设置</button>');
+    ${option('enable-region','区间循环','在播放器中显示 A/B 起止点，仅影响试听。',settings.region)}
+    </section>
+    <section id="pref-delivery" hidden>${outputField(boot)}
+      ${option('save-preview','试听时自动保存原件','播放时在后台保存到媒体库。关闭时，收藏和导出仍会保留原件。',settings.save_preview)}
+      ${option('save-visible','浏览时自动保存原件','读取列表时长时就入库，即使没有点击播放。滚动长列表会增加磁盘占用。',settings.save_visible)}
+      ${deliveryFields(settings.format)}
+      <div class="config-location">配置与收藏<small class="mono">${esc(profileDirectory)}</small>
+        <small>更改存储位置会迁移媒体库。偏好和收藏记录保留在配置目录。</small></div></section>
+    </div>`,
+    '<button class="btn btn-sec" id="cancel-settings">取消</button><button class="btn btn-primary" id="save">保存设置</button>');
   $('theme').value=settings.theme;
+  const tabs=dialog.querySelectorAll('[data-page]');
+  function activate(page) {
+    for (const tab of tabs) $('pref-'+tab.dataset.page).hidden=tab.dataset.page!==page;
+    selectChoice(tabs[0].parentElement, dialog.querySelector(`[data-page="${page}"]`));
+  }
+  for (const tab of tabs) tab.onclick=()=>activate(tab.dataset.page);
+  activate(page);
   setupDevices($('playback-device'),message=>{ if ($('device-note')) $('device-note').textContent=message; });
   bindFormat();
-  $('reset-source').onclick = choose;
+  $('cancel-settings').onclick = () => dialog.close();
   const button=$('save');
   const sync=watchOutput(boot,button);
+  if (button.disabled || boot.outputError) activate('delivery');
   button.onclick=async()=>{
-    const changes={...exportOptions(),hide_base:$('hide-default').checked,theme:$('theme').value};
+    const changes={...exportOptions(),hide_base:$('hide-default').checked,theme:$('theme').value,recent:$('show-recent').checked};
+    changes.region=$('enable-region').checked;
+    changes.save_preview=$('save-preview').checked;
+    changes.save_visible=$('save-visible').checked;
+    const root=$('output').value.trim();
     button.disabled=true;
     try {
-      if ($('output').value.trim()!==boot.custom) await applySetup(ctx.source.scope.client,ctx.source.locale);
       Object.assign(settings,changes);
-      save();
+      await save();
+      if (root!==boot.custom || boot.outputError) {
+        const result=await api('setup',{action:'output',root});
+        if (result.moving) return migrationView();
+        Object.assign(settings,result.paths);
+      }
+      window.dispatchEvent(new Event('preferences'));
       if (!button.isConnected) return;
       dialog.close();
+      if (!ctx.source && mode!=='favorites') return init();
       if (mode==='batch') switchMode(mode);
-      window.dispatchEvent(new Event('preferences'));
+      if (mode==='favorites') refreshLibrary();
     } catch(error) { sync(); problem(error); }
   };
 }
 
-function deliver(tracks, format, picked=false) {
+function deliver(tracks, format, picked=false, favorites=false) {
   const single = tracks.length===1;
-  const label = picked ? '导出所选 '+tracks.length+' 条' : '导出当前音频';
+  const label = favorites ? '从媒体库导出 '+tracks.length+' 条' : picked ? '导出所选 '+tracks.length+' 条' : '导出当前音频';
   const severalScopes = tracks.some(t=>JSON.stringify(t.scope)!==JSON.stringify(tracks[0].scope));
   const items = tracks.map(({scope,stamp,id,source,preferred})=>({scope,stamp,id,source,preferred}));
   const dialog = modal(label, `
-    <div class="line wrap"><label><input name="destination-type" type="radio" checked id="default-output"> 默认目录</label>
+    <div class="line wrap"><label><input name="destination-type" type="radio" checked id="default-output"> 默认导出目录</label>
       <label><input name="destination-type" type="radio" id="other-output"> 另存到其他目录</label></div>
     <div hidden id="other-path">${field('仅本次使用','destination','','请选择或输入完整目录')}</div>
     ${single?`<label class="field" for="filename">文件名（可选）<input class="input" id="filename" placeholder="可写一句台词或备注"></label>`:''}
     <small id="export-path" class="mono"></small>
+    ${tracks.some(t=>!t.scope.library) ? `<small class="export-library">原件同时保留在本地媒体库<span class="mono">${esc(settings.library)}</span></small>` : ''}
     <details><summary id="advanced">高级设置</summary>${deliveryFields(format,true)}</details>`,
     '<button class="btn btn-sec" id="back">取消</button><button class="btn btn-primary" id="send">导出</button>');
   const button=$('send');
@@ -216,8 +263,6 @@ function deliver(tracks, format, picked=false) {
     button.disabled = true;
     try {
       await start({kind:'selection',action:'export',label:'导出 '+formats[options.format]+' · '+items.length+' 条',items,output:destination(),...options});
-      settings.format=options.format;
-      save();
       if (button.isConnected) dialog.close();
     } catch (err) { problem(err); }
     finally { button.disabled=false; }
@@ -239,6 +284,7 @@ function showTask(task) {
   if (active(task)) polling = setTimeout(poll, 400);
   else if (last?.id === task.id && active(last)) {
     const folder=task.result?.folder || task.result?.output;
+    if (['archive','export'].includes(task.result?.action)) window.dispatchEvent(new Event('library-changed'));
     if (folder && task.status==='ok') toast('导出完成',()=>openFolder(folder));
     else toast($('task').textContent + '，点击顶部任务查看结果');
   }
@@ -296,6 +342,7 @@ function taskInfo() {
       <div class="mono">${esc(r.export)}</div>
       ${(r.files || []).map(f => `<div class="mono">${esc(f.file)} ${f.reused?'· 已复用':''}</div>`).join('')}
       ${(r.export_errors || []).map(f => `<div class="error">${esc(f.file)} · ${esc(f.error)}</div>`).join('')}
+      ${(r.archive_errors || []).map(f => `<div class="error">ID ${esc(f.id)} · ${esc(f.error)}</div>`).join('')}
       </div>`).join('')}</div>`,
     `<button class="btn btn-ghost" id="task-log">任务记录</button>
     ${work ? '<button class="btn btn-sec" id="abort">取消任务</button>' :
@@ -303,6 +350,7 @@ function taskInfo() {
     ${ctx.task.retryable ? '<button class="btn btn-sec" id="retry-failed">仅重试失败项</button>' : ''}
     ${rows.length ? '<button class="btn btn-sec" id="report">完整报告</button>' : ''}
     ${result?.output ? '<button class="btn btn-sec" id="folder">打开所在文件夹</button>' : ''}
+    ${result?.action==='archive' ? '<button class="btn btn-primary" id="show-library">查看媒体库</button>' : ''}
     `);
   $('task-log').onclick = () => showLog(ctx.task);
   if ($('abort')) $('abort').onclick = ctx.cancel;
@@ -310,17 +358,22 @@ function taskInfo() {
   if ($('retry-failed')) $('retry-failed').onclick = ctx.retryFailed;
   if ($('report')) $('report').onclick = () => { $('dialog').close(); showReport(ctx.task,ctx); };
   if ($('folder')) $('folder').onclick = () => openFolder(result.folder || result.output);
+  if ($('show-library')) $('show-library').onclick = () => { $('dialog').close(); switchMode('favorites'); };
 
 }
 
 $('choose').onclick = $('source').onclick = choose;
 $('guide').onclick = () => modal('找声音与导出',`
-  <div><b>找声音</b><p>先选大类再按需细分，例如“互动 → 对话”。也能直接搜“初遇 亚索”“对话 基兰”“大招”或原始事件名。关联对象有多个时选任意一个即可。没识别的可在“其他”里找。用 id:238018645 可搜指定音频。</p></div>
-  <div><b>试听</b><p>点一条声音就能听。用 ↑ ↓ 切换，空格暂停或继续。展开皮肤旁的炫彩可以查看其他款式。</p></div>
-  <div><b>导出</b><p>点右下角保存当前声音。用 ＋ 加入清单后，右下角只导出已选声音。再次点全选框取消当前结果。</p></div>
-  <div><b>节省空间</b><p>试听和导出过的原件会自动保留。高级设置里的硬链接只适用于同一卷上的原始音频。两个文件名共用一份数据，删除导出文件不影响原件，原地修改会同时改动原件。用于剪辑时建议保持关闭。</p></div>`);
-$('settings').onclick = preferences;
+  <div><b>找声音</b><p>滚动英雄名单或靠近名单右缘，点浮出的首字母跳转。悬停大类或点击旁边的箭头展开筛选，例如“互动 → 对话”。使用列表右侧的目录跳转。也能直接搜“初遇 亚索”“对话 基兰”“大招”或原始事件名。关联对象有多个时选任意一个即可。没识别的可在“其他”里找。用 id:238018645 可搜指定音频。</p></div>
+  <div><b>试听与收藏</b><p>点声音试听，用 ↑ ↓ 切换，空格暂停或继续。播放器可切换播放顺序，在设置中可开启 A/B 区间循环。点爱心保存原件并加入“我的收藏”。取消收藏仍保留原件。</p></div>
+  <div><b>本地媒体库</b><p>按游戏版本和语言找回已保存的声音。游戏更新或卸载后仍可试听和导出。相同原件只存一份。默认浏览、试听不入库，可在“设置 → 存储与导出”分别开启自动保存。</p></div>
+  <div><b>普通与经典</b><p>同一款皮肤只列一次。点“展开模式”查看两种模式的不同声音，也可以切换模式或输入完整皮肤 ID 单独选择。批量勾选整位英雄会包含经典模式。只想取当前列表时，用“全选结果”。“＋ 批量”带入所选皮肤，包含共用声音，无需另选原皮。</p></div>
+  <div><b>批量处理</b><p>批量入库和音频导出默认包含英雄的选人音频。只想要独有声音，可勾选“仅取独有音频”。同一英雄的相同原件默认只导出一份，需要保留不同来源时可在高级设置中分别导出。事件检查只读。</p></div>
+  <div><b>导出</b><p>右下角默认导出当前声音，有勾选时只导出清单内的声音。也可右键任意声音，选择“导出此条”，不影响已有勾选。媒体库和找声音各自保留选择。另存只更改本次文件的去向，从游戏导出的原件仍保留在媒体库。</p></div>
+  <div><b>节省空间</b><p>高级设置里的硬链接只适用于同一卷上的原始音频。两个文件名共用一份数据，删除导出文件不影响原件，原地修改会同时改动原件。用于剪辑时建议保持关闭。</p></div>`);
+$('settings').onclick = () => preferences(mode==='favorites' ? 'delivery' : 'general');
 $('find-tab').onclick = () => switchMode('find');
+$('favorites-tab').onclick = () => switchMode('favorites');
 $('batch-tab').onclick = () => switchMode('batch');
 $('task').onclick = taskInfo;
 $('reconnect').onclick = () => ctx.source ? poll() : init();
@@ -328,22 +381,54 @@ $('reconnect').onclick = () => ctx.source ? poll() : init();
 async function init() {
   try {
     boot=await api('init');
-    if (boot.moving) return migrationView();
+    if (boot.moving) {
+      delete document.documentElement.dataset.startup;
+      return migrationView();
+    }
+    const profile=await api('profile');
+    profileDirectory=profile.directory;
+    loadSettings(profile.settings);
+    setFavorites(profile.favorites);
+    save();
+    delete document.documentElement.dataset.startup;
+    window.dispatchEvent(new Event('profile-loaded'));
     Object.assign(settings,boot.paths);
     showTask(boot.task);
-    if (boot.configured && boot.client.locales.includes(boot.locale)) {
-      const source=await api('open',{path:boot.client.path,locale:boot.locale});
-      return attach(source);
+    if (!boot.onboarding && boot.outputError) {
+      $('welcome').hidden=false;
+      $('welcome').querySelector('p').textContent=boot.outputError;
+      $('choose').textContent='确认存储位置';
+      return preferences();
     }
+    if (!boot.onboarding) archiveFavorites();
+    if (boot.configured && boot.client.locales.includes(boot.locale)) {
+      try {
+        const source=await api('open',{path:boot.client.path,locale:boot.locale});
+        return attach(source);
+      } catch(error) {
+        if (ctx.source) throw error;
+        toast('客户端打开失败，仍可使用媒体库。'+error.message);
+      }
+    }
+    mountFind(ctx);
+    if (!boot.outputError && (boot.stored || profile.favorites.length)) return switchMode('favorites');
     $('welcome').hidden=false;
+    if (!boot.onboarding) {
+      $('welcome').querySelector('p').textContent='请选择要读取的游戏客户端和音频语言。';
+      $('choose').textContent='选择客户端';
+    }
     chooseClient(boot,applySetup);
   } catch(error) {
+    delete document.documentElement.dataset.startup;
     $('welcome').hidden=false;
-    if (boot?.clients) chooseClient(boot,applySetup,error.message);
+    if (boot?.clients && profileDirectory) {
+      if (!ctx.source) mountFind(ctx);
+      chooseClient(boot,applySetup,error.message);
+    }
+    else if (boot?.clients) modal('无法打开本地配置',`<p>${esc(error.message)}</p><p>如果程序刚更新，请重启 lau-web 服务。请确认配置目录可读写。</p>`);
     else problem(error);
   }
 }
 
 matchMedia('(prefers-color-scheme:light)').addEventListener('change',()=>{ if (settings.theme==='auto') save(); });
-save();
 init();

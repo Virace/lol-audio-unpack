@@ -1,0 +1,228 @@
+#favorites {
+  min-width: 0;
+  container-type: inline-size;
+}
+#favorites > header {
+  padding: 12px 16px;
+  flex: none;
+  flex-wrap: wrap;
+}
+#favorites #favorite-search {
+  min-width: 0;
+  width: min(52%, 380px);
+}
+.favorite-layout {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: clamp(172px, 22%, 240px) minmax(0, 1fr);
+}
+.favorite-directory,
+.favorite-content {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.favorite-directory {
+  background: var(--bg-rail);
+  border-right: 1px solid var(--border);
+  overflow: auto;
+}
+#library-view {
+  padding: 10px 9px;
+}
+#library-view button {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  gap: 9px;
+  padding: 9px;
+  color: var(--text-2);
+  border-radius: 2px;
+  font-weight: 600;
+}
+#library-view button:hover:not(.active) {
+  background: var(--hover);
+}
+#library-view button[aria-pressed=true] {
+  color: var(--primary);
+}
+.theme-light #library-view button {
+  border-radius: 6px;
+}
+#library-view svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#starred-count {
+  margin-left: auto;
+}
+.library-filters {
+  display: grid;
+  gap: 7px;
+  padding: 0 12px 12px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 7px;
+}
+.library-filters select {
+  width: 100%;
+  min-width: 0;
+  font-size: 12px;
+  text-overflow: ellipsis;
+}
+#library-storage {
+  margin: auto 9px 8px;
+  padding: 8px 4px;
+  color: var(--primary);
+  flex: none;
+  height: auto;
+  border-top: 1px solid var(--border);
+}
+#library-pagination {
+  padding: 10px;
+  justify-content: center;
+  border-top: 1px solid var(--border);
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+#library-warning {
+  overflow: auto;
+  max-height: 80px;
+  overflow-wrap: anywhere;
+}
+#favorite-list[aria-busy=true] {
+  opacity: .6;
+  pointer-events: none;
+}
+#library-size {
+  font-variant-numeric: tabular-nums;
+}
+#favorite-order {
+  margin: 9px 10px 6px;
+  flex: none;
+}
+#favorite-order button {
+  flex: 1;
+}
+#favorite-sections {
+  overflow: auto;
+  flex: 1;
+  min-height: 80px;
+  scrollbar-width: thin;
+  padding: 0 9px 12px;
+}
+#favorite-sections button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  text-align: left;
+  padding: 8px;
+  border-radius: 2px;
+  overflow-wrap: anywhere;
+  transition: background-color .12s;
+}
+.theme-light #favorite-sections button {
+  border-radius: 6px;
+}
+#favorite-sections button:hover {
+  background: var(--hover);
+}
+#favorite-sections button[aria-pressed=true] {
+  background: var(--active-bg);
+  color: var(--primary);
+  font-weight: 600;
+}
+.favorite-content {
+  position: relative;
+  min-width: 0;
+  container-type: inline-size;
+}
+.favorite-tools {
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+  min-height: 42px;
+  font-size: 12px;
+}
+.favorite-tools label, #favorites input[type=checkbox] {
+  cursor: pointer;
+}
+#favorites input[type=checkbox] {
+  margin: 0;
+  accent-color: var(--primary);
+}
+#favorite-clear {
+  margin-left: auto;
+}
+body:not(.collapsed) #favorite-export {
+  display: none;
+}
+#favorites #favorite-list {
+  padding: 0;
+}
+#favorites .favorite-row {
+  padding: 0 12px 0 14px;
+  transition: background-color .13s;
+}
+#favorites .favorite-play {
+  display: grid;
+  grid-template-columns: auto minmax(0,1fr) minmax(0,1.35fr) minmax(0,1fr);
+  gap: 12px;
+  padding: 10px 12px;
+  overflow-wrap: anywhere;
+}
+.dense #favorites .favorite-play {
+  padding-block: 5px;
+}
+#favorites .favorite-play small {
+  margin-top: 2px;
+}
+.favorite-play .saved-event small {
+  font: 11px/1.5 var(--mono);
+}
+.favorite-row.current .favorite-icon {
+  color: var(--play-fg);
+  background: var(--play-accent);
+}
+#favorites .favorite-row [data-forget] {
+  padding: 5px;
+  width: 30px;
+  flex: none;
+}
+#favorites .favorite-row [data-forget][aria-pressed=false]:not(:hover) {
+  color: var(--text-3);
+}
+#favorite-list .empty {
+  padding: 48px 20px;
+  text-align: center;
+  line-height: 1.8;
+}
+#favorite-list .empty b {
+  color: var(--text);
+  font-size: 15px;
+}
+@container (max-width: 610px) {
+  #favorites .favorite-play {
+    grid-template-columns: auto minmax(0,1fr) minmax(0,1fr);
+    gap: 4px 10px;
+    padding: 8px 10px;
+  }
+  .favorite-play .favorite-icon {
+    grid-row: 1 / span 2;
+  }
+  .favorite-play .saved-event {
+    grid-area: 2 / 2 / 3 / -1;
+    font-size: 12px;
+  }
+  .favorite-play .saved-event small {
+    display: inline;
+    margin-left: 6px;
+  }
+}

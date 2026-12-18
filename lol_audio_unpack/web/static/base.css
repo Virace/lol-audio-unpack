@@ -134,9 +134,10 @@ button { cursor: pointer; border: none; background: none; padding: 0; }
   display: inline-flex; padding: 2px; border-radius: 7px;
   background: var(--bg-rail); border: 1px solid var(--border); gap: 2px;
 }
-.seg button { height: 26px; padding: 0 10px; border-radius: 5px; font-size: 12px; color: var(--text-2); font-weight: 600; transition: all 0.12s; }
+.seg button { height: 26px; padding: 0 10px; border-radius: 5px; font-size: 12px; color: var(--text-2); font-weight: 600; transition: color .16s; }
 .seg button:hover { color: var(--text); }
-.seg button.active { background: var(--surface-2); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,0.12); }
+.seg button.active { color: var(--primary); }
+.seg:not(.has-choice) button.active { background: var(--surface); box-shadow: 0 1px 3px #0d235426; }
 
 .page-root { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
 .app-area { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; position: relative; }
@@ -198,15 +199,17 @@ button { cursor: pointer; border: none; background: none; padding: 0; }
 }
 .cat-tab {
   height: 28px; border-radius: 6px; font-size: 12px; font-weight: 600;
-  color: var(--text-2); background: transparent; border: 1px solid transparent; transition: all 0.12s;
+  color: var(--text-2); background: transparent; border: 1px solid transparent; transition: color .16s;
 }
-.cat-tab:hover { background: var(--hover); color: var(--text); }
-.cat-tab.active { background: var(--surface-2); color: var(--text); border-color: var(--border-strong); }
+.cat-tab:hover:not(.active) { background: var(--hover); color: var(--text); }
+.cat-tab.active { color: var(--primary); }
 
 .left-search-box { padding: 4px 10px 8px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
 .recent-strip {
-  display: flex; align-items: center; gap: 5px; margin-top: 7px; overflow-x: auto; padding-bottom: 1px;
+  display: flex; align-items: center; gap: 5px; margin-top: 9px; overflow-x: auto; padding-bottom: 7px;
 }
+.recent-strip::-webkit-scrollbar { height: 2px; }
+.recent-strip::-webkit-scrollbar-thumb { background: var(--text-3); }
 .recent-pill {
   display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 7px 0 3px;
   border-radius: 999px; background: var(--surface); border: 1px solid var(--border);
@@ -237,16 +240,25 @@ button { cursor: pointer; border: none; background: none; padding: 0; }
 .roster-main { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
 
 .az-rail {
-  width: 21px; flex-shrink: 0; border-left: 1px solid var(--border);
-  display: flex; flex-direction: column; align-items: center; justify-content: center;
-  padding: 4px 0; gap: 1px; overflow-y: auto;
+  position: absolute; z-index: 3; top: 50%; right: 11px;
+  display: flex; flex-direction: column; padding: 4px 3px; gap: 1px;
+  max-height: calc(100% - 12px); overflow-y: auto; scrollbar-width: none;
+  background: color-mix(in srgb, var(--surface) 79%, transparent);
+  border: 1px solid var(--border); border-radius: 15px;
+  box-shadow: 0 3px 14px #071a391c; backdrop-filter: blur(12px);
+  opacity: 0; transform: translate(6px, -50%); pointer-events: none;
+  transition: opacity .16s ease, transform .18s ease-out;
+}
+.az-rail:is(.near, :has(:focus-visible)), .roster-wrap:has(.overlay-rail.scrolling) .az-rail {
+  opacity: 1; transform: translate(0, -50%); pointer-events: auto;
 }
 .az-btn {
-  width: 17px; height: 15px; border-radius: 3px; font-size: 9.5px; font-weight: 700;
-  color: var(--text-3); display: grid; place-items: center;
+  width: 20px; flex: 0 1 19px; min-height: 16px; border-radius: 10px; font-size: 11px; font-weight: 700;
+  color: var(--text-2); display: grid; place-items: center;
+  transition: color .12s, background-color .12s;
 }
-.az-btn:hover { background: var(--hover); color: var(--text); }
-.az-btn.active { background: var(--primary); color: var(--primary-fg); }
+.az-btn:is(:hover,:focus-visible) { background: var(--active-bg); color: var(--primary); }
+.az-btn[aria-current] { background: var(--primary); color: var(--primary-fg); }
 
 /* 中栏：唯一对象主头 + 紧邻皮肤选择 + 动态二级筛选 */
 .mid-hero-hd {
@@ -292,44 +304,18 @@ button { cursor: pointer; border: none; background: none; padding: 0; }
 
 /* 中栏减线条无框分组音轨列表 */
 .mid-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 18px 18px; }
-.ev-section { margin-bottom: 16px; }
-.ev-sec-hd {
-  display: flex; align-items: center; justify-content: space-between; gap: 10px;
-  padding: 4px 6px 6px;
-}
 .type-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
 .td-VO { background: var(--vo); }
 .td-SFX { background: var(--sfx); }
 .td-MUS { background: var(--mus); }
 .td-CTRL { background: var(--text-3); }
 
-.trk-row {
-  display: flex; align-items: center; gap: 10px; padding: 8px 10px 8px 12px;
-  border-radius: 8px; cursor: pointer; position: relative;
-  transition: background 0.1s; margin-bottom: 2px;
-}
-.trk-row:hover { background: var(--hover); }
-.trk-row.selected { background: var(--active-bg); }
-.trk-row.playing::before {
-  content: ""; position: absolute; left: 2px; top: 7px; bottom: 7px;
-  width: 3px; border-radius: 99px; background: var(--play-accent);
-}
-.trk-row.missing-row { opacity: 0.72; cursor: default; background: var(--err-bg); }
-.trk-row .row-add { opacity: 0.35; transition: opacity 0.12s; }
-.trk-row:hover .row-add, .trk-row.selected .row-add { opacity: 1; }
-
 .play-btn {
   width: 28px; height: 28px; border-radius: 50%; flex-shrink: 0;
   border: 1px solid var(--border-strong); background: var(--surface);
-  display: grid; place-items: center; font-size: 10px; transition: all 0.12s;
+  display: grid; place-items: center; font-size: 10px;
+  transition: color .14s, background-color .14s, border-color .14s;
 }
-.trk-row:hover .play-btn { border-color: var(--primary); }
-.trk-row.playing .play-btn { background: var(--play-accent); border-color: var(--play-accent); color: var(--play-fg); }
-
-.mini-wave { width: 92px; height: 20px; display: flex; align-items: center; gap: 1.5px; flex-shrink: 0; }
-.mini-wave span { flex: 1; background: var(--wave-idle); border-radius: 1px; }
-.mini-wave span.lit { background: var(--wave-lit); }
-
 .ctrl-note {
   padding: 8px 12px; border-radius: 7px; background: var(--surface); border: 1px dashed var(--border-strong);
   font-size: 12px; color: var(--text-3); display: flex; align-items: center; gap: 8px;
