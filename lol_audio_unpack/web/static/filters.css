@@ -1,0 +1,169 @@
+.facets {
+  margin-top: 8px;
+  position: relative;
+  color: var(--text-2);
+  container-type: inline-size;
+  z-index: 32;
+}
+.facet-strip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  white-space: nowrap;
+}
+.facet-strip > * {
+  flex-shrink: 0;
+}
+.facets button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 25px;
+  padding: 3px 8px;
+  gap: 4px;
+  border-radius: 6px;
+  font-size: 12px;
+  transition:
+    background-color 0.15s,
+    color 0.15s;
+}
+.facet-options button:hover,
+.facet-strip > .facet-expand:is(:hover, [aria-expanded='true']) {
+  background: var(--hover);
+  color: var(--text);
+}
+.facet-pair {
+  display: flex;
+  border-radius: 6px;
+  background: var(--surface-2);
+  transition:
+    background-color 0.15s,
+    color 0.15s;
+}
+.facet-pair:is(:hover, :focus-within, :has([aria-expanded='true'])) {
+  background-color: var(--active-bg);
+  color: var(--primary);
+}
+.facet-pair > button {
+  background: none;
+  color: inherit;
+}
+.facet-pair > button:first-child {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  max-width: min(205px, 29vw);
+}
+.facet-pair > button:not(:only-child):first-child {
+  padding-right: 1px;
+}
+.facet-pair .facet-expand {
+  padding-inline: 3px 6px;
+}
+.facet-expand span {
+  overflow: hidden;
+  max-width: 145px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.facets .facet-expand[aria-expanded='true'] svg:last-child {
+  transform: rotate(180deg);
+}
+.facets .facet-expand svg:last-child {
+  transition: transform 0.14s;
+}
+.facet-strip .facet-pair[data-active='true'],
+.facet-options button[aria-pressed='true'] {
+  color: var(--primary-fg);
+  background-color: var(--primary);
+}
+body:not(.theme-light) .facet-pair,
+body:not(.theme-light) .facets button {
+  border-radius: 2px;
+}
+body:not(.theme-light) .facet-pair[data-active='true'],
+body:not(.theme-light) .facet-options button[aria-pressed='true'] {
+  color: #f8e4b3;
+  background: linear-gradient(#453822, #1d2329);
+  box-shadow: inset 0 0 0 1px #b49760;
+}
+.facet-popover {
+  position: absolute;
+  z-index: 32;
+  top: 100%;
+  padding-top: 8px;
+  width: max-content;
+  max-width: min(100%, clamp(340px, 54cqi, 680px));
+}
+.facet-panel {
+  max-height: min(44vh, 370px, var(--facet-room, 44vh));
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  box-shadow: var(--shadow);
+  padding: 10px 12px;
+}
+body:not(.theme-light) .facet-panel {
+  border-radius: 2px;
+  border-color: #80683b;
+}
+.facet-panel input {
+  margin-bottom: 8px;
+  width: min(100%, 310px);
+  font-size: 12px;
+}
+.facet-options {
+  display: grid;
+  grid-template-columns: 70px minmax(0, 1fr);
+  gap: 5px;
+}
+.facet-options + .facet-options,
+.facet-options + input {
+  margin-top: 8px;
+}
+.facet-options > span {
+  font-size: 12px;
+  padding-top: 4px;
+}
+.facet-options > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.facet-options button {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  background: var(--surface-2);
+  color: var(--text);
+}
+@container (max-width: 620px) {
+  .facet-strip {
+    gap: 2px;
+  }
+  .facet-strip button {
+    padding-inline: 5px;
+  }
+  .facet-pair .facet-expand {
+    padding-inline: 2px 3px;
+  }
+  .facet-expand span {
+    max-width: 92px;
+  }
+  .facet-pair > button:first-child {
+    max-width: 126px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .facet-pair,
+  .facets button,
+  .facets .facet-expand svg:last-child {
+    transition: none;
+  }
+}

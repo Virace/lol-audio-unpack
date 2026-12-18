@@ -36,7 +36,7 @@ export async function api(route, data={}, signal) {
     const detail = await response.json().catch(() => ({}));
     throw new Error(detail.error || '本机服务无法完成请求');
   }
-  if (route === 'portrait' || route === 'item-icon') return response.blob();
+  if (route === 'cover' || route === 'portrait' || route === 'item-icon') return response.blob();
   return response.json();
 }
 
@@ -65,9 +65,11 @@ export function field(label, id, value, hint='') {
 
 let currentScope;
 const images = new Map();
+const decoded = new Map();
 export function setPortraitSource(source) {
   images.forEach(p => p.then(url => { if (url) URL.revokeObjectURL(url); }));
   images.clear();
+  decoded.clear();
   currentScope = source.scope;
 }
 
@@ -75,7 +77,8 @@ export function avatar(entry, size=28) {
   const photo = ((entry.group === 'champion' && entry.number) || entry.icon);
   const symbol = entry.group === 'map' ? entry.number : entry.name?.[0];
   const portrait = entry.group==='item' ? 'item:'+entry.number : entry.id;
-  return `<span class="av" style="width:${size}px;height:${size}px" ${photo ? `data-portrait="${esc(portrait)}"` : ''}>${esc(symbol)}</span>`;
+  const url = photo && decoded.get(portrait);
+  return `<span class="av" style="width:${size}px;height:${size}px" ${photo ? `data-portrait="${esc(portrait)}"` : ''}>${url ? `<img alt="" src="${url}">` : esc(symbol)}</span>`;
 }
 
 // 仅请求进入视口的头像。离线库不借其他客户端的资料。
@@ -90,11 +93,15 @@ const portraits = new IntersectionObserver(entries => {
         api('portrait', {...currentScope,champion}))
         .then(blob => URL.createObjectURL(blob)).catch(() => null));
     }
-    images.get(champion).then(url => {
-      if (!url || !target.isConnected) return;
+    const pending = images.get(champion);
+    pending.then(async url => {
+      if (!url || !target.isConnected || images.get(champion)!==pending) return;
       const img = new Image();
       img.alt = '';
       img.src = url;
+      try { await img.decode(); } catch { return; }
+      if (!target.isConnected || images.get(champion)!==pending) return;
+      decoded.set(champion,url);
       target.replaceChildren(img);
     });
   }

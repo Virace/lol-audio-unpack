@@ -42,6 +42,17 @@ export function visibleEvent(model, event) {
   return !model.hideShared || event.tracks.some(t => !shared(t, event));
 }
 
+// 目录和筛选采用同一顺序，分类内沿用原始事件顺序。
+export function orderEvents(list) {
+  const rank = (values, key) => {
+    const i = values.indexOf(key);
+    return i < 0 ? values.length : i;
+  };
+  return list.sort(({e:a},{e:b}) =>
+    rank(families,a.group)-rank(families,b.group) || a.group.localeCompare(b.group) ||
+    rank(order,a.tag)-rank(order,b.tag) || a.tag.localeCompare(b.tag));
+}
+
 // 使用实际匹配的事件行计数，每条声明只计一次，不按音频条数放大。
 export function tags(results, current, field='tag') {
   const counts = new Map();
@@ -89,17 +100,25 @@ export function groups(model) {
       (!prefix || prefix==='id' || [key,fields[0],fields.at(-1)].includes(prefix));
   };
   const matches = t => (type==='ALL' || t.type===type) &&
-    (!division || (division==='shared') === (t.skins?.length>1)) &&
-    (!onlyChosen || model.chosen.has(t.key));
+    (!division || (division==='shared') === ((t.commonSkins || t.skins)?.length>1)) &&
+    (!onlyChosen || model.chosen.has(t.choice ?? t.key));
   const exact = t => String(t.id)===q;
   if (view !== 'events') {
-    const list = tracks.filter(t => {
+    const hits = tracks.filter(t => {
       if (!matches(t) || (hideShared && shared(t)) || (view==='lobby' && !t.lobby)) return false;
       const related = t.events.filter(include);
       if ((model.raw || (prefix && prefix!=='id')) && !related.length) return false;
       if (numeric || prefix==='id') return exact(t);
       return [t.source,t.title,t.lobby].some(s=>s?.toLowerCase().includes(q)) || related.some(eventMatch);
     });
+    // 先按原始媒体 ID 和关联事件查找，避免同内容的第二个 ID 被去重遮住。
+    const seen = new Set();
+    const list = model.mixed ? hits.filter(t=>{
+      const key = t.choice ?? t.key;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    }) : hits;
     return Array.from({length:Math.ceil(list.length/80)},(_,i)=>({list:list.slice(i*80,i*80+80)}));
   }
   const result = [];

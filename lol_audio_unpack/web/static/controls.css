@@ -1,0 +1,285 @@
+/* 输入仍参与原来的表单、键盘操作和三态选择，仅替换外观。 */
+input:is([type='checkbox'], [type='radio']):not([role='switch']) {
+  appearance: none;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  vertical-align: -2px;
+  margin: 0 5px 0 0;
+  width: 15px;
+  height: 15px;
+  border: 1px solid color-mix(in srgb, var(--text-3) 65%, var(--surface));
+  background: var(--surface);
+  border-radius: 4px;
+  cursor: pointer;
+  color: var(--primary-fg);
+  transition:
+    background-color 0.14s,
+    border-color 0.14s,
+    box-shadow 0.14s;
+}
+.line > input:is([type='checkbox'], [type='radio']),
+.batch input[type='checkbox']:not([role='switch']) {
+  margin: 0;
+}
+body:not(.theme-light) input[type='checkbox']:not([role='switch']) {
+  border-radius: 2px;
+  border-color: var(--border-strong);
+}
+input:is([type='checkbox'], [type='radio']):not([role='switch'])::before {
+  content: '';
+  background: currentColor;
+  width: 11px;
+  height: 11px;
+  clip-path: polygon(4% 51%, 17% 38%, 39% 60%, 83% 14%, 96% 27%, 39% 86%);
+  transform: scale(0.5);
+  opacity: 0;
+  transition:
+    opacity 0.12s,
+    transform 0.14s ease-out;
+}
+input[type='checkbox']:not([role='switch']):indeterminate::before {
+  clip-path: inset(41% 10% round 1px);
+}
+input[type='radio']:not([role='switch']) {
+  border-radius: 50%;
+}
+input[type='radio']:not([role='switch'])::before {
+  clip-path: circle(35%);
+}
+body
+  input:is([type='checkbox'], [type='radio']):not([role='switch']):is(
+    :checked,
+    [type='checkbox']:indeterminate
+  ) {
+  background: var(--primary);
+  border-color: var(--primary);
+}
+input:is([type='checkbox'], [type='radio']):not([role='switch']):is(
+    :checked,
+    [type='checkbox']:indeterminate
+  )::before {
+  opacity: 1;
+  transform: scale(1);
+}
+body input:is([type='checkbox'], [type='radio']):not([role='switch']):enabled:hover {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--active-bg);
+}
+input:is([type='checkbox'], [type='radio']):focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+body input:is([type='checkbox'], [type='radio']):disabled,
+select.input:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+body {
+  --picker-radius: 9px;
+  --option-radius: 5px;
+  --picker-edge: var(--border-strong);
+}
+body:not(.theme-light) {
+  --picker-radius: 3px;
+  --option-radius: 2px;
+}
+select.input {
+  min-width: 0;
+  max-width: 100%;
+  cursor: pointer;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  transition:
+    border-color 0.15s,
+    box-shadow 0.15s,
+    background-color 0.15s;
+}
+select.input:enabled:is(:hover, :focus-visible, [aria-expanded='true']) {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px var(--active-bg);
+}
+#playback-device {
+  flex: 1;
+}
+#playback-device + button {
+  flex-shrink: 0;
+}
+
+.control-menu {
+  position: fixed;
+  z-index: 120;
+  inset: auto;
+  margin: 0;
+  width: max-content;
+  max-width: min(440px, 95vw);
+  overflow: auto;
+  animation: control-open 0.14s ease-out;
+}
+
+/* 选项在浏览器自绘弹层和兼容列表中共用同一组状态。 */
+select.input option,
+.control-menu [role='option'] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  min-height: 30px;
+  border-radius: var(--option-radius);
+  background-color: transparent;
+  color: var(--text);
+  font: 12.5px/1.45 var(--font);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  transition:
+    background-color 0.12s,
+    color 0.12s;
+}
+select.input option::after,
+.control-menu [role='option']::after {
+  content: '';
+  flex: none;
+  margin-left: auto;
+  width: 11px;
+  height: 6px;
+  transform: translateY(-1px) rotate(-45deg);
+  border-left: 2px solid;
+  border-bottom: 2px solid;
+  visibility: hidden;
+}
+select.input option:checked,
+.control-menu [aria-selected='true'] {
+  background: var(--active-bg);
+  color: var(--primary);
+  font-weight: 600;
+}
+select.input option:checked::after,
+.control-menu [aria-selected='true']::after {
+  visibility: visible;
+}
+select.input option:enabled:hover,
+.control-menu .pointed {
+  background: color-mix(in srgb, var(--primary) 13%, var(--surface));
+  color: var(--primary);
+}
+select.input option:focus-visible,
+.control-menu .pointed {
+  outline: 1px solid var(--primary);
+  outline-offset: -1px;
+}
+select.input option:disabled,
+.control-menu [aria-disabled='true'] {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+@supports (appearance: base-select) and selector(::picker(select)) {
+  select.input,
+  select.input::picker(select) {
+    appearance: base-select;
+  }
+  select.input {
+    align-items: center;
+    gap: 12px;
+    justify-content: space-between;
+  }
+  select.input::picker-icon {
+    content: '';
+    flex: none;
+    width: 7px;
+    height: 7px;
+    margin: 0 2px 3px 0;
+    color: var(--text-2);
+    border: solid currentColor;
+    border-width: 0 1.5px 1.5px 0;
+    transform: rotate(45deg);
+    transition:
+      transform 0.16s,
+      color 0.16s;
+  }
+  select.input:open::picker-icon {
+    color: var(--primary);
+    transform: translateY(3px) rotate(225deg);
+  }
+  select.input:open {
+    border-color: var(--primary);
+  }
+  select.input option::checkmark {
+    display: none;
+  }
+  select.input::picker(select) {
+    margin-block: 5px;
+    width: max-content;
+    max-width: min(440px, 95vw);
+    max-height: min(300px, 50vh);
+    padding: 4px;
+    border: 1px solid var(--picker-edge);
+    border-radius: var(--picker-radius);
+    background: var(--surface);
+    box-shadow: var(--shadow);
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    opacity: 0;
+    transform: translateY(-3px);
+    transition:
+      opacity 0.13s ease,
+      transform 0.14s ease-out,
+      display 0.14s allow-discrete,
+      overlay 0.14s allow-discrete;
+  }
+  select.input:open::picker(select) {
+    opacity: 1;
+    transform: none;
+  }
+  @starting-style {
+    select.input:open::picker(select) {
+      opacity: 0;
+      transform: translateY(-3px);
+    }
+  }
+}
+@supports not ((appearance: base-select) and selector(::picker(select))) {
+  select.input {
+    appearance: none;
+    padding-right: 29px;
+    background-image:
+      linear-gradient(45deg, transparent 47%, var(--text-2) 50% 69%, transparent 72%),
+      linear-gradient(-45deg, transparent 47%, var(--text-2) 50% 69%, transparent 72%);
+    background-size: 5px 6px;
+    background-position:
+      right 14px center,
+      right 9px center;
+    background-repeat: no-repeat;
+  }
+  .control-menu {
+    padding: 4px;
+    border: 1px solid var(--picker-edge);
+    border-radius: var(--picker-radius);
+    background: var(--surface);
+    box-shadow: var(--shadow);
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+}
+@keyframes control-open {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  select.input::picker(select),
+  select.input::picker-icon {
+    transition: none;
+  }
+}
+@media (forced-colors: active) {
+  body input:is([type='checkbox'], [type='radio']):not([role='switch']) {
+    appearance: auto;
+  }
+  body input:is([type='checkbox'], [type='radio']):not([role='switch'])::before {
+    content: none;
+  }
+}
