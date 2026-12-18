@@ -37,7 +37,7 @@ _OPERATIONS = {
     "clear-exports",
 }
 _logger = logging.getLogger(__name__)
-_logger.setLevel(logging.INFO)
+_logger.setLevel(logging.WARNING)
 _logger.propagate = False
 
 
@@ -87,7 +87,7 @@ def _level(value):
 
 def configure():
     """兼容旧开关，等用户下次保存时再按等级写入配置。"""
-    _logger.setLevel(logging.INFO)
+    _logger.setLevel(logging.WARNING)
     try:
         file = paths.config_dir() / "diagnostics.json"
         if file.is_symlink():
@@ -96,7 +96,7 @@ def configure():
             config = json.loads(file.read_bytes())
             if not isinstance(config, dict):
                 raise ValueError("日志设置无效")
-            default = "debug" if config.get("detailed") is True else "info"
+            default = "debug" if config.get("detailed") is True else "warning"
             _logger.setLevel(_level(config.get("level", default)))
     except (OSError, ValueError) as exc:
         _warning(exc)
