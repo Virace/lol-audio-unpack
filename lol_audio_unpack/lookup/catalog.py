@@ -20,10 +20,26 @@ class Skin:
     name: str
     parent: int | None
     depth: int
+    content_id: str | None = None
+    prime_id: int | None = None
+    prime_content_id: str | None = None
 
     @property
     def number(self):
         return self.id % 1000
+
+    def linked_skin(self, ordinary):
+        """同时核对所属英雄下的完整皮肤 ID 和内容 ID，允许多款关联同一款。"""
+        if type(self.prime_id) is not int or not self.prime_content_id:
+            return None
+        parent = ordinary.get(self.prime_id % 1000)
+        if (
+            parent
+            and parent.id == self.prime_id
+            and parent.content_id == self.prime_content_id
+        ):
+            return parent.number
+        return None
 
     def describe(self):
         return {
@@ -160,7 +176,15 @@ class Catalog:
         skins = {}
 
         def add(row, parent, depth):
-            item = Skin(row["id"], row["name"], parent, depth)
+            item = Skin(
+                row["id"],
+                row["name"],
+                parent,
+                depth,
+                row.get("contentId"),
+                row.get("relatedPrimeItemId"),
+                row.get("relatedPrimeContentId"),
+            )
             if not base <= item.id < base + 1000 or item.number in skins:
                 raise ValueError(f"皮肤 ID 超出英雄范围或重复 {item.id}")
             skins[item.number] = item

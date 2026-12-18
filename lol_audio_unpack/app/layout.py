@@ -99,7 +99,7 @@ def _part(text, limit=64):
     )
 
 
-def _folder(options, result, labels, location):
+def _folder(options, result, labels, location, prime):
     builds = result.get("versions", {})
     version = (builds.get("content") or builds.get("code") or "本地版本").split("+")[0]
     folder = Path(_part(result.get("locale") or "通用"))
@@ -110,7 +110,7 @@ def _folder(options, result, labels, location):
         )
         folder = folder / "地图" / _part(title)
     else:
-        hero = labels.get("hero", {})
+        hero = prime or labels.get("hero", {})
         title = hero.get("name") or options.champion or labels.get("champion") or "英雄"
         if (
             "publictencent" in builds.get("code", "")
@@ -131,7 +131,10 @@ def _folder(options, result, labels, location):
             )
         else:
             skin = "共用声音"
-        folder = folder / _part(title) / _part(skin)
+        folder /= _part(title)
+        if prime:
+            folder /= "经典召唤师峡谷"
+        folder /= _part(skin)
     return folder / _part(version)
 
 
@@ -159,7 +162,9 @@ def _description(location, events, preferred, champion):
     )
 
 
-def destinations(options, locations, pairs, relations, retry_files, result=None):
+def destinations(
+    options, locations, pairs, relations, retry_files, result=None, *, prime=None
+):
     """在写入前核对全部相对路径。重试只接受从原范围重新推导出的文件。"""
     result = result or {}
     custom = None
@@ -201,7 +206,9 @@ def destinations(options, locations, pairs, relations, retry_files, result=None)
         if len(locations[number]) > 1:
             stem += "-" + fingerprint(source.encode())[:16]
         parent = (
-            _folder(options, result, labels, location) if options.organized else Path()
+            _folder(options, result, labels, location, prime)
+            if options.organized
+            else Path()
         )
         if options.group_type:
             parent /= media_kind(location)

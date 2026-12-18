@@ -16,6 +16,7 @@ SECTIONS = (
     "ownership_issues",
     "unresolved",
     "export_errors",
+    "archive_errors",
     "files",
 )
 
@@ -27,14 +28,14 @@ def _time():
 def _capture(row, *, complete=False):
     """及时释放每个对象的完整关系图。压缩页只驻留在当前任务内存中。"""
     for section in SECTIONS:
-        if section in ("export_errors", "files") and not complete:
+        if section in ("export_errors", "archive_errors", "files") and not complete:
             continue
         records = row.pop(section, None)
         if not records:
             continue
         if section == "relation_issues":
             records = [dict(r, issue=problem(r)) for r in records]
-        if section in ("export_errors", "files"):
+        if section in ("export_errors", "archive_errors", "files"):
             # 顶部任务提示保留少量文件路径，完整清单另按页打开。
             row[section] = records[:8]
         row.setdefault("details", {})[section] = len(records)
@@ -50,10 +51,13 @@ def _capture(row, *, complete=False):
 
 
 def _failures(payload, rows):
-    """只重试明确失败的对象或输出文件。关系未决不能等同于导出失败。"""
+    """只重试明确失败的对象、原件或输出文件。关系未决不能等同于交付失败。"""
+    archive = payload["action"] == "archive"
+    field = "archive_errors" if archive else "export_errors"
+    keys = ("id", "source") if archive else ("id", "source", "file")
     retry = []
     for row in rows:
-        errors = row.get("export_errors")
+        errors = row.get(field)
         if not errors and row.get("status") != "failed" and not row.get("error"):
             continue
         if payload["kind"] == "selection":
@@ -62,17 +66,15 @@ def _failures(payload, rows):
             scope = {"group": row["group"]}
         else:
             scope = {"target": row["target"]}
-        if errors:
-            scope["export_errors"] = [
-                {k: entry[k] for k in ("id", "source", "file")} for entry in errors
-            ]
+        if errors and not (archive and row.get("error")):
+            scope[field] = [{k: entry[k] for k in keys} for entry in errors]
         else:
             # 精确重试可能在重新定位时就失败。再次重试不能退回整个对象。
             for old in payload.get("retry", ()):
                 if all(old.get(k) == value for k, value in scope.items()) and old.get(
-                    "export_errors"
+                    field
                 ):
-                    scope["export_errors"] = old["export_errors"]
+                    scope[field] = old[field]
                     break
         retry.append(scope)
     return retry
@@ -85,6 +87,7 @@ class Jobs:
         self.payload = None
         self.pages = []
         self.failures = []
+        self.merge_history = {}
         self.log = []
 
     def snapshot(self):
@@ -106,6 +109,8 @@ class Jobs:
         if payload["kind"] not in ("batch", "selection"):
             raise ValueError("未知任务")
         self.payload = payload
+        if not payload.get("retry"):
+            self.merge_history.clear()
         self.pages = []
         self.failures = []
         self.log = [{"at": _time(), "phase": "submitted"}]
@@ -198,7 +203,12 @@ class Jobs:
     def _execute(self):
         try:
             if self.payload["kind"] == "batch":
-                result = batch.execute(self.payload, self._progress, capture=_capture)
+                result = batch.execute(
+                    self.payload,
+                    self._progress,
+                    capture=_capture,
+                    merge_history=self.merge_history,
+                )
             else:
                 result = selection.execute(self.payload, self._progress)
             rows = result.get("targets", [])
@@ -211,7 +221,11 @@ class Jobs:
             if failures:
                 state["retryable"] = {
                     "targets": len(failures),
-                    "files": sum(len(r.get("export_errors", ())) for r in failures),
+                    "files": sum(
+                        len(r.get("export_errors", ()))
+                        + len(r.get("archive_errors", ()))
+                        for r in failures
+                    ),
                 }
         except KeyboardInterrupt:
             state = {"status": "cancelled"}

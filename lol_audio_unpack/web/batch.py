@@ -5,18 +5,106 @@ from pathlib import Path
 from time import perf_counter
 
 from ..app import Request
+from ..app.automatic import Originals
+from ..app.collection import offline
 from ..app.export import export_files, media_kind
 from ..app.library import directory
-from ..app.report import compact, failure, totals
+from ..app.report import compact, failure, ticker, totals
 from ..app.run import execute as execute_target
 from ..app.run import prepare
 from ..app.tasks import run_targets
 from ..lookup.catalog import is_special_alias
+from ..lookup.exclusive import exclusive_pairs
 from ..lookup.query import query, select
 from ..lookup.resources import Client
 
 
-def _export(
+def _archive(args, client, row, pairs, relations, progress):
+    """直接登记所选原件，按实际提交的位置统计，不规划导出文件或固定基线。"""
+    if len({(n, clip.location["source"]) for n, clip in pairs}) != len(pairs):
+        raise ValueError("同一容器中的媒体位置重复，无法唯一登记")
+    pairs.sort(key=lambda pair: (pair[1].location["source"], pair[1].offset))
+    stats = row["batch"] = {
+        "total": len(pairs),
+        "completed": 0,
+        "written": 0,
+        "reused": 0,
+        "unavailable": 0,
+        "bytes": 0,
+        "written_bytes": 0,
+    }
+    update = ticker(row, progress)
+    originals = Originals(args, client, row, pairs, relations)
+    written = reused = size = added = 0
+
+    def checkpoint():
+        originals.flush()
+        stats.update(
+            completed=written + reused,
+            written=written,
+            reused=reused,
+            bytes=size,
+            written_bytes=added,
+        )
+
+    for number, clip in pairs:
+        before = originals.stats["added"]
+        try:
+            length = len(originals.read(number, clip))
+        except (OSError, EOFError, ValueError) as exc:
+            client.check()
+            row.setdefault("archive_errors", []).append(
+                {
+                    "id": number,
+                    "source": clip.location["source"],
+                    "error": f"{type(exc).__name__}: {exc}",
+                }
+            )
+            stats["unavailable"] += 1
+        else:
+            size += length
+            if originals.stats["added"] > before:
+                added += length
+                written += 1
+            else:
+                reused += 1
+        if not originals.pending:
+            checkpoint()
+        if update:
+            try:
+                update()
+            except KeyboardInterrupt:
+                checkpoint()
+                raise
+    checkpoint()
+    client.check()
+    if not stats["completed"]:
+        row["status"] = "failed"
+    elif stats["unavailable"] or row.get("ownership_issues"):
+        row["status"] = "partial"
+
+
+def _shared_lobby(client, clip, prime_id):
+    """经典选人音频只与普通版同类别、同语言的 OGG 比较。"""
+    location = clip.location
+    if not prime_id or not location.get("lobby"):
+        return False
+    if location["asset_id"] == prime_id:
+        return True
+    folder = location["path"].rsplit("/", 1)[0]
+    entry = client.lobby.unique(f"{folder}/{prime_id}.ogg")
+    if not entry.record.size:
+        raise ValueError("缺少普通版选人音频，无法核实独有范围")
+    if entry.record.size != location["bytes"]:
+        return False
+    with entry.open() as stream:
+        data = stream.read()
+    if len(data) != entry.record.size or not data.startswith(b"OggS"):
+        raise ValueError("普通版选人音频不完整，无法核实独有范围")
+    return clip.read() == data
+
+
+def _deliver(
     args,
     row,
     elapsed,
@@ -26,13 +114,29 @@ def _export(
     keys=None,
     kind=None,
     retry_files=None,
+    archive=False,
+    unique_only=False,
+    merged=None,
+    prime_hero=None,
 ):
     with ExitStack() as stack:
         client = Client(stack)
-        locations, relations = query(args, client, row, catalog)
-        if row.get("unresolved"):
+        if args.offline:
+            locations, relations = offline(args, row), None
+        else:
+            locations, relations = query(args, client, row, catalog)
+        if row.get("unresolved") and not args.offline:
             raise ValueError("来源不完整，无法确认所选媒体")
         client.check()
+        if merged is not None or unique_only:
+            row.update(
+                ids=len(locations),
+                multiple_sources=sum(
+                    len(clips) > 1 and not all(c.location.get("lobby") for c in clips)
+                    for clips in locations.values()
+                ),
+                query_wad_bytes=client.bytes_read,
+            )
         if retry_files is not None:
             failed = {(n, source) for n, source, _ in retry_files}
             if keys is not None and not failed <= keys:
@@ -40,34 +144,59 @@ def _export(
             keys = failed
         if keys is not None:
             if not keys:
-                raise ValueError("请先选择要导出的媒体位置")
+                raise ValueError("请先选择要处理的媒体位置")
             pairs = [(n, select(locations, n, source)) for n, source in sorted(keys)]
             if kind and any(media_kind(clip.location) != kind for _, clip in pairs):
-                raise ValueError("失败文件的音频分类已变化，请重新选择")
+                raise ValueError("失败项的音频分类已变化，请重新选择")
         else:
             pairs = [
                 (n, clip)
                 for n, clips in locations.items()
                 for clip in clips
-                if media_kind(clip.location) == kind
+                if not kind or media_kind(clip.location) == kind
             ]
+        if unique_only and args.champion:
+            before = len(pairs)
+            prime = row.get("champion", {}).get("prime_id")
+            pairs = [
+                (n, clip)
+                for n, clip in exclusive_pairs(args, client, row, pairs, catalog)
+                if not _shared_lobby(client, clip, prime)
+            ]
+            client.check()
+            row["shared_positions"] = before - len(pairs)
+            if keys and row["shared_positions"]:
+                raise ValueError("失败项已不属于独有音频范围，请重新核对")
         row["positions"] = len(pairs)
         if args.lobby or row.get("scope", {}).get("lobby"):
             row["lobby_positions"] = sum("lobby" in c.location for _, c in pairs)
         if not pairs:
-            row.update(status="skipped", reason="没有匹配的音频类型")
+            reason = (
+                "所选范围全部共用，没有独有音频"
+                if row.get("shared_positions")
+                else "没有匹配的音频类型"
+            )
+            row.update(status="skipped", reason=reason, wad_bytes=client.bytes_read)
+            if row.get("lobby_missing"):
+                row.update(status="partial", reason="缺少选人音频，未能取得匹配内容")
             return
-        export_files(
-            args,
-            client,
-            locations,
-            row,
-            elapsed,
-            progress,
-            pairs=pairs,
-            relations=relations,
-            retry_files=retry_files,
-        )
+        if archive:
+            _archive(args, client, row, pairs, relations, progress)
+        else:
+            export_files(
+                args,
+                client,
+                locations,
+                row,
+                elapsed,
+                progress,
+                pairs=pairs,
+                relations=relations,
+                retry_files=retry_files,
+                merged=merged,
+                prime=prime_hero,
+            )
+        row["wad_bytes"] = client.bytes_read
         if row.get("lobby_missing") and row["status"] == "ok" and not keys:
             row["status"] = "partial"
 
@@ -87,7 +216,7 @@ def export_selection(
     row = {"status": "ok"}
     start = perf_counter()
     try:
-        _export(
+        _deliver(
             args,
             row,
             lambda: (perf_counter() - start) * 1000,
@@ -136,8 +265,8 @@ def _path(value):
     return path
 
 
-def execute(payload, on_progress, capture=None):
-    """工作台只从客户端批量导出或检查事件，原件由交付层自动保留。"""
+def execute(payload, on_progress, capture=None, *, merge_history=None):
+    """同一客户端范围可保存原件、导出文件或只读检查事件。"""
     action = payload["action"]
     scope = payload["scope"]
     groups = _groups(payload["targets"])
@@ -160,7 +289,7 @@ def execute(payload, on_progress, capture=None):
         args.group_event = bool(payload.get("group_event"))
     elif action == "audit":
         args.audit = True
-    else:
+    elif action != "archive":
         raise ValueError("未知的批量操作")
 
     content = payload.get("filter", "all")
@@ -172,18 +301,11 @@ def execute(payload, on_progress, capture=None):
         if args.category == "Lobby" and any(n.startswith("map-") for n in groups):
             raise ValueError("大厅分类不能用于地图")
     elif content != "all":
-        if action != "export" or content not in ("VO", "SFX", "MUS"):
+        if action == "audit" or content not in ("VO", "SFX", "MUS"):
             raise ValueError("当前操作不支持此音频类型")
         kind = content
 
-    retries = {
-        item["target"]: {
-            (f["id"], f["source"], f["file"]) for f in item["export_errors"]
-        }
-        if "export_errors" in item
-        else None
-        for item in payload.get("retry", [])
-    }
+    retries = {item["target"]: item for item in payload.get("retry", [])}
     if retries:
         if not retries.keys() <= groups.keys():
             raise ValueError("失败对象不在本次范围内")
@@ -192,20 +314,72 @@ def execute(payload, on_progress, capture=None):
     args.lobby = bool(
         payload.get("lobby") and any(not n.startswith("map-") for n in groups)
     )
+    unique_only = action != "audit" and bool(payload.get("unique_only"))
+    merge = action == "export" and not (payload.get("separate") or args.group_event)
+    family = None
+    merged = {}
+    members = []
+
+    def remember():
+        # 只为可能重试的英雄保留成功交付凭据，不缓存原件或整批的目标路径。
+        if merge_history is None or not members:
+            return
+        if any(
+            r.get("error") or r.get("export_errors") or r["status"] == "failed"
+            for r in members
+        ):
+            merge_history[family] = {k: v for k, v in merged.items() if v}
+        members.clear()
 
     def executor(options, row, elapsed, progress, catalog, version):
-        name = row["target"]
+        nonlocal family
+        retry = retries.get(row["target"], {})
         try:
-            if not kind and not retries.get(name):
+            # 同一英雄的两个目标相邻，切到下一位时即可释放本轮的内容摘要。
+            combine = merge and options.champion
+            prime_hero = None
+            if combine:
+                prime = row["target"]
+                if is_special_alias(prime):
+                    prime = catalog.find(prime)["prime_alias"]
+                    if options.organized:
+                        prime_hero = catalog.find(prime)
+                if prime != family:
+                    remember()
+                    merged.clear()
+                    family = prime
+                    if merge_history is not None:
+                        merged.update(merge_history.pop(family, {}))
+                if merge_history is not None:
+                    members.append(row)
+            if (
+                action != "archive"
+                and not kind
+                and not retry.get("export_errors")
+                and not combine
+                and not (unique_only and options.champion)
+            ):
                 return execute_target(options, row, elapsed, progress, catalog, version)
-            _export(
+            files = keys = None
+            if "export_errors" in retry:
+                files = {
+                    (f["id"], f["source"], f["file"]) for f in retry["export_errors"]
+                }
+            if "archive_errors" in retry:
+                keys = {(f["id"], f["source"]) for f in retry["archive_errors"]}
+            _deliver(
                 options,
                 row,
                 elapsed,
                 progress,
                 catalog=catalog,
                 kind=kind,
-                retry_files=retries.get(name),
+                retry_files=files,
+                keys=keys,
+                archive=action == "archive",
+                unique_only=unique_only and bool(options.champion),
+                merged=merged if combine else None,
+                prime_hero=prime_hero,
             )
         finally:
             if capture:
@@ -224,7 +398,9 @@ def execute(payload, on_progress, capture=None):
             for name, skins in groups.items()
             for skin in (skins or ["*"])
         ]
-        run_targets(prepare(args), result, elapsed, executor, on_progress)
+        run_targets(
+            prepare(args), result, elapsed, executor, on_progress, family_order=merge
+        )
     except KeyboardInterrupt:
         result["status"] = "cancelled"
     except Exception as exc:  # noqa: BLE001  与应用入口一致，保留中断前完成的任务。
@@ -232,6 +408,7 @@ def execute(payload, on_progress, capture=None):
         if any(r.get("batch", {}).get("completed") for r in result.get("targets", [])):
             result["status"] = "partial"
 
+    remember()
     rows = result.get("targets", [])
     if "totals" not in result:
         result["totals"] = totals(rows, len(groups), 0)

@@ -1,0 +1,130 @@
+"""在已核实的同一组英雄 WAD 内比对声明范围，不改变原始位置和归属。"""
+
+from collections import defaultdict
+from hashlib import sha256
+
+from .catalog import Catalog
+from .ownership import read_units, skin_path
+from .resources import EVENT_BANK, media
+
+
+class MediaIndex:
+    """仅在本次查询中复用媒体目录。同位置直接匹配，异位只读同长度候选。"""
+
+    def __init__(self, client):
+        self.client = client
+        self.banks = {}
+        self.clips = {}
+        self.digests = {}
+
+    def position(self, number, clip):
+        loc = clip.location
+        if loc.get("recovery_issue") or not loc["bytes"]:
+            raise ValueError(f"无法核对媒体 {number} 的完整内容 {loc['path']}")
+        key = loc["wad"], loc["path"].casefold(), number, clip.offset, loc["bytes"]
+        self.clips.setdefault(key, clip)
+        return key
+
+    def bank(self, path):
+        key = path.casefold()
+        if key not in self.banks:
+            entry = self.client.unique(path)
+            stream = self.client.stack.enter_context(entry.open())
+            self.banks[key] = {
+                self.position(number, clip)
+                for number, clip in media(stream, entry.origin, self.client.stack)
+            }
+        return self.banks[key]
+
+    def positions(self, paths):
+        result = set()
+        for path in paths:
+            if path.lower().endswith((".bnk", ".wpk")) and not EVENT_BANK.fullmatch(
+                path
+            ):
+                result.update(self.bank(path))
+        if not result:
+            raise ValueError("未找到可核对的媒体目录")
+        return result
+
+    def skin(self, alias, number):
+        _, units = read_units(self.client, skin_path(alias, number))
+        return self.positions(p for unit in units for p in unit.bank_path)
+
+    def classic_difference(self, selected, alias, skins, preferred=()):
+        """先看原皮和同序号，已有同位置证据覆盖全部选择时无需遍历后续款式。"""
+        ordinary = set()
+        for number in dict.fromkeys([0, *preferred, *skins]):
+            if number in skins:
+                ordinary.update(self.skin(alias, number))
+                if selected <= ordinary:
+                    return set()
+        return self.difference(selected, ordinary)
+
+    def digest(self, key):
+        if key not in self.digests:
+            self.digests[key] = sha256(self.clips[key].read()).digest()
+        return self.digests[key]
+
+    def difference(self, selected, reference):
+        """只剔除比对范围已经包含的原件，选中范围内的同内容位置各自保留。"""
+        extra = selected - reference
+        if not extra:
+            return extra
+        by_length = defaultdict(list)
+        for key in reference:
+            by_length[key[-1]].append(key)
+        return {
+            key
+            for key in extra
+            if not any(
+                self.digest(key) == self.digest(other)
+                for other in by_length.get(key[-1], ())
+            )
+        }
+
+
+def exclusive_pairs(args, client, row, pairs, catalog):
+    """经典以普通版所有款式为基准，普通款式只排除原皮和自身主款共用的内容。"""
+    if not args.champion or not any("lobby" not in clip.location for _, clip in pairs):
+        return pairs
+    catalog = catalog or Catalog(client, args.client.resolve(), args.locale)
+    client.stamps.update(catalog.archives.stamps)
+    hero = row.get("champion") or catalog.find(args.champion)
+    prime = hero.get("prime_alias")
+    alias = prime or hero["alias"]
+    skins = catalog.skins(catalog.find(alias) if prime else hero)
+    index = MediaIndex(client)
+    selected = defaultdict(set)
+    positions = []
+    for number, clip in pairs:
+        if "lobby" in clip.location:
+            positions.append(None)
+            continue
+        key = index.position(number, clip)
+        positions.append(key)
+        if prime:
+            selected[None].add(key)
+        else:
+            for skin in clip.location.get("skins", args.skin_ids):
+                selected[skin].add(key)
+
+    if prime:
+        keep = index.classic_difference(selected[None], alias, skins, args.skin_ids)
+    else:
+        keep = selected.pop(0, set())
+        parents = {}
+        for number, keys in selected.items():
+            inherited = set()
+            skin = skins[number]
+            while skin.parent is not None:
+                skin = skins[skin.parent % 1000]
+                if skin.number not in parents:
+                    parents[skin.number] = index.skin(alias, skin.number)
+                inherited.update(parents[skin.number])
+            keep.update(index.difference(keys, inherited))
+    return [
+        pair
+        for pair, key in zip(pairs, positions, strict=True)
+        if key is None or key in keep
+    ]

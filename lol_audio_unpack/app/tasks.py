@@ -86,7 +86,21 @@ def compare_targets(options, groups, result, previous):
         result["status"] = "partial"
 
 
-def run_targets(options, result, elapsed, execute, on_progress):
+def _ordered(groups, catalog, family_order):
+    """合并导出时让同一英雄的两个目标相邻，普通版先交付共用内容。"""
+    if not family_order:
+        return sorted(groups.items())
+
+    def key(item):
+        name = item[0]
+        if is_special_alias(name):
+            return catalog.find(name)["prime_alias"], 1, name
+        return name, 0, name
+
+    return sorted(groups.items(), key=key)
+
+
+def run_targets(options, result, elapsed, execute, on_progress, *, family_order=False):
     with ExitStack() as stack:
         client = Client(stack)
         game = options.client.resolve() / "Game"
@@ -130,7 +144,7 @@ def run_targets(options, result, elapsed, execute, on_progress):
             result["version_dir"] = version.folder
 
         rows = result["targets"] = []
-        for name, numbers in sorted(groups.items()):
+        for name, numbers in _ordered(groups, catalog, family_order):
             row = {"target": name, "status": "ok"}
             rows.append(row)
             start = elapsed()

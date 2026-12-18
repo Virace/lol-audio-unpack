@@ -2,6 +2,7 @@
 
 from copy import copy
 
+from ..lookup.resources import identity
 from .automatic import Originals
 from .collection import selected
 from .delivery import deliver
@@ -40,6 +41,8 @@ def export_files(
     pairs=None,
     relations=None,
     retry_files=None,
+    merged=None,
+    prime=None,
 ):
     # 精确勾选一个同号位置时仍按完整目录命名，避免与同号的其他来源冲突。
     if pairs is None:
@@ -48,7 +51,9 @@ def export_files(
     root = options.export
     if (options.group_event or options.descriptive) and relations is not None:
         relations = list(relations)
-    paths = destinations(options, locations, pairs, relations, retry_files, result)
+    paths = destinations(
+        options, locations, pairs, relations, retry_files, result, prime=prime
+    )
 
     client.check()
     originals = (
@@ -56,7 +61,9 @@ def export_files(
         if options.offline
         else Originals(options, client, result, pairs, relations or ())
     )
-    directory(root, create=True)
+    root_ready = merged is None
+    if root_ready:
+        directory(root, create=True)
     stats = result["batch"] = {
         "total": len(paths),
         "completed": 0,
@@ -66,6 +73,8 @@ def export_files(
         "bytes": 0,
         "written_bytes": 0,
     }
+    if merged is not None:
+        stats["merged"] = 0
     result["export"] = root
     if not options.summary:
         result["files"] = []
@@ -84,13 +93,39 @@ def export_files(
             row["event"] = event
         path = root / relative
         try:
+            # 即使合并独立文件，也要先登记每个原始位置、皮肤及事件。
+            if merged is not None:
+                if clip is not previous:
+                    data = originals.read(number, clip)
+                    digest = fingerprint(data)
+                    previous = clip
+                key = digest, fmt
+                if key in merged:
+                    # 失败重试可能与上轮已完成的目标共享文件，不能仅凭旧摘要认定已交付。
+                    if merged[key]:
+                        existing, stamp = merged[key]
+                        if existing.is_symlink() or identity(existing.stat()) != stamp:
+                            raise ValueError(
+                                f"已合并的文件发生变化，请重新核对 {existing}"
+                            )
+                    stats["merged"] += 1
+                    stats["total"] -= 1
+                    if not merged[key]:
+                        stats["merged_failed"] = stats.get("merged_failed", 0) + 1
+                    if update:
+                        update()
+                    continue
+                # 首个路径是唯一交付目标。失败仍由该路径重试，不另写第二份。
+                merged[key] = None
+                if not root_ready:
+                    directory(root, create=True)
+                    root_ready = True
             # 逐级拒绝符号链接和目录联接，不跟随已有链接写入所选目录之外。
             folder = root
             for part in relative.parts[:-1]:
                 folder = directory(folder / part, create=True)
             if path.is_symlink() or path.is_junction():
                 raise FileExistsError(f"输出位置为链接，拒绝写入 {path}")
-            # 一个位置的多事件、多格式文件相邻，只持有当前一份原始音频。
             if clip is not previous:
                 data = originals.read(number, clip) if originals else clip.read()
                 previous = clip
@@ -114,7 +149,8 @@ def export_files(
                 created = not detail["reused"]
                 row["frames"] = detail["frames"]
                 row["sample_format"] = detail["pcm"]["format"]
-            length = path.stat().st_size
+            stat = path.stat()
+            length = stat.st_size
         except Exception as exc:  # noqa: BLE001  逐项保留解码和交付失败，来源变化必须停止。
             client.check()
             stats["unavailable"] += 1
@@ -122,6 +158,8 @@ def export_files(
                 dict(row, error=f"{type(exc).__name__}: {exc}")
             )
         else:
+            if merged is not None:
+                merged[key] = path, identity(stat)
             stats["completed"] += 1
             stats["written" if created else "reused"] += 1
             stats["bytes"] += length
@@ -134,10 +172,11 @@ def export_files(
     if originals:
         originals.flush()
     client.check()
-    if not stats["completed"]:
+    if not stats["completed"] and (merged is None or stats["total"]):
         result["status"] = "failed"
     elif (
         stats["unavailable"]
+        or stats.get("merged_failed")
         or result.get("missing_media")
         or result.get("ownership_issues")
     ):
