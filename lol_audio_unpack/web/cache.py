@@ -1,15 +1,16 @@
-"""只缓存有来源凭据的查询结果。不持有客户端文件、音频原件或解码流。"""
+"""按来源凭据短暂复用查询结果及探测用原件。不持有打开的文件或解码流。"""
 
 from collections import OrderedDict
 from threading import Lock
 
 
 class Recent:
-    def __init__(self, limit, *, bytes_limit=None):
+    def __init__(self, limit, *, bytes_limit=None, weight=len):
         self.lock = Lock()
         self.values = OrderedDict()
         self.limit = limit
         self.bytes_limit = bytes_limit
+        self.weight = weight
         self.size = 0
 
     def get(self, key):
@@ -20,19 +21,33 @@ class Recent:
         return None
 
     def put(self, key, value):
-        if self.bytes_limit and len(value) > self.bytes_limit:
+        weight = self.weight(value)
+        if self.bytes_limit and weight > self.bytes_limit:
             return
         with self.lock:
-            self.size -= len(self.values.pop(key, ()))
+            if key in self.values:
+                self.size -= self.weight(self.values.pop(key))
             self.values[key] = value
-            self.size += len(value)
+            self.size += weight
             while len(self.values) > self.limit or (
                 self.bytes_limit and self.size > self.bytes_limit
             ):
-                self.size -= len(self.values.popitem(last=False)[1])
+                self.size -= self.weight(self.values.popitem(last=False)[1])
+
+    def discard(self, key):
+        with self.lock:
+            if key in self.values:
+                self.size -= self.weight(self.values.pop(key))
 
 
 directories = Recent(48, bytes_limit=32 * 1024 * 1024)
+# 区间按媒体位置数限制，事件按声明和关联的媒体数限制。只保留纯数据。
+positions = Recent(24, bytes_limit=65536)
+relations = Recent(
+    12, bytes_limit=65536, weight=lambda rows: sum(1 + len(ids) for _, ids in rows)
+)
 parameters = Recent(8192)
+probes = Recent(128, bytes_limit=24 * 1024 * 1024, weight=lambda entry: len(entry[0]))
 
 sharing = Recent(32)
+families = Recent(16)

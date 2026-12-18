@@ -1,19 +1,23 @@
 """按实际取用的位置增量保留原件。内容池与固定版本共享，动态索引不参与版本核对。"""
 
 import json
+import re
 import sqlite3
 from collections import defaultdict
-from contextlib import ExitStack, closing
+from contextlib import ExitStack, closing, contextmanager
+from functools import partial
 from pathlib import Path
 from threading import Lock
+from time import time_ns
 
 from ..lookup.catalog import Catalog
-from ..lookup.resources import Client
+from ..lookup.resources import Client, Clip
 from .collection import link_events, record_of, scope_of, target_name
 from .library import Objects, directory, encode, fingerprint, read_json, store, versions
 from .paths import ensure_root, layout
 
 _INDEX = "media.sqlite3"
+_NAME = re.compile(r"auto-[0-9a-f]{24}(?:-[0-9a-f]{24})?")
 _initialize = Lock()
 
 
@@ -32,6 +36,19 @@ def _connect(folder, *, write=False):
 def _header(folder):
     versions(folder.parents[1])
     return read_json(directory(folder) / "automatic.json")
+
+
+@contextmanager
+def open_index(folder):
+    """只读本版已发布的自动记录，计数和分页共用一次快照。"""
+    if not _NAME.fullmatch(folder.name):
+        raise ValueError("无法识别自动保存的版本名")
+    info = _header(folder)
+    if folder.name.split("-")[1] != fingerprint(encode(info))[:24]:
+        raise ValueError("媒体库版本与来源记录不符")
+    with closing(_connect(folder)) as db:
+        db.execute("BEGIN")
+        yield info, db
 
 
 def summary(folder):
@@ -97,6 +114,7 @@ def manifest(folder, name):
         ):
             item = json.loads(raw[0])
             item.pop("indexed", None)
+            item.pop("saved_at", None)
             items.append(item)
         events = list(
             _events(
@@ -172,6 +190,114 @@ def labels_for(options, locale):
         return {}
 
 
+def _version(options, client, result):
+    source = options.client.resolve()
+    info = {
+        "versions": result["versions"],
+        "locale": result["locale"],
+        "client": str(source),
+    }
+    # 同一版本热修复可能替换 WAD，按目标的实际文件身份区分。
+    game = source / "Game"
+    stamps = {
+        str(p): s
+        for p, s in client.stamps.items()
+        if p.is_relative_to(game) or p == source
+    }
+    identity = fingerprint(encode(stamps))
+    base = "auto-" + fingerprint(encode(info))[:24]
+    return info, identity, (base, base + "-" + identity[:24])
+
+
+def saved_origin(info, identity, asset=None):
+    """将客户端、版本和目标输入的已有凭据合并，供跨入口匹配同一位置。"""
+    parts = [info, identity]
+    if asset:
+        parts.append(asset)
+    return fingerprint(encode(parts))
+
+
+def origin_for(options, client, result, *, lobby_source=None):
+    """查询游戏目录时只用当前来源证据，不查库。大厅还需核对实际资产包。"""
+    info, identity, _ = _version(options, client, result)
+    if lobby_source is None:
+        return saved_origin(info, identity)
+    archive = lobby_source.partition("/")[0].casefold()
+    stamps = [
+        stamp
+        for path, stamp in client.stamps.items()
+        if stamp is not None and path.name.casefold() == archive
+    ]
+    if len(stamps) != 1:
+        return None
+    return saved_origin(info, identity, fingerprint(encode(stamps[0])))
+
+
+def saved_version(name):
+    """只接受媒体库内的自动版本名，存储位置迁移后按新根目录定位。"""
+    if not isinstance(name, str) or not _NAME.fullmatch(name):
+        raise ValueError("媒体库版本无效")
+    folder = directory(versions(Path(layout()["library"])) / name)
+    if not (folder / _INDEX).is_file():
+        raise ValueError("找不到对应的媒体库版本，请检查存储位置")
+    return folder
+
+
+def stored(options, pairs, *, client=None, result=None):
+    """只查选中的位置。在线复用要求来源未变，离线收藏固定在入库时的版本。"""
+    name = options.champion.lower() if options.champion else f"map-{options.map}"
+    if options.offline:
+        folders = (options.client,)
+    else:
+        root = Path(layout()["library"])
+        if not (root / "library.json").is_file():
+            return None, {}
+        info, identity, names = _version(options, client, result)
+        base = versions(root)
+        folders = (directory(base / n) for n in names)
+        origins = {
+            p.name.casefold(): fingerprint(encode(s)) for p, s in client.stamps.items()
+        }
+    for folder in folders:
+        if not (folder / _INDEX).is_file():
+            continue
+        if not options.offline and read_json(folder / "automatic.json") != info:
+            continue
+        with closing(_connect(folder)) as db:
+            if (
+                not options.offline
+                and not db.execute(
+                    "SELECT 1 FROM targets WHERE name=? AND origin=?", (name, identity)
+                ).fetchone()
+            ):
+                continue
+            objects = Objects(folder.parents[1] / "objects")
+            hits = {}
+            for number, source in pairs:
+                row = db.execute(
+                    "SELECT item,origin FROM media WHERE name=? AND number=? AND source=?",
+                    (name, number, source),
+                ).fetchone()
+                if not row:
+                    continue
+                item = json.loads(row[0])
+                if item["id"] != number or item["source"] != source:
+                    raise ValueError("媒体库索引与原件位置不符")
+                item.pop("saved_at", None)
+                if not options.offline:
+                    origin = origins.get(item.get("wad", item["path"]).casefold())
+                    if not origin or origin != row[1]:
+                        continue
+                    members = set(options.skin_ids) or {-1}
+                    if not item.get("lobby") and not members.issubset(
+                        item.get("indexed", ())
+                    ):
+                        continue
+                hits[number, source] = Clip(item, partial(objects.read, item))
+            return folder, hits
+    return None, {}
+
+
 class Originals:
     """每个目标一次打开。原件先独占发布，短事务再登记位置及其可离线查询的事件。"""
 
@@ -195,23 +321,9 @@ class Originals:
         with _initialize:
             base = versions(root, create=True)
         self.objects = Objects(root / "objects", write=True)
-        source = options.client.resolve()
-        info = {
-            "versions": result["versions"],
-            "locale": result["locale"],
-            "client": str(source),
-        }
-        # 同版热修复也可能换掉某个 WAD。保留旧索引，绝不按相同 ID 猜测原件。
-        game = source / "Game"
-        stamps = {
-            str(p): s
-            for p, s in client.stamps.items()
-            if p.is_relative_to(game) or p == source
-        }
-        identity = fingerprint(encode(stamps))
-        key = fingerprint(encode(info))[:24]
-        for suffix in ("", "-" + identity[:24]):
-            folder = directory(base / ("auto-" + key + suffix), create=True)
+        info, identity, names = _version(options, client, result)
+        for version in names:
+            folder = directory(base / version, create=True)
             store(folder / "automatic.json", encode(info), client.check)
             db = client.stack.enter_context(closing(_connect(folder, write=True)))
             with db:
@@ -328,9 +440,15 @@ class Originals:
                     item["indexed"] = sorted(
                         set(item["indexed"]).union(old.get("indexed", ()))
                     )
+                    if "saved_at" in old:
+                        item["saved_at"] = old["saved_at"]
+                else:
+                    # 位置首次登记的 Unix 毫秒。补充事件或皮肤不改时间，旧记录不猜日期。
+                    item["saved_at"] = time_ns() // 1_000_000
                 if not row or row[0] != encode(item):
                     db.execute(
-                        "INSERT OR REPLACE INTO media VALUES (?,?,?,?,?)",
+                        "INSERT INTO media VALUES (?,?,?,?,?) "
+                        "ON CONFLICT(name,number,source) DO UPDATE SET item=excluded.item",
                         (*key, encode(item), origin),
                     )
                 db.executemany(
