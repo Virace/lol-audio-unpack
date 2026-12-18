@@ -5,8 +5,8 @@ from collections import defaultdict
 from pathlib import Path
 
 from ..lookup.labels import classify
-from .collection import link_events, read_manifest
 from .library import encode, fingerprint
+from .manifest import link_events
 
 _INVALID = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 _DEVICE = re.compile(
@@ -66,13 +66,11 @@ def _event_folder(name, category, used):
 
 def _event_groups(options, pairs, relations):
     if options.offline:
-        target = options.champion if options.map is None else f"map-{options.map}"
-        manifest, _ = read_manifest(options.client, options.snapshot, target)
         # 从库重跑时按位置精确选取，命名仍受当时所选的皮肤声明限制。
         skins = set(options.layout_skin_ids or options.skin_ids)
         events = [
             row
-            for row in manifest["events"]
+            for row in relations
             if (options.event is None or row["name"] == options.event)
             and (not skins or "skins" not in row or not skins.isdisjoint(row["skins"]))
         ]
@@ -187,6 +185,29 @@ def _description(location, events, preferred, champion):
     )
 
 
+def _stem(options, result, labels, number, location, events, *, multiple):
+    source = location["source"]
+    stem = str(number)
+    if location.get("lobby") in ("choose", "ban", "sfx"):
+        stem += "-" + location["lobby"]
+    if multiple:
+        stem += "-" + fingerprint(source.encode())[:16]
+    if not options.descriptive:
+        return stem
+    champion = (
+        (result.get("champion") or {}).get("prime_alias")
+        or options.champion
+        or labels.get("champion")
+    )
+    preferred = (options.preferred_events or {}).get((number, source))
+    title = _description(location, events.values(), preferred, champion)
+    if location.get("lobby") and location.get("title"):
+        if options.prefix_lobby and not options.organized:
+            title = f"{_hero_title(options, result, labels, None)} · {title}"
+        return _part(title)
+    return _part(title, 80) + " - " + stem
+
+
 def destinations(
     options, locations, pairs, relations, retry_files, result=None, *, prime=None
 ):
@@ -207,11 +228,6 @@ def destinations(
         from .automatic import labels_for
 
         labels = labels or labels_for(options, result.get("locale"))
-    champion = (
-        (result.get("champion") or {}).get("prime_alias")
-        or options.champion
-        or labels.get("champion")
-    )
     pending = set(retry_files) if retry_files is not None else None
     # 当时完全缺失的媒体尚无文件名，恢复后仅为原先选定的位置和格式规划文件。
     unresolved = {(n, src) for n, src, path in pending or () if not path}
@@ -230,11 +246,6 @@ def destinations(
             if options.format == "both"
             else ("wav" if options.format == "wav" else raw,)
         )
-        stem = str(number)
-        if location.get("lobby") in ("choose", "ban", "sfx"):
-            stem += "-" + location["lobby"]
-        if len(locations[number]) > 1:
-            stem += "-" + fingerprint(source.encode())[:16]
         parent = (
             _folder(options, result, labels, location, prime)
             if options.organized
@@ -245,19 +256,19 @@ def destinations(
         if options.group_type:
             parent /= media_kind(location)
         events = links.get((number, source), {})
-        if options.descriptive and not custom:
-            preferred = (options.preferred_events or {}).get((number, source))
-            title = _description(location, events.values(), preferred, champion)
-            if location.get("lobby") and location.get("title"):
-                if options.prefix_lobby and not options.organized:
-                    title = f"{_hero_title(options, result, labels, None)} · {title}"
-                stem = _part(title)
-            else:
-                stem = _part(title, 80) + " - " + stem
+        stem = custom or _stem(
+            options,
+            result,
+            labels,
+            number,
+            location,
+            events,
+            multiple=len(locations[number]) > 1,
+        )
         groups = (events or {_UNLINKED: None}) if options.group_event else {"": None}
         for folder, event in groups.items():
             for fmt in formats:
-                path = parent / folder / f"{custom or stem}.{fmt}"
+                path = parent / folder / f"{stem}.{fmt}"
                 if path in paths:
                     raise ValueError(f"同一位置的媒体无法唯一命名 {number} {source}")
                 if pending is not None and (number, source) not in unresolved:

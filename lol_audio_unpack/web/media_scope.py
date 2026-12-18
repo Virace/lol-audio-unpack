@@ -1,0 +1,92 @@
+"""工作台的查询范围和来源凭据，供目录、试听、勾选交付共同使用。"""
+
+from contextlib import ExitStack
+from dataclasses import replace
+from pathlib import Path
+
+from ..app import Request, automatic
+from ..app.library import encode, fingerprint
+from ..app.run import prepare
+from ..lookup.lobby import asset_paths
+from ..lookup.query import discover
+from ..lookup.resources import Client
+
+
+class _Inputs(Client):
+    """复用客户端选包规则检查来源，不为核对文件身份而重新读取 WAD。"""
+
+    def add(self, path):
+        self.track(path)
+
+
+def game_request(scope):
+    if scope.get("offline") or not scope.get("locale"):
+        raise ValueError("请选择游戏客户端和音频语言")
+    return Request(
+        client=Path(scope["client"]),
+        locale=scope.get("locale"),
+        champion=scope.get("champion"),
+        map=scope.get("map"),
+        skin_ids=scope.get("skin_ids", []),
+        category=scope.get("category"),
+        lobby=bool(scope.get("lobby")),
+        media=True,
+    )
+
+
+def input_stamp(client):
+    return fingerprint(encode({str(k): v for k, v in client.stamps.items()}))
+
+
+def scope_stamp(args, evidence=None, *, hero=None):
+    """按查询范围核对实际依赖的文件。凭据只供判断来源变化，不表示音频内容相同。"""
+    with ExitStack() as stack:
+        inputs = _Inputs(stack)
+        if args.champion or args.map is not None:
+            result = {"champion": hero} if hero else {}
+            discover(args, inputs, result)
+            if args.champion:
+                for path in asset_paths(args.client.resolve(), args.locale):
+                    inputs.track(path)
+            if evidence is not None:
+                evidence.update(client=inputs, result=result)
+        else:
+            inputs.track(args.client)
+        return input_stamp(inputs)
+
+
+def checked_request(scope, stamp, evidence=None):
+    if "library" in scope:
+        return Request(
+            client=automatic.saved_version(scope["library"]),
+            offline=True,
+            champion=scope.get("champion"),
+            map=scope.get("map"),
+            media=True,
+        )
+    request = game_request(scope)
+    if not stamp or stamp != scope_stamp(prepare(request), evidence):
+        raise ValueError("本地来源已变化，请刷新目录并重新选择声音")
+    return request
+
+
+def preview_request(item):
+    return replace(
+        checked_request(item["scope"], item["stamp"]),
+        select_ids=[int(item["id"])],
+        source=item["source"],
+    )
+
+
+def scope_key(args, stamp):
+    # 同一 WAD 内可能有多个声明范围，不能凭原件缓存跨范围选择位置。
+    return (
+        stamp,
+        args.champion,
+        args.map,
+        tuple(args.skin_ids),
+        args.category,
+        args.lobby,
+        args.locale,
+        args.client if args.offline else None,
+    )

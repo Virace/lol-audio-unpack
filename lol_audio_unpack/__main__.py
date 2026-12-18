@@ -5,6 +5,8 @@ import json
 import sys
 from pathlib import Path
 
+from .formats import DEFAULT_SAMPLE_FORMAT, EXPORT_FORMATS, SAMPLE_FORMATS
+
 
 def argument_parser():
     parser = argparse.ArgumentParser(
@@ -87,9 +89,9 @@ def argument_parser():
     parser.add_argument(
         "--sample-format",
         "--wav-format",
-        choices=("pcm16", "pcm24", "pcm32", "float", "auto"),
-        default="pcm16",
-        help="WAV 采样格式，默认 pcm16",
+        choices=SAMPLE_FORMATS,
+        default=DEFAULT_SAMPLE_FORMAT,
+        help="WAV 采样格式，默认 %(default)s",
     )
     parser.add_argument(
         "--group-type", action="store_true", help="独立导出时按音频类型分目录"
@@ -112,7 +114,7 @@ def argument_parser():
     )
     parser.add_argument(
         "--format",
-        choices=("wem", "wav", "both"),
+        choices=EXPORT_FORMATS,
         help="批量导出原件、WAV 或两者，默认原件",
     )
     task = parser.add_mutually_exclusive_group()

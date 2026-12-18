@@ -13,6 +13,7 @@ from ..app import diagnostics, paths
 from ..app.library import encode, fingerprint
 from ..app.report import problem
 from . import batch, exports_history, selection
+from .delivery import local_path
 from .progress import Progress
 
 PAGE = 50
@@ -183,13 +184,13 @@ class Jobs:
                 raise ValueError(
                     "批量处理期间只支持单条独立另存，请关闭按事件分组和硬链接"
                 )
-            root = batch._path(payload["output"])
+            root = local_path(payload["output"])
             layout = paths.layout()
             if _overlaps(root, layout["library"]) or (
                 self.payload.get("output") and _overlaps(root, self.payload["output"])
             ):
                 raise diagnostics.Conflict("请另选与批量输出和媒体库互不包含的目录")
-            paths.prepare_output(root)
+            paths.prepare_output(root, needs_library=True)
             self.side = uuid4().hex
             self._register(payload, self.side)
 
@@ -226,12 +227,14 @@ class Jobs:
         if payload["action"] not in ("export", "archive", "audit"):
             raise ValueError("不支持此任务")
         label = payload["label"]
-        progress = Progress(payload)
+        # 提交回执仍按页面原文判重，首次受理补全的来源凭据仅随执行和重试保留。
+        accepted = batch.bind_source(payload) if payload["kind"] == "batch" else payload
+        progress = Progress(accepted)
         if payload["action"] == "export":
-            paths.prepare_output(batch._path(payload["output"]))
+            paths.prepare_output(local_path(payload["output"]), needs_library=True)
         self.progress = progress
         self.started = monotonic()
-        self.payload = payload
+        self.payload = accepted
         if not payload.get("retry"):
             self.merge_history.clear()
         self.pages = []

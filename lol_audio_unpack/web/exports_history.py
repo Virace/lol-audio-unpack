@@ -7,10 +7,11 @@ from pathlib import Path
 from uuid import uuid4
 
 from ..app import paths
-from ..app.library import encode, fingerprint
+from ..app.library import encode
 from ..lookup.lobby import PARTS
 from . import profile
-from .sources import _build, map_label
+from .positions import SavedSelection, group_positions, retry_groups
+from .sources import build_label, map_label
 
 _LIMIT = 20
 _LOBBY_TITLES = {folder: title for _, folder, title in PARTS}
@@ -32,35 +33,6 @@ _OPTIONS = (
     "lobby",
     "unique_only",
 )
-
-
-def pack_selection(pairs):
-    """批量筛选后立即按容器收拢 ID，不保留读取回调或每条声音的目录和声明。"""
-    sources = {}
-    for number, clip in pairs:
-        sources.setdefault(clip.location["source"], []).append(number)
-    return sources
-
-
-class SavedSelection(list):
-    """批量重跑按当时的位置取用，不重新展开整位英雄或后来入库的声音。"""
-
-    def counts(self):
-        return {
-            fingerprint(encode(scope)): (scope, sum(map(len, sources.values())))
-            for scope, sources in self
-        }
-
-    def groups(self):
-        groups = {}
-        for scope, sources in self:
-            selected = {
-                (number, source): None
-                for source, numbers in sources.items()
-                for number in numbers
-            }
-            groups[fingerprint(encode(scope))] = scope, scope["library"], selected
-        return groups
 
 
 def _version(row):
@@ -114,13 +86,11 @@ def _fields(data, keys):
 
 def _selection(payload, rows, *, replay):
     """保留当时选中的声音。找不到原件库的组只供查看，不会通过客户端补查。"""
-    from .selection import _groups, _retries
-
     versions = {row["group"]: _version(row) for row in rows} if replay else {}
-    groups = _groups(payload["items"])
+    groups = group_positions(payload["items"])
     items = []
     omitted = 0
-    for key, retry in _retries(groups, payload.get("retry")):
+    for key, retry in retry_groups(groups, payload.get("retry")):
         scope, stamp, selected = groups[key]
         saved = _fields(scope, _SCOPE)
         entry = {"scope": saved}
@@ -149,15 +119,13 @@ def _selection(payload, rows, *, replay):
 
 def _targets(payload):
     """按任务实际范围裁剪。重试某个输出时只记数量，不保存失败文件清单。"""
-    from .selection import _retries
-
     items = payload.get("items")
     retry = payload.get("retry")
     wanted = None
     if isinstance(items, SavedSelection):
         counts = items.counts()
         wanted = {}
-        for key, failed in _retries(counts, retry):
+        for key, failed in retry_groups(counts, retry):
             scope, _ = counts[key]
             name = scope.get("champion") or f"map-{scope['map']}"
             wanted[name.lower()] = failed
@@ -199,7 +167,7 @@ def _options(payload, rows, items):
         options.pop("filename")
     scope = payload.get("scope", {})
     editions = {
-        (_build(row["versions"]), row.get("locale") or "通用")
+        (build_label(row["versions"]), row.get("locale") or "通用")
         for row in rows
         if row.get("versions")
     }
@@ -209,7 +177,7 @@ def _options(payload, rows, items):
         options["version"] = f"{len(editions)} 种版本或语言"
     else:
         if payload.get("builds"):
-            options["version"] = _build(payload["builds"])
+            options["version"] = build_label(payload["builds"])
         if scope.get("locale"):
             options["locale"] = scope["locale"]
         elif items:

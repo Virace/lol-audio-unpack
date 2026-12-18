@@ -1,38 +1,28 @@
 """把工作台勾选的媒体位置按来源和查询范围交给应用层。"""
 
+from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
 
-from ..app.library import directory, encode, fingerprint
+from ..app.collection import query_offline
+from ..app.layout import destinations
+from ..app.library import directory
+from ..app.paths import layout
 from ..app.report import compact, failure, totals
-from .batch import (
+from ..app.run import prepare
+from ..lookup.query import select
+from ..lookup.resources import Client
+from .browse import checked_request, selected_media
+from .delivery import (
     ExportLocation,
+    export_options,
     export_selection,
     layout_options,
+    local_path,
     multiple_heroes,
     output_plan,
 )
-from .browse import checked_request, selected_media
-from .exports_history import SavedSelection
-
-
-def _groups(items):
-    if isinstance(items, SavedSelection):
-        return items.groups()
-    groups = {}
-    for item in items:
-        scope, stamp = item["scope"], item["stamp"]
-        number, source = item["id"], item["source"]
-        if type(number) is not int or not 0 <= number <= 0xFFFFFFFF:
-            raise ValueError("媒体 ID 无效")
-        if not isinstance(source, str) or not source or not stamp:
-            raise ValueError("每条音频需要明确的来源和查询凭据")
-        group = fingerprint(encode([scope, stamp]))
-        _, _, selected = groups.setdefault(group, (scope, stamp, {}))
-        selected.setdefault((number, source), item.get("preferred"))
-    if not groups:
-        raise ValueError("请先勾选要保存的音频")
-    return groups
+from .positions import SavedSelection, failed_files, group_positions, retry_groups
 
 
 def _label(scope):
@@ -46,27 +36,8 @@ def _label(scope):
     return name
 
 
-def _retries(groups, retry):
-    if retry is None:
-        return [(key, None) for key in groups]
-    if not retry:
-        raise ValueError("没有待重试的目标")
-    if any(row["group"] not in groups for row in retry):
-        raise ValueError("待重试的来源与原选择不符")
-    return [(row["group"], row) for row in retry]
-
-
 def preview(payload):
     """用交付时的命名规则预览一条音频，不读原件，不写磁盘。"""
-    from contextlib import ExitStack
-
-    from ..app.collection import offline
-    from ..app.layout import destinations
-    from ..app.paths import layout
-    from ..app.run import prepare
-    from ..lookup.query import select
-    from ..lookup.resources import Client
-
     item = payload["item"]
     number, source = item["id"], item["source"]
     evidence = {}
@@ -86,7 +57,7 @@ def preview(payload):
         client = Client(stack)
         result = {}
         if args.offline:
-            locations, relations = offline(args, result), None
+            locations, relations = query_offline(args, result)
         else:
             locations, relations = selected_media(
                 args, client, result, [(number, source)], evidence
@@ -104,70 +75,66 @@ def preview(payload):
         ]
 
 
-def _export(payload, request, root, selected, retry, notify, products, evidence, prime):
-    pairs = set(selected)
-    files = None
-    if retry and "export_errors" in retry:
-        files = {
-            (item["id"], item["source"], item["file"])
-            for item in retry["export_errors"]
-        }
-        subset = {(number, source) for number, source, _ in files}
-        if not subset <= pairs:
-            raise ValueError("待重试的媒体位置与原选择不符")
-        pairs = subset
-    options = replace(
-        request,
-        export=root,
-        format=payload["format"],
-        hardlink=bool(payload.get("hardlink")),
-        **layout_options(payload),
-        preferred_events=selected,
-        sample_format=payload.get("sample_format", "pcm16"),
-        filename=payload.get("filename") or None,
-    )
+def _export(group, options, retry, notify, products, primes):
+    scope, stamp, selected = group
+    evidence = {}
+    request = checked_request(scope, stamp, evidence)
     return export_selection(
-        options,
-        pairs,
+        replace(
+            request,
+            **options,
+            layout_skin_ids=scope.get("skin_ids", ()),
+            preferred_events=selected,
+        ),
+        set(selected),
         notify,
-        retry_files=files,
+        retry_files=failed_files(retry),
         products=products,
         evidence=evidence,
-        prime_hero=prime,
+        prime_hero=primes.get(request.champion),
     )
 
 
-def execute(payload: dict, on_progress=None, *, merge_history=None, capture=None):
-    """每个范围独立复核，取消时保留已经交付的文件和未启动数量。"""
-    action = payload["action"]
-    if action != "export":
-        raise ValueError("勾选的音频只支持导出")
-    root = Path(payload["output"])
-    if not root.is_absolute() or ".." in root.parts or root.drive.startswith("\\\\"):
-        raise ValueError("请指定完整的输出目录")
-    directory(root)
-    items = payload["items"]
-    groups = _groups(items)
-    products = output_plan(payload, merge_history)
-    prefix_lobby = (
-        multiple_heroes(payload["targets"])
-        if isinstance(items, SavedSelection)
-        else len({s["champion"] for s, _, _ in groups.values() if s.get("champion")})
-        > 1
-    )
+def _hero_names(payload, groups, merge):
+    if not isinstance(payload["items"], SavedSelection):
+        heroes = {
+            group.scope["champion"]
+            for group in groups.values()
+            if group.scope.get("champion")
+        }
+        return len(heroes) > 1, {}
     # 批量历史重跑时仍使用当时的普通英雄名收纳经典款式。
+    targets = payload["targets"]
     primes = {}
-    if isinstance(items, SavedSelection) and products.merge:
+    if merge:
         primes = {
             entry["id"]: {"name": entry["name"]}
-            for entry in payload["targets"]
+            for entry in targets
             if entry.get("object")
             and entry["object"] != entry["id"]
             and entry.get("name")
         }
+    return multiple_heroes(targets), primes
+
+
+def execute(payload: dict, on_progress=None, *, merge_history=None, capture=None):
+    """每个范围独立复核，取消时保留已经交付的文件和未启动数量。"""
+    if payload["action"] != "export":
+        raise ValueError("勾选的音频只支持导出")
+    root = directory(local_path(payload["output"]))
+    items = payload["items"]
+    groups = group_positions(items)
+    products = output_plan(payload, merge_history)
+    prefix_lobby, primes = _hero_names(payload, groups, products.merge)
     if payload.get("filename") and len(groups) != 1:
         raise ValueError("自定义文件名只能用于一个媒体位置")
-    retries = _retries(groups, payload.get("retry"))
+    options = {
+        **export_options(payload),
+        "export": root,
+        "filename": payload.get("filename") or None,
+        "prefix_lobby": prefix_lobby,
+    }
+    retries = retry_groups(groups, payload.get("retry"))
     rows = []
     location = ExportLocation()
     planned = len(retries)
@@ -180,29 +147,13 @@ def execute(payload: dict, on_progress=None, *, merge_history=None, capture=None
 
     cancelled = False
     for key, retry in retries:
-        scope, stamp, selected = groups[key]
-        name = _label(scope)
+        group = groups[key]
+        name = _label(group.scope)
         row = {"target": name, "group": key}
         rows.append(row)
         try:
             notify({"phase": "start", "total": planned})
-            evidence = {}
-            request = checked_request(scope, stamp, evidence)
-            request.layout_skin_ids = scope.get("skin_ids", ())
-            request.prefix_lobby = prefix_lobby
-            row.update(
-                _export(
-                    payload,
-                    request,
-                    root,
-                    selected,
-                    retry,
-                    notify,
-                    products,
-                    evidence,
-                    primes.get(request.champion),
-                )
-            )
+            row.update(_export(group, options, retry, notify, products, primes))
             location.collect(row)
             if capture:
                 capture(row)
@@ -218,9 +169,22 @@ def execute(payload: dict, on_progress=None, *, merge_history=None, capture=None
         except Exception as exc:  # noqa: BLE001  单个来源变化不能丢弃其他目标的结果。
             failure(row, exc)
 
+    status, summary = _summarize(payload, groups, rows, planned, cancelled)
+    return {
+        **location.location(root),
+        "status": status,
+        "action": payload["action"],
+        "output": root,
+        "targets": rows,
+        "totals": summary,
+    }
+
+
+def _summarize(payload, groups, rows, planned, cancelled):
+    items = payload["items"]
     summary = totals(rows, planned, 0)
     if not payload.get("retry") and not isinstance(items, SavedSelection):
-        repeated = len(items) - sum(len(chosen) for _, _, chosen in groups.values())
+        repeated = len(items) - sum(len(group.selected) for group in groups.values())
         if repeated:
             summary["duplicate_positions"] = repeated
     statuses = set(summary["statuses"])
@@ -229,11 +193,4 @@ def execute(payload: dict, on_progress=None, *, merge_history=None, capture=None
         status = "cancelled"
     elif statuses == {"failed"}:
         status = "failed"
-    return {
-        **location.location(root),
-        "status": status,
-        "action": action,
-        "output": root,
-        "targets": rows,
-        "totals": summary,
-    }
+    return status, summary

@@ -1,0 +1,224 @@
+#results {
+  flex: 1;
+  min-height: 0;
+  padding: 0;
+  position: relative;
+  overflow: hidden;
+}
+.result-layout {
+  display: flex;
+  height: 100%;
+  position: relative;
+}
+.sound-scroll {
+  container-type: inline-size;
+  overflow: auto;
+  flex: 1;
+  min-width: 0;
+  overflow-anchor: none;
+}
+.virtual-space {
+  position: relative;
+  overflow: clip;
+}
+.virtual-line {
+  position: absolute;
+  width: 100%;
+  top: 0;
+  left: 0;
+}
+.event-head {
+  padding: 6px 14px;
+  gap: 9px;
+  min-height: 38px;
+  background: var(--surface-2);
+}
+.event-head .mono,
+.event-head b,
+.sound-row b,
+.row-source {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.event-head b {
+  max-width: 45%;
+  font-size: 13px;
+}
+.event-head .mono {
+  color: var(--text-2);
+  font-size: 11px;
+  flex: 1;
+}
+.event-head small {
+  flex-shrink: 0;
+}
+.event-kind {
+  color: var(--primary);
+  font-weight: 600;
+  background: var(--bg-main);
+  border: 1px solid var(--border);
+  padding: 2px 5px;
+  min-width: 24px;
+  text-align: center;
+  border-radius: 4px;
+  font-size: 11px;
+}
+.sound-row {
+  min-height: 46px;
+  padding: 4px 14px;
+  gap: 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 68%, transparent);
+  cursor: pointer;
+  transition: background 0.13s;
+}
+.dense .sound-row {
+  min-height: 37px;
+}
+.sound-row input {
+  margin: 0;
+}
+.sound-row .play-btn {
+  height: 25px;
+  width: 25px;
+  color: var(--primary);
+}
+.sound-row:hover {
+  background: var(--hover);
+}
+.sound-row.selected {
+  background: var(--active-bg);
+  box-shadow: inset 2px 0 var(--play-accent);
+}
+.sound-row.selected .play-btn {
+  color: var(--play-fg);
+  background: var(--play-accent);
+  border-color: transparent;
+}
+.sound-row b {
+  font-weight: 500;
+  min-width: 66px;
+  max-width: 42%;
+}
+.sound-row .row-source {
+  flex: 1;
+}
+.sound-row svg {
+  flex: none;
+}
+.sound-row .media-number {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  min-width: 74px;
+  text-align: right;
+}
+.sound-row [data-duration] {
+  color: var(--text-2);
+  font-size: 12px;
+  width: 65px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.file-size {
+  width: 112px;
+  text-align: right;
+}
+.sound-row .error {
+  padding: 2px 3px;
+  overflow-wrap: anywhere;
+  max-width: 50%;
+}
+.sound-row.playing > b {
+  color: var(--play-accent);
+}
+/* 进度条会叠在选中底色上，给填充区内的小字留出对比度。 */
+.theme-light .sound-row.playing > b {
+  color: color-mix(in srgb, var(--play-accent) 88%, black);
+}
+.theme-light .sound-row.selected :is(small, [data-duration]) {
+  color: color-mix(in srgb, var(--text-2) 80%, var(--text));
+}
+.sound-row.selected,
+.favorite-row.current {
+  position: relative;
+  isolation: isolate;
+}
+.sound-row.selected::before,
+.favorite-row.current::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: -1;
+  background: color-mix(in srgb, var(--play-accent) 16%, transparent);
+  transform-origin: left;
+  transform: scaleX(var(--played, 0));
+}
+.toc {
+  flex: none;
+  position: relative;
+  box-shadow: inset 1px 0 var(--border);
+}
+.toc-toggle {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  align-items: center;
+  padding-top: 11px;
+  color: var(--text-3);
+  gap: 9px;
+}
+.toc-toggle span {
+  width: 8px;
+  height: 2px;
+  flex-shrink: 1;
+  min-height: 1px;
+  background: var(--border-strong);
+}
+.toc-toggle span.here {
+  width: 14px;
+  background: var(--primary);
+}
+.toc-body {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 174px;
+  background: var(--surface);
+  padding: 12px;
+  overflow: auto;
+  box-shadow: var(--shadow);
+  border-left: 1px solid var(--border);
+}
+.toc-body strong {
+  display: block;
+  font-size: 12px;
+  margin: 12px 5px 3px;
+  color: var(--text-2);
+}
+.toc-title {
+  gap: 10px;
+}
+.toc-title b {
+  margin-right: auto;
+}
+.toc-body > div:not(.toc-title) button {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 5px 9px;
+  border-radius: 5px;
+}
+.toc-body button:hover,
+.toc-body button.here {
+  background: var(--active-bg);
+  color: var(--primary);
+}
+.toc.dock .toc-body {
+  width: 145px;
+  box-shadow: none;
+}
+.sound-row [data-action='remove-choice'] {
+  flex: none;
+}

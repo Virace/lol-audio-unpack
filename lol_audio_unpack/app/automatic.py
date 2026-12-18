@@ -13,8 +13,8 @@ from time import time_ns
 from ..lookup.catalog import Catalog
 from ..lookup.resources import Client, Clip
 from . import portraits
-from .collection import link_events, record_of, scope_of, target_name
 from .library import Objects, directory, encode, fingerprint, read_json, store, versions
+from .manifest import link_events, record_of, scope_of, target_name
 from .paths import ensure_root, layout
 
 _INDEX = "media.sqlite3"

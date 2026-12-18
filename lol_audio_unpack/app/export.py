@@ -3,6 +3,7 @@
 from copy import copy
 from functools import partial
 from hashlib import sha256
+from pathlib import Path
 
 from . import diagnostics
 from .automatic import Originals
@@ -11,7 +12,7 @@ from .delivery import deliver
 from .layout import destinations, media_kind, original_format, version_folder
 from .library import directory, store
 from .products import checked_path
-from .report import ticker
+from .report import batch_stats, delivery_status, ticker
 
 __all__ = ["export_files", "media_kind"]
 
@@ -33,6 +34,93 @@ def _link(path, original, check):
     return True
 
 
+class _Writer:
+    """一个目标的导出会话。连续交付同一位置的多种格式或事件时，只保留这一份原件。"""
+
+    def __init__(self, options, originals, products, version, check, elapsed):
+        self.single = copy(options)
+        self.originals = originals
+        self.products = products
+        self.version = version
+        self.check = check
+        self.elapsed = elapsed
+        self.previous = None
+        self.data = self.digest = None
+
+    def _raw_writer(self, clip, row):
+        if row["format"] == "wav":
+            return None
+        if not self.single.hardlink:
+            return partial(store, data=self.data, check=self.check)
+        row["hardlink"] = True
+        original = (
+            self.originals.objects.path(
+                self.digest.hex(), lobby=bool(clip.location.get("lobby"))
+            )
+            if self.originals
+            else Path(clip.location["file"])
+        )
+        return partial(_link, original=original, check=self.check)
+
+    def save(self, relative, clip, row):
+        # 合并成品前仍要为每个游戏位置登记原件和事件。离线只读当时入库的文件。
+        number = row["id"]
+        if clip is not self.previous:
+            self.data = (
+                self.originals.read(number, clip) if self.originals else clip.read()
+            )
+            if self.products is not None or self.single.hardlink:
+                self.digest = sha256(self.data).digest()
+            self.previous = clip
+
+        self.single.select_ids = (number,)
+        self.single.input_ext = original_format(clip.location)
+        raw_write = self._raw_writer(clip, row)
+        if self.products is not None:
+            return self.products.save(
+                self.single,
+                relative,
+                self.version,
+                self.data,
+                self.digest,
+                raw_write,
+                self.elapsed,
+                self.check,
+                row,
+            )
+
+        path = checked_path(self.single.export, relative, create=True)
+        if raw_write is None:
+            self.single.wav = path
+            detail = {}
+            deliver(
+                self.data, self.single, detail, self.elapsed, self.check, reuse=True
+            )
+            created = not detail["reused"]
+            row.update(frames=detail["frames"], sample_format=detail["pcm"]["format"])
+        else:
+            created = raw_write(path)
+        return relative, "written" if created else "reused", path.stat().st_size
+
+
+def _record(stats, row, relative, actual, outcome, length):
+    row["file"] = actual.as_posix()
+    if outcome == "merged":
+        stats["merged"] += 1
+        stats["total"] -= 1
+        row["merged"] = True
+        return
+    if actual != relative:
+        stats["renamed"] += 1
+        row["renamed"] = True
+    stats["completed"] += 1
+    stats[outcome] += 1
+    stats["bytes"] += length
+    if outcome == "written":
+        stats["written_bytes"] += length
+    row.update(bytes=length, reused=outcome == "reused")
+
+
 def export_files(
     options,
     client,
@@ -52,7 +140,12 @@ def export_files(
         pairs = selected(options, locations)
     pairs.sort(key=lambda pair: (pair[1].location["source"], pair[1].offset))
     root = options.export
-    if (options.group_event or options.descriptive) and relations is not None:
+    if (
+        not options.offline
+        and (options.group_event or options.descriptive)
+        and relations is not None
+    ):
+        # 在线查询的关系迭代器还要供增量入库消费。离线清单已有完整的事件列表。
         relations = list(relations)
     paths = destinations(
         options, locations, pairs, relations, retry_files, result, prime=prime
@@ -66,88 +159,25 @@ def export_files(
     )
     directory(root, create=True)
     version = version_folder(options, result)
-    stats = result["batch"] = {
-        "total": len(paths),
-        "completed": 0,
-        "written": 0,
-        "reused": 0,
-        "unavailable": 0,
-        "bytes": 0,
-        "written_bytes": 0,
-    }
+    stats = result["batch"] = batch_stats(len(paths))
     if products is not None:
         stats.update(merged=0, renamed=0, decoded=0)
     result["export"] = root
     if not options.summary:
         result["files"] = []
     update = ticker(result, on_progress)
-    single = copy(options)
-    previous = None
+    writer = _Writer(options, originals, products, version, client.check, elapsed)
     for relative, (number, clip, event) in paths.items():
-        fmt = relative.suffix[1:]
         row = {
             "id": number,
             "source": clip.location["source"],
             "file": relative.as_posix(),
-            "format": fmt,
+            "format": relative.suffix[1:],
         }
         if event is not None:
             row["event"] = event
         try:
-            # 合并前仍登记每个位置及其事件。离线时只读取库里的原件。
-            if clip is not previous:
-                data = originals.read(number, clip) if originals else clip.read()
-                digest = sha256(data).digest() if products or options.hardlink else None
-                previous = clip
-            raw_write = None
-            if fmt != "wav" and options.hardlink:
-                row["hardlink"] = True
-                original = (
-                    originals.objects.path(
-                        digest.hex(), lobby=bool(clip.location.get("lobby"))
-                    )
-                    if originals
-                    else type(root)(clip.location["file"])
-                )
-                raw_write = partial(_link, original=original, check=client.check)
-            elif fmt != "wav":
-                raw_write = partial(store, data=data, check=client.check)
-            single.select_ids = (number,)
-            single.input_ext = original_format(clip.location)
-            if products is not None:
-                actual, outcome, length = products.save(
-                    single,
-                    relative,
-                    version,
-                    data,
-                    digest,
-                    raw_write,
-                    elapsed,
-                    client.check,
-                    row,
-                )
-                if outcome == "merged":
-                    stats["merged"] += 1
-                    stats["total"] -= 1
-                    row["merged"] = True
-                elif actual != relative:
-                    stats["renamed"] += 1
-                    row["renamed"] = True
-                row["file"] = actual.as_posix()
-            else:
-                path = checked_path(root, relative, create=True)
-                if fmt == "wav":
-                    single.wav = path
-                    detail = {}
-                    deliver(data, single, detail, elapsed, client.check, reuse=True)
-                    created = not detail["reused"]
-                    row.update(
-                        frames=detail["frames"], sample_format=detail["pcm"]["format"]
-                    )
-                else:
-                    created = raw_write(path)
-                length = path.stat().st_size
-                outcome = "written" if created else "reused"
+            actual, outcome, length = writer.save(relative, clip, row)
         except Exception as exc:  # noqa: BLE001  逐项保留解码和交付失败，来源变化必须停止。
             diagnostics.caught("export", exc)
             client.check()
@@ -156,13 +186,7 @@ def export_files(
                 dict(row, error=f"{type(exc).__name__}: {exc}")
             )
         else:
-            if outcome != "merged":
-                stats["completed"] += 1
-                stats[outcome] += 1
-                stats["bytes"] += length
-                if outcome == "written":
-                    stats["written_bytes"] += length
-                row.update(bytes=length, reused=outcome == "reused")
+            _record(stats, row, relative, actual, outcome, length)
             if not options.summary:
                 result["files"].append(row)
         if products is not None:
@@ -172,13 +196,4 @@ def export_files(
     if originals:
         originals.flush()
     client.check()
-    if not stats["completed"] and not stats.get("merged"):
-        result["status"] = "failed"
-    elif (
-        stats["unavailable"]
-        or result.get("missing_media")
-        or result.get("ownership_issues")
-    ):
-        result["status"] = "partial"
-    else:
-        result["status"] = "ok"
+    result["status"] = delivery_status(result, stats)

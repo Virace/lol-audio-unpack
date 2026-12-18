@@ -2,8 +2,7 @@
 
 from collections import Counter
 
-from . import selection
-from .exports_history import SavedSelection
+from .positions import SavedSelection, group_positions, retry_groups
 
 
 def _target(value):
@@ -27,11 +26,11 @@ class Progress:
                 items.counts()
                 if isinstance(items, SavedSelection)
                 else {
-                    key: (scope, len(chosen))
-                    for key, (scope, _, chosen) in selection._groups(items).items()
+                    key: (group.scope, len(group.selected))
+                    for key, group in group_positions(items).items()
                 }
             )
-            for key, wanted in selection._retries(counts, retry):
+            for key, wanted in retry_groups(counts, retry):
                 scope, size = counts[key]
                 if wanted and "export_errors" in wanted:
                     size = len(

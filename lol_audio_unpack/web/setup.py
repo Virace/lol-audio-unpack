@@ -1,10 +1,13 @@
 """首次确认客户端及存储位置，后续两项单独保存。迁移断点跨服务重启保留。"""
 
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from threading import Lock, Thread
 
 from ..app import diagnostics, migration, paths
 from . import sources
+
+PLAYBACK_SLOTS = 2
 
 
 def _output(config):
@@ -27,10 +30,23 @@ def _output(config):
 class Setup:
     def __init__(self):
         self.lock = Lock()
-        # 全库检索和统计单独串行，避免连续搜索占满两个播放通道。
+        # 全库检索和统计单独串行，避免连续搜索占满播放通道。
         self.library_read = Lock()
         config = paths.settings(adopt=True)
         self.state = {"status": "paused"} if config.get("moving") else {}
+
+    @property
+    def moving(self):
+        return self.state.get("status") in {"paused", "running"}
+
+    @contextmanager
+    def _exclusive(self, server):
+        # 试听已持有播放通道，首个有效范围入队时还要取设置锁。
+        # 先排空目录和播放，再取设置锁，避免切换库与入队互等。
+        with self.library_read, ExitStack() as stack:
+            for _ in range(PLAYBACK_SLOTS):
+                stack.enter_context(server.playback)
+            yield
 
     def initial(self, server, *, discover=True):
         config = paths.settings()
@@ -69,9 +85,28 @@ class Setup:
             "task": server.jobs.snapshot(),
         }
 
-    def update(self, server, data):
-        if (server.jobs.snapshot() or {}).get("status") in {"running", "cancelling"}:
+    def _check_idle(self, server):
+        if self.state.get("status") == "running":
+            raise ValueError("正在迁移，请等待完成")
+        task = server.jobs.snapshot() or {}
+        if task.get("side_busy"):
+            raise diagnostics.Conflict("请等待单条另存结束后再更改设置")
+        if server.previews.pending:
+            raise ValueError("正在保存试听原件，请稍候再更改存储位置或客户端")
+        if task.get("status") in {"running", "cancelling"}:
             raise diagnostics.Conflict("请等待当前任务结束后再更改客户端或存储位置")
+
+    def update(self, server, data):
+        """已有任务时立即拒绝。排空读取期间仍可提交新任务，取得设置锁后必须复核。"""
+        self._check_idle(server)
+        with self._exclusive(server), self.lock:
+            self._check_idle(server)
+            result = self._apply(server, data)
+            if source := result.get("source"):
+                sources.cache_portraits(self, source)
+            return result
+
+    def _apply(self, server, data):
         config = paths.settings()
         if config.get("moving"):
             if data:
@@ -80,32 +115,35 @@ class Setup:
 
         action = data.get("action")
         if action == "library":
-            # 打开已有库只更换引用。与更改存储位置不同，绝不移动原件。
-            root = data.get("root")
-            if not isinstance(root, str) or not root.strip():
-                raise ValueError("请选择已有媒体库目录")
-            root = root.strip().strip('"')
-            target = paths.validate(root)
-            folder = Path(target["library"])
-            if not (folder / "library.json").is_file():
-                raise ValueError(
-                    "未找到媒体库，请选择含 library.json 的目录或它的存储目录"
-                )
-            if folder == Path(root) and folder.name.lower() == "library":
-                root = str(folder.parent)
-                target = paths.validate(root)
-                if Path(target["library"]) != folder:
-                    raise ValueError("媒体库不能嵌套在其他媒体库中")
-            with self.library_read, server.playback, server.playback:
-                if paths.settings() != config:
-                    raise ValueError("其他窗口已更改设置，请刷新页面")
-                paths.save({**config, "root": root})
-                server.path = server.locale = None
-            return {"paths": target, "custom": root}
+            return self._open_library(server, data.get("root"), config)
         if action == "output":
             return self.change_output(server, data, config)
         if action not in (None, "client", "onboard"):
             raise ValueError("不支持此设置操作")
+        return self._open_client(server, data, action)
+
+    @staticmethod
+    def _open_library(server, root, config):
+        """打开已有库只更换引用。与更改存储位置不同，绝不移动原件。"""
+        if not isinstance(root, str) or not root.strip():
+            raise ValueError("请选择已有媒体库目录")
+        root = root.strip().strip('"')
+        target = paths.validate(root)
+        folder = Path(target["library"])
+        if not (folder / "library.json").is_file():
+            raise ValueError("未找到媒体库，请选择含 library.json 的目录或它的存储目录")
+        if folder == Path(root) and folder.name.lower() == "library":
+            root = str(folder.parent)
+            target = paths.validate(root)
+            if Path(target["library"]) != folder:
+                raise ValueError("媒体库不能嵌套在其他媒体库中")
+        if paths.settings() != config:
+            raise ValueError("其他窗口已更改设置，请刷新页面")
+        paths.save({**config, "root": root})
+        server.path = server.locale = None
+        return {"paths": target, "custom": root}
+
+    def _open_client(self, server, data, action):
         if not data.get("locale"):
             raise ValueError("请选择音频语言")
         source = sources.open_source(data.get("path"), data["locale"])
@@ -179,7 +217,7 @@ class Setup:
 
         def work():
             try:
-                with self.library_read, server.playback, server.playback:
+                with self._exclusive(server):
                     if config != paths.settings():
                         raise ValueError("其他窗口已更改设置，请刷新页面")
                     migration.move(config, next_settings, progress)

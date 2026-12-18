@@ -10,7 +10,7 @@ from threading import Lock
 from ..app import Request
 from ..lookup.catalog import Catalog
 from ..lookup.resources import Client, identity
-from .browse import _stamp, browse
+from .browse import browse, scope_stamp
 
 
 def _names(default):
@@ -134,7 +134,7 @@ def _index(scope):
     if locale and not re.fullmatch(r"[a-zA-Z]{2}_[a-zA-Z]{2}", locale):
         raise ValueError("音频语言无效")
     with _lock:
-        stamp = _stamp(Request(client=root, map=0, locale=locale))
+        stamp = scope_stamp(Request(client=root, map=0, locale=locale))
         metadata = tuple(
             (p, identity(p.stat()))
             for base in (root, root / "LeagueClient")

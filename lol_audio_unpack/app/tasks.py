@@ -12,22 +12,26 @@ from .library import begin_version, resolve_version, target_dir
 from .report import failure, progress, totals
 
 
+def _map_numbers(root):
+    folder = root.resolve() / "Game/DATA/FINAL/Maps/Shipping"
+    numbers = set()
+    for path in folder.iterdir():
+        match = re.fullmatch(
+            r"(?:Common|Map([1-9][0-9]*))\.wad\.client", path.name, re.IGNORECASE
+        )
+        if match and path.is_file():
+            numbers.add(int(match[1] or 0))
+    if not numbers:
+        raise ValueError(f"未找到地图资源包 {folder}")
+    return numbers
+
+
 def targets(options, catalog):
     selections = {}
     if options.all_champions:
         selections.update({h["alias"]: None for h in catalog.heroes})
     if options.all_maps:
-        folder = options.client.resolve() / "Game/DATA/FINAL/Maps/Shipping"
-        numbers = set()
-        for path in folder.iterdir():
-            match = re.fullmatch(
-                r"(?:Common|Map([1-9][0-9]*))\.wad\.client", path.name, re.IGNORECASE
-            )
-            if match and path.is_file():
-                numbers.add(int(match[1] or 0))
-        if not numbers:
-            raise ValueError(f"未找到地图资源包 {folder}")
-        selections.update({f"map-{n}": [] for n in numbers})
+        selections.update({f"map-{n}": [] for n in _map_numbers(options.client)})
     for text in options.target or ():
         name, _, value = text.partition(":")
         if not value.isascii() or not (value.isdigit() or value == "*"):
@@ -47,7 +51,7 @@ def targets(options, catalog):
     return {key: sorted(ids) if ids else ids for key, ids in selections.items()}
 
 
-def request(options, name, numbers):
+def request(options, name, numbers, *, reference=None):
     task = copy(options)
     task.target = None
     task.all_champions = False
@@ -65,6 +69,10 @@ def request(options, name, numbers):
         if child.is_symlink() or child.is_junction():
             raise ValueError(f"子目录为链接，拒绝写入 {child}")
         task.export = child
+    if reference is not None:
+        task.compare = target_dir(reference, name)
+        if reference != options.compare:
+            task.snapshot = None
     return task
 
 
@@ -100,62 +108,113 @@ def _ordered(groups, catalog, family_order):
     return sorted(groups.items(), key=key)
 
 
-def run_targets(options, result, elapsed, execute, on_progress, *, family_order=False):
+def metadata_stamps(root, client):
+    """先登记来源，再沿用此次查询已经读取的文件身份，避免覆盖正在核对的旧值。"""
+    game = root / "Game"
+    stamps = []
+    for kind in ("code", "content"):
+        path = game / f"{kind}-metadata.json"
+        if path not in client.stamps:
+            client.track(path)
+        stamps.append(client.stamps[path])
+    return stamps
+
+
+def _reference(options, groups, result):
+    if not options.compare:
+        return None
+    old = options.compare / "targets.json"
+    if (
+        old.is_file()
+        and not old.is_symlink()
+        and "targets" in (data := json.loads(old.read_bytes()))
+    ):
+        reference, previous = options.compare, data["targets"]
+    else:
+        reference, info = resolve_version(options.compare, options.snapshot)
+        previous = info["plan"]["targets"]
+    compare_targets(options, groups, result, previous)
+    return reference
+
+
+def _open_targets(options, result, client, check_source):
+    root = options.client.resolve()
+    if options.collect:
+        builds = game_versions(root / "Game", client)
+    else:
+        metadata_stamps(root, client)
+    # 受理和执行可能在不同线程。核对此后由 client.check() 持续跟踪的同一组文件。
+    if check_source is not None:
+        check_source(client)
+    catalog = None
+    if options.all_champions or any(
+        not t.lower().startswith("map:") for t in options.target or ()
+    ):
+        catalog = Catalog(client, root, options.locale)
+    groups = targets(options, catalog)
+    reference = _reference(options, groups, result)
+    if options.export:
+        options.export.mkdir(exist_ok=True)
+    version = None
+    if options.collect:
+        plan = {
+            "targets": groups,
+            "locale": options.locale,
+            "category": options.category,
+        }
+        if options.lobby:
+            plan["lobby"] = True
+        version = begin_version(
+            options.collect, builds, plan, options.snapshot, client.check
+        )
+        result["version_dir"] = version.folder
+    return groups, catalog, reference, version
+
+
+def _finish(row, elapsed_ms, on_progress, index, planned):
+    row["ms"] = round(elapsed_ms, 3)
+    if "ownership" in row:
+        row["checked"] = row.pop("ownership")["checked"]
+    for key in ("sources", "bins", "query_ms"):
+        row.pop(key, None)
+    progress(
+        on_progress,
+        row,
+        "done",
+        index=index,
+        total=planned,
+        status=row["status"],
+        ms=row["ms"],
+        positions=row.get("positions", 0),
+    )
+
+
+def run_targets(
+    options,
+    result,
+    elapsed,
+    execute,
+    on_progress,
+    *,
+    family_order=False,
+    check_source=None,
+):
+    """按目标隔离失败，取消时保留当前对象与剩余数量。"""
     with ExitStack() as stack:
         client = Client(stack)
-        game = options.client.resolve() / "Game"
-        if options.collect:
-            builds = game_versions(game, client)
-        else:
-            for kind in ("code", "content"):
-                client.track(game / f"{kind}-metadata.json")
-        catalog = None
-        if options.all_champions or any(
-            not t.lower().startswith("map:") for t in options.target or ()
-        ):
-            catalog = Catalog(client, options.client.resolve(), options.locale)
-        groups = targets(options, catalog)
-        version = None
-        if options.compare:
-            old = options.compare / "targets.json"
-            if (
-                old.is_file()
-                and not old.is_symlink()
-                and "targets" in (data := json.loads(old.read_bytes()))
-            ):
-                reference, previous = options.compare, data["targets"]
-            else:
-                reference, info = resolve_version(options.compare, options.snapshot)
-                previous = info["plan"]["targets"]
-            compare_targets(options, groups, result, previous)
-        if options.export:
-            options.export.mkdir(exist_ok=True)
-        if options.collect:
-            plan = {
-                "targets": groups,
-                "locale": options.locale,
-                "category": options.category,
-            }
-            if options.lobby:
-                plan["lobby"] = True
-            version = begin_version(
-                options.collect, builds, plan, options.snapshot, client.check
-            )
-            result["version_dir"] = version.folder
-
+        groups, catalog, reference, version = _open_targets(
+            options, result, client, check_source
+        )
+        planned = len(groups)
         rows = result["targets"] = []
         for name, numbers in _ordered(groups, catalog, family_order):
             row = {"target": name, "status": "ok"}
             rows.append(row)
             start = elapsed()
             try:
-                progress(on_progress, row, "start", index=len(rows), total=len(groups))
+                progress(on_progress, row, "start", index=len(rows), total=planned)
                 client.check()
-                task = request(options, name, numbers)
-                if options.compare:
-                    task.compare = target_dir(reference, name)
-                    if reference != options.compare:
-                        task.snapshot = None
+                task = request(options, name, numbers, reference=reference)
                 execute(task, row, elapsed, on_progress, catalog, version)
                 client.check()
             except KeyboardInterrupt:
@@ -164,23 +223,9 @@ def run_targets(options, result, elapsed, execute, on_progress, *, family_order=
             except Exception as exc:  # noqa: BLE001  单个对象失败不截断其他目标。
                 failure(row, exc)
             finally:
-                row["ms"] = round(elapsed() - start, 3)
-                if "ownership" in row:
-                    row["checked"] = row.pop("ownership")["checked"]
-                for key in ("sources", "bins", "query_ms"):
-                    row.pop(key, None)
-                progress(
-                    on_progress,
-                    row,
-                    "done",
-                    index=len(rows),
-                    total=len(groups),
-                    status=row["status"],
-                    ms=row["ms"],
-                    positions=row.get("positions", 0),
-                )
-                if row["status"] == "cancelled" or len(rows) == len(groups):
-                    result["totals"] = totals(rows, len(groups), client.bytes_read)
+                _finish(row, elapsed() - start, on_progress, len(rows), planned)
+                if row["status"] == "cancelled" or len(rows) == planned:
+                    result["totals"] = totals(rows, planned, client.bytes_read)
                     result["wad_bytes"] = result["totals"]["wad_bytes"]
             if row["status"] not in {"ok", "skipped"}:
                 result["status"] = "partial"

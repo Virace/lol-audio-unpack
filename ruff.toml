@@ -1,0 +1,7 @@
+target-version = "py315"
+
+[lint]
+extend-select = ["C901"]
+
+[lint.mccabe]
+max-complexity = 20

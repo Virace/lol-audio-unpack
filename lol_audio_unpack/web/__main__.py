@@ -2,191 +2,20 @@
 
 import argparse
 import json
-import os
-import subprocess
-import sys
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import BoundedSemaphore
 
-from ..app import diagnostics, paths
-from . import audio, browse, exports_history, library, profile, sources
+from ..app import diagnostics
+from . import audio, profile, sources
 from .jobs import Jobs
-from .setup import Setup
+from .routes import dispatch
+from .setup import PLAYBACK_SLOTS, Setup
 
 STATIC = Path(__file__).with_name("dist")
 TYPES = {".css": "text/css", ".js": "text/javascript", ".html": "text/html"}
 ASSETS = {"/" + f.name: f for f in STATIC.glob("*") if f.suffix in TYPES}
-
-
-def dispatch(server, route, data):
-    setup = server.setup
-    if route == "migration":
-        return setup.state
-    if route == "diagnostics":
-        return diagnostics.settings(data)
-    if route == "init" and setup.state.get("status") in {"paused", "running"}:
-        return {"moving": True}
-    if route in {"setup", "start", "retry", "retry-failed", "repeat", "save-single"}:
-        with setup.lock:
-            if setup.state.get("status") == "running":
-                raise ValueError("正在迁移，请等待完成")
-            if route == "setup":
-                if (server.jobs.snapshot() or {}).get("side_busy"):
-                    raise diagnostics.Conflict("请等待单条另存结束后再更改设置")
-                if server.previews.pending:
-                    raise ValueError("正在保存试听原件，请稍候再更改存储位置或客户端")
-                result = setup.update(server, data)
-                if source := result.get("source"):
-                    sources.cache_portraits(setup, source)
-                return result
-            if setup.state.get("status") == "paused":
-                raise ValueError("请继续迁移")
-            if route in {"retry", "retry-failed"}:
-                return server.jobs.control(route, data["id"])
-            if route == "repeat":
-                payload = exports_history.restore(data["id"], data.get("output"))
-                payload["submission"] = data.get("submission")
-                return server.jobs.start(payload)
-            if route == "start":
-                if data.get("kind") == "selection" and "library_groups" in data:
-                    data["items"] = library.unpack_selection(data.pop("library_groups"))
-                return server.jobs.start(data)
-            server.jobs.reserve_single(data)
-        return server.jobs.save_single(data)
-    if setup.state.get("status") in {"paused", "running"} and route != "release":
-        raise ValueError("正在迁移，请等待完成")
-    catalog = route in {"library", "library-usage"}
-    if (
-        catalog
-        or route in {"parameters", "archive-favorite"}
-        or (route == "profile-update" and data.get("active") is True)
-    ):
-        # 迁移等目录查询和试听都退出，避免读取或提交原件期间移动索引。
-        with setup.library_read if catalog else server.playback:
-            if setup.state.get("status") in {"paused", "running"}:
-                raise ValueError("正在迁移，请等待完成")
-            if route == "archive-favorite":
-                return profile.archive(data["key"])
-            if route == "parameters":
-                return browse.parameters(data)
-            if route == "library":
-                return library.browse(data)
-            if route == "library-usage":
-                return library.usage()
-            return profile.update(data)
-    match route:
-        case "profile":
-            return {**profile.read(), "directory": str(paths.config_dir())}
-        case "profile-update":
-            return profile.update(data)
-        case "init":
-            return setup.initial(server, discover=data.get("discover") is not False)
-        case "inspect-client":
-            return sources.inspect_client(data["path"])
-        case "open":
-            if not data.get("locale"):
-                raise ValueError("请选择音频语言")
-            source = sources.open_source(data["path"], data["locale"])
-            sources.cache_portraits(setup, source)
-            return source
-        case "export-preview":
-            from .selection import preview
-
-            return preview(data)
-        case "batch-music":
-            from .batch import music_skins
-
-            return music_skins(data)
-        case "details":
-            return sources.details(data)
-        case "skin-sharing":
-            return browse.skin_sharing(data)
-        case "skin-family":
-            from .family import family
-
-            return family(data)
-        case "family-media":
-            return browse.family_media(data)
-        case "items":
-            from .items import list_items
-
-            return list_items(data)
-        case "media" | "relations":
-            return browse.directory_response(data, relations=route == "relations")
-        case "pcm":
-            return audio.probe(browse.preview_request(data))
-        case "preview":
-            return server.previews.register(data)
-        case "preview-save":
-            return server.previews.status(data["key"])
-        case "waveform":
-            clip = server.previews.get(data["key"])
-            return clip.waveform() if clip else None
-        case "release":
-            return server.previews.release(data["key"])
-        case "ownership":
-            return browse.ownership(data)
-        case "locate":
-            return browse.locate(data["scope"], data["id"])
-        case "task":
-            return server.jobs.snapshot()
-        case "exports":
-            return exports_history.recent()
-        case "task-detail":
-            if "id" in data:
-                return exports_history.detail(data["id"])
-            return server.jobs.detail(data["task_id"])
-        case "clear-exports":
-            return exports_history.clear()
-        case "report":
-            return server.jobs.report(data)
-        case "log":
-            return server.jobs.history(data["id"])
-        case "cancel":
-            return server.jobs.control(route, data["id"])
-        case "pick":
-            if data["kind"] != "directory":
-                raise ValueError("选择类型无效")
-            proc = subprocess.run(
-                [
-                    sys.executable,
-                    "-B",
-                    "-m",
-                    "lol_audio_unpack.web.picker",
-                ],
-                check=False,
-                capture_output=True,
-            )
-            if proc.returncode:
-                raise RuntimeError("无法使用系统选择器，请直接粘贴本地路径")
-            return proc.stdout.decode("utf-8")
-        case "folder":
-            path = Path(data["path"])
-            if (
-                not path.is_absolute()
-                or not path.is_dir()
-                or not hasattr(os, "startfile")
-            ):
-                raise ValueError("无法在资源管理器中打开目录")
-            path = path.resolve()
-            name = data.get("file")
-            if (
-                name
-                and Path(name).name == name
-                and Path(name).suffix.lower() in {".wav", ".wem", ".ogg"}
-                and (path / name).is_file()
-            ):
-                os.startfile(
-                    Path(os.environ["SystemRoot"]) / "explorer.exe",
-                    arguments=f'/select,"{path / name}"',
-                )
-            else:
-                os.startfile(path)
-            return True
-        case _:
-            raise ValueError("未识别的操作")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -240,7 +69,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin":
             return self.send_error(403)
         with self.server.playback:
-            if self.server.setup.state.get("status") in {"paused", "running"}:
+            if self.server.setup.moving:
                 return self.send_error(409)
             clip = self.server.previews.get(key)
             if not clip:
@@ -285,6 +114,34 @@ class Handler(BaseHTTPRequestHandler):
             )
         self._send(content, TYPES[asset.suffix] + "; charset=utf-8")
 
+    def _portrait(self, data):
+        if not data.get("offline"):
+            return sources.portrait(data)
+        setup = self.server.setup
+        with setup.library_read:
+            if setup.moving:
+                raise FileNotFoundError("媒体库正在迁移")
+            return sources.portrait(data)
+
+    def _send_image(self, route, data):
+        if route == "item-icon":
+            from .items import icon
+
+            return self._send(icon(data), "image/png")
+        mime = "image/png" if route == "portrait" else "image/jpeg"
+        try:
+            if route == "portrait":
+                image = self._portrait(data)
+            else:
+                from .artwork import cover
+
+                image = cover(data)
+                if image.startswith(b"\x89PNG"):
+                    mime = "image/png"
+        except FileNotFoundError:
+            return self._send(b"", mime, 204)
+        self._send(image, mime)
+
     def do_POST(self):
         # 只有同源工作台能向本机发出读写请求。禁止跨站表单及任意静态路径。
         if (
@@ -304,34 +161,8 @@ class Handler(BaseHTTPRequestHandler):
             data = json.loads(self.rfile.read(size))
             if route == "page-error":
                 self._send(diagnostics.page_error(data))
-            elif route == "portrait":
-                try:
-                    if data.get("offline"):
-                        setup = self.server.setup
-                        with setup.library_read:
-                            if setup.state.get("status") in {"running", "paused"}:
-                                raise FileNotFoundError("媒体库正在迁移")
-                            image = sources.portrait(data)
-                    else:
-                        image = sources.portrait(data)
-                except FileNotFoundError:
-                    self._send(b"", "image/png", 204)
-                else:
-                    self._send(image, "image/png")
-            elif route == "cover":
-                from .artwork import cover
-
-                try:
-                    image = cover(data)
-                except FileNotFoundError:
-                    self._send(b"", "image/jpeg", 204)
-                else:
-                    mime = "image/png" if image.startswith(b"\x89PNG") else "image/jpeg"
-                    self._send(image, mime)
-            elif route == "item-icon":
-                from .items import icon
-
-                self._send(icon(data), "image/png")
+            elif route in {"portrait", "cover", "item-icon"}:
+                self._send_image(route, data)
             else:
                 self._send(dispatch(self.server, route, data))
         except BrokenPipeError, ConnectionResetError, ConnectionAbortedError:
@@ -368,14 +199,14 @@ def main():
         server.locale = args.locale
         server.setup = Setup()
         server.jobs = Jobs()
-        server.playback = BoundedSemaphore(2)
+        server.playback = BoundedSemaphore(PLAYBACK_SLOTS)
         server.previews = audio.Previews(server)
         url = f"http://{server.address}/"
         print(f"请在浏览器中打开 {url}  ·  Ctrl+C 停止", flush=True)
         if profile.startup_setting("open_browser", False):
             try:
                 opened = webbrowser.open(url)
-            except (OSError, webbrowser.Error):
+            except OSError, webbrowser.Error:
                 opened = False
             if not opened:
                 print("未能自动打开浏览器，请手动打开上方地址。", flush=True)

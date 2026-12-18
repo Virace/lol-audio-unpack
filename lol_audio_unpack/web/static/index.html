@@ -4,136 +4,30 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>LoL Audio Unpack</title>
-  <link rel="stylesheet" href="./base.css">
-  <link rel="stylesheet" href="./workbench.css">
-  <link rel="stylesheet" href="./player.css">
-  <link rel="stylesheet" href="./batch.css">
-  <link rel="stylesheet" href="./studio.css">
-  <link rel="stylesheet" href="./interaction.css">
-  <script type="module" src="./app.js"></script>
+  <link rel="stylesheet" href="./styles/base.css">
+  <link rel="stylesheet" href="./styles/workbench.css">
+  <link rel="stylesheet" href="./player/player.css">
+  <link rel="stylesheet" href="./batch/batch.css">
+  <link rel="stylesheet" href="./styles/studio.css">
+  <link rel="stylesheet" href="./find/sound-list.css">
+  <link rel="stylesheet" href="./find/details.css">
+  <link rel="stylesheet" href="./styles/interaction.css">
+  <script type="module" src="./app.ts"></script>
 </head>
 <body class="page-root theme-light">
-  <header class="topbar">
-    <div class="tb-group">
-      <svg width="25" height="25" viewBox="0 0 26 26" fill="none" stroke="var(--primary)" stroke-linecap="round" stroke-width="2.6" aria-hidden="true">
-        <path d="M3 11v4m5-9v14m5-17v20m5-15v10m5-7v4"/>
-      </svg>
-      <b class="brand">LoL Audio Unpack</b>
-      <nav class="seg" aria-label="工作模式">
-        <button id="find-tab" class="active">音频检索</button>
-        <button id="batch-tab">批量处理</button>
-      </nav>
-    </div>
-    <div class="tb-group">
-      <div id="sources" class="seg" role="group" aria-label="音频来源" hidden>
-        <button id="game-source">游戏目录</button>
-        <button id="library-source">媒体库</button>
-      </div>
-      <div id="library-filters" hidden></div>
-      <button class="src-btn" id="source" hidden><span class="dot"></span><span id="source-label">选择客户端</span> ▾</button>
-      <div id="appearance"></div>
-      <button class="btn btn-ghost btn-sm" id="guide">帮助</button>
-      <button class="btn btn-sec btn-sm" id="settings">
-        <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4m6 0h8M3 17h8m6 0h4"/><circle cx="10" cy="7" r="3"/><circle cx="14" cy="17" r="3"/></svg>设置
-      </button>
-    </div>
-  </header>
-  <div id="offline" class="disconnect-bar" hidden>本机服务未连接，请检查启动窗口。<button id="reconnect">重新连接</button></div>
+  <header class="topbar"></header>
+  <div id="connection"></div>
   <main id="find" class="tri-layout" hidden>
-    <aside class="col col-left">
-      <div class="cat-tabs" id="categories"></div>
-      <div class="left-search-box">
-        <input class="input" id="roster-search" type="search" placeholder="搜名称、外号、拼音或媒体 ID" aria-label="搜索目录">
-        <button class="id-hit" id="locate" hidden></button>
-        <div id="recent" class="recent-strip" hidden></div>
-      </div>
-      <div class="roster-wrap">
-        <nav class="az-rail" id="alphabet" aria-label="按首字母定位" hidden></nav>
-        <div class="roster-scroll" id="roster"></div>
-      </div>
-    </aside>
+    <aside class="col col-left"></aside>
     <section class="col col-mid">
-      <div class="mid-hero-hd">
-        <div class="hero-row">
-          <div class="hero-id" id="hero"></div>
-          <div class="seg" id="views"></div>
-        </div>
-        <div class="filter-bar">
-          <input class="input" type="search" id="search" placeholder="搜技能、动作、原始事件或媒体 ID" aria-label="搜索当前对象">
-          <div class="seg" id="types"></div>
-        </div>
-        <div id="filters"></div>
-      </div>
-      <div id="warning" class="warning" hidden></div>
-      <div id="selection-bar" class="line">
-        <label class="line"><input type="checkbox" id="select-results"><span id="select-label">全选</span></label>
-        <span id="result-summary"></span>
-        <div class="selection-tools">
-          <button class="btn btn-ghost btn-xs" id="chosen-only" aria-pressed="false" disabled>仅看已选</button>
-          <button class="btn btn-ghost btn-xs" data-action="clear" disabled>清空全部</button>
-          <button class="toolbar-icon" data-action="undo" aria-label="撤销选择" data-tip="撤销选择" disabled></button>
-          <button class="toolbar-icon" data-action="reload" aria-label="刷新" data-tip="检查当前来源是否变化，有变化时重新加载"></button>
-        </div>
-      </div>
+      <div class="mid-hero-hd"></div>
+      <div id="warning" class="warning"></div>
+      <div id="selection-bar" class="line"></div>
       <div id="results"></div>
     </section>
     <div class="resize resize-left"></div>
     <div class="resize resize-right"></div>
-    <section id="favorites" class="col" hidden>
-      <div class="favorite-layout">
-        <aside class="favorite-directory">
-          <div class="cat-tabs" id="library-mode" aria-label="媒体库目录"></div>
-          <div class="left-search-box">
-            <input class="input" id="library-roster-search" type="search" placeholder="搜名称、外号、拼音或编号" aria-label="搜索库内对象">
-          </div>
-          <div class="roster-wrap">
-            <nav class="az-rail" id="library-alphabet" aria-label="收藏和首字母定位"></nav>
-            <div class="roster-scroll" id="favorite-sections"></div>
-          </div>
-          <button class="btn btn-ghost btn-sm" id="library-storage">存储位置与用量</button>
-        </aside>
-        <div class="favorite-content">
-          <div class="mid-hero-hd">
-            <div class="hero-row">
-              <div class="hero-id">
-                <div class="line" id="library-object"></div>
-                <select id="library-skin" class="input" aria-label="库内皮肤" hidden></select>
-                <select id="favorite-order" class="input" aria-label="收藏分组" hidden>
-                  <option value="hero">按英雄</option>
-                  <option value="event">按事件</option>
-                </select>
-                <select id="favorite-group" class="input" aria-label="筛选收藏分组" hidden></select>
-              </div>
-              <select id="library-sort" class="input" aria-label="媒体库排序">
-                <option value="">默认排序</option>
-                <option value="recent">最近保存</option>
-              </select>
-            </div>
-            <div class="filter-bar">
-              <input class="input" id="favorite-search" type="search" placeholder="搜技能、皮肤、事件或媒体 ID" aria-label="搜索媒体库">
-              <div class="seg" id="library-types" aria-label="声音类型"></div>
-            </div>
-            <div class="filter-bar" id="library-tags" aria-label="技能和动作"></div>
-          </div>
-          <div id="library-warning" class="warning" role="status" hidden></div>
-          <div class="favorite-tools line">
-            <label class="line"><input id="favorite-all" type="checkbox"><span id="library-all-label">全选本页</span></label>
-            <button id="library-select-all" class="btn btn-ghost btn-xs" hidden>选择全部结果</button>
-            <span id="favorite-count" class="muted" role="status"></span>
-            <span id="favorite-selected" class="muted" aria-live="polite"></span>
-            <button id="favorite-clear" class="btn btn-ghost btn-xs" disabled>清空选择</button>
-            <button id="library-refresh" class="btn btn-ghost btn-xs">刷新</button>
-            <button id="favorite-export" class="btn btn-primary btn-sm" disabled>导出所选…</button>
-          </div>
-          <div id="favorite-list"></div>
-          <div id="library-pagination" class="line" hidden>
-            <button id="library-prev" class="btn btn-sec btn-xs">上一页</button>
-            <span id="library-page" class="muted"></span>
-            <button id="library-next" class="btn btn-sec btn-xs">下一页</button>
-          </div>
-        </div>
-      </div>
-    </section>
+    <section id="favorites" class="col" hidden></section>
     <aside class="col col-right" id="inspector">
       <div class="right-hd"><b>当前试听</b><span id="position" class="muted"></span></div>
       <div class="right-scroll">
@@ -146,14 +40,10 @@
     </aside>
   </main>
   <main id="batch" class="app-area" hidden></main>
-  <div id="welcome" class="onboard-wrap" hidden>
-    <div class="onboard-card"><h2>选择音频来源</h2><p>从游戏客户端读取声音，或直接打开已保存的本地媒体库。</p>
-      <button class="btn btn-primary" id="choose">设置客户端</button>
-      <button class="btn btn-sec" id="open-library">打开已有媒体库</button>
-    </div>
-  </div>
+  <div id="welcome" class="onboard-wrap" hidden></div>
   <dialog id="dialog"></dialog>
   <div id="track-menu" popover="auto" role="menu" aria-label="音频操作"></div>
   <div id="notice" role="status" class="toast" hidden></div>
+  <div id="source-dial"></div>
 </body>
 </html>

@@ -1,0 +1,227 @@
+#favorites {
+  min-width: 0;
+}
+#library-filters {
+  display: flex;
+  gap: 5px;
+  min-width: 0;
+}
+#library-filters .input,
+#favorites select {
+  min-width: 0;
+  height: 29px;
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#library-version {
+  width: clamp(120px,14vw,218px);
+}
+#library-language {
+  width: 98px;
+}
+.favorite-layout {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: var(--rail-width) minmax(0, 1fr);
+}
+.favorite-directory,
+.favorite-content {
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.favorite-directory {
+  background: var(--bg-rail);
+  border-right: 1px solid var(--border);
+}
+#library-mode {
+  grid-template-columns: repeat(4, minmax(0,1fr));
+}
+#library-roster-search {
+  width: 100%;
+  font-size: 12px;
+}
+#favorite-sections {
+  position: relative;
+  overflow-anchor: none;
+  scroll-padding-top: 26px;
+}
+#favorite-sections .roster-item {
+  min-height: 44px;
+}
+#favorite-sections .roster-item.active {
+  box-shadow: inset 2px 0 var(--play-accent);
+}
+#favorite-sections .entry-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#favorite-sections .av {
+  height: 28px;
+  width: 28px;
+}
+#favorite-sections [data-section="starred"] .av {
+  color: var(--favorite);
+}
+#library-storage {
+  margin: 0 9px 8px;
+  padding: 8px 4px;
+  color: var(--primary);
+  flex: none;
+  height: auto;
+  border-top: 1px solid var(--border);
+}
+#library-pagination {
+  padding: 10px;
+  justify-content: center;
+  border-top: 1px solid var(--border);
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+#library-warning {
+  overflow: auto;
+  max-height: 80px;
+  overflow-wrap: anywhere;
+}
+#favorite-list[aria-busy=true] {
+  opacity: .6;
+  pointer-events: none;
+}
+#library-size {
+  font-variant-numeric: tabular-nums;
+}
+#favorites .hero-id {
+  flex-wrap: wrap;
+}
+#favorites .hero-row {
+  gap: 6px;
+}
+#favorite-group, #library-skin {
+  max-width: min(224px, 100%);
+}
+#favorites #favorite-search {
+  flex: 1 1 160px;
+  min-width: 0;
+  margin: 0;
+}
+#library-select-all {
+  color: var(--primary);
+}
+#find #library-tags {
+  gap: 4px;
+  overflow-x: auto;
+  flex-wrap: nowrap;
+  scrollbar-width: thin;
+}
+#library-tags .fchip {
+  padding: 0 8px;
+}
+@media (max-width: 1050px) {
+  #library-version { width: 110px; }
+  #library-language { width: 84px; }
+}
+.favorite-content {
+  position: relative;
+  min-width: 0;
+  container-type: inline-size;
+}
+.favorite-tools {
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+  min-height: 42px;
+  font-size: 12px;
+}
+.favorite-tools label, #favorites input[type=checkbox] {
+  cursor: pointer;
+}
+#favorites input[type=checkbox] {
+  margin: 0;
+  accent-color: var(--primary);
+}
+#favorite-clear {
+  margin-left: auto;
+}
+body:not(.collapsed) #favorite-export {
+  display: none;
+}
+#favorites #favorite-list {
+  padding: 0;
+}
+#favorites .favorite-row {
+  padding: 0 12px 0 14px;
+  transition: background-color .13s;
+}
+#favorites .favorite-play {
+  display: grid;
+  grid-template-columns: auto minmax(85px,.45fr) minmax(0,1.35fr) minmax(0,1fr);
+  gap: 12px;
+  padding: 10px 12px;
+  overflow-wrap: anywhere;
+}
+.dense #favorites .favorite-play {
+  padding-block: 5px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #favorites .favorite-play {
+    transition: padding-block 170ms ease-out;
+  }
+}
+#favorites .favorite-play small {
+  margin-top: 2px;
+}
+.favorite-play .saved-event small {
+  font: 11px/1.5 var(--mono);
+}
+.favorite-play :is(.saved-event, .saved-source, .saved-event small) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.favorite-play .saved-sound small {
+  font: 11px/1.5 var(--mono);
+}
+.favorite-row.current .favorite-icon {
+  color: var(--play-fg);
+  background: var(--play-accent);
+}
+#favorites .favorite-row [data-forget] {
+  padding: 5px;
+  width: 30px;
+  flex: none;
+}
+#favorites .favorite-row [data-forget][aria-pressed=false]:not(:hover) {
+  color: var(--text-3);
+}
+#favorite-list .empty {
+  padding: 48px 20px;
+  text-align: center;
+  line-height: 1.8;
+}
+#favorite-list .empty b {
+  color: var(--text);
+  font-size: 15px;
+}
+@container (max-width: 610px) {
+  #favorites #favorite-search { flex: 1 1 135px; width: auto; }
+  #favorites .favorite-play {
+    grid-template-columns: auto minmax(0,1fr) minmax(0,1fr);
+    gap: 4px 10px;
+    padding: 8px 10px;
+  }
+  .favorite-play .favorite-icon {
+    grid-row: 1 / span 2;
+  }
+  .favorite-play .saved-event {
+    grid-area: 2 / 2 / 3 / -1;
+    font-size: 12px;
+  }
+  .favorite-play .saved-event small {
+    display: inline;
+    margin-left: 6px;
+  }
+}

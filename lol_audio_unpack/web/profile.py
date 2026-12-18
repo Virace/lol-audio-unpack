@@ -7,6 +7,7 @@ from contextlib import closing, contextmanager
 
 from ..app import paths
 from ..app.layout import media_kind
+from ..formats import EXPORT_FORMATS, SAMPLE_FORMATS
 from .browse import retain
 
 _FLAGS = {
@@ -30,8 +31,8 @@ _FLAGS = {
 _OPTIONS = {
     "startup_source": ("game", "library", "last"),
     "last_source": ("game", "library"),
-    "format": ("wav", "wem", "both"),
-    "sample_format": ("auto", "pcm16", "pcm24", "pcm32", "float"),
+    "format": EXPORT_FORMATS,
+    "sample_format": SAMPLE_FORMATS,
     "theme": ("light", "dark", "auto"),
     "mode": ("once", "continuous", "list", "loop", "random"),
 }

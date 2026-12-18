@@ -178,6 +178,16 @@ def _query(options, client, result, catalog):
             )
         return {}, ()
 
+    locations, relations, banks = _resolve_media(options, client, units, index, result)
+    if options.ownership:
+        describe_owners(client, references, banks, result)
+    if not locations:
+        raise ValueError("声明范围内未找到媒体")
+    return locations, relations
+
+
+def _resolve_media(options, client, units, index, result):
+    """精确事件保留动作顺序，整批枚举按媒体编号排序。归属核对包含补查的事件库。"""
     allowed = None
     if options.event:
         banks, allowed, resolution = index.lookup(units, options.event, result)
@@ -222,11 +232,7 @@ def _query(options, client, result, catalog):
         relations = [(row, allowed)]
     else:
         relations = index.relations(units, locations, full=not options.category)
-    if options.ownership:
-        describe_owners(client, references, banks, result)
-    if not locations:
-        raise ValueError("声明范围内未找到媒体")
-    return (locations if allowed else dict(sorted(locations.items()))), relations
+    return (locations if allowed else dict(sorted(locations.items()))), relations, banks
 
 
 def describe(locations, result):

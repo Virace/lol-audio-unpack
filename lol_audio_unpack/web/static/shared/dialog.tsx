@@ -1,0 +1,205 @@
+import { Icon } from './Icon';
+import { createContext, useContext, useState, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { createPortal, flushSync } from 'react-dom';
+import { createRoot } from 'react-dom/client';
+import { api, ServiceDisconnected } from './http';
+
+const dialog = document.getElementById('dialog') as HTMLDialogElement;
+const dialogRoot = createRoot(dialog);
+const notice = document.getElementById('notice')!;
+const notices = createRoot(notice);
+const Footer = createContext<HTMLElement | null>(null);
+let timer: number;
+let sequence = 0;
+
+export function CopyNumber({ number }: { number: string }) {
+  const [label, setLabel] = useState('复制编号');
+  return (
+    <button
+      type="button"
+      className="btn btn-ghost btn-xs"
+      onClick={async (event) => {
+        const owner = event.currentTarget.parentElement;
+        try {
+          await navigator.clipboard.writeText(number);
+          setLabel('已复制');
+        } catch {
+          if (owner) owner.style.userSelect = 'text';
+          setLabel('请手动复制');
+        }
+      }}
+    >
+      {label}
+    </button>
+  );
+}
+
+export function toast(text: string, folder?: () => void) {
+  if (!text) return;
+  const number = String(text).match(/ · 编号 ([0-9a-f]{12})$/)?.[1];
+  notices.render(
+    <>
+      {text}
+      {folder ? (
+        <button onClick={folder}>打开所在文件夹</button>
+      ) : (
+        number && <CopyNumber key={number} number={number} />
+      )}
+    </>,
+  );
+  notice.hidden = false;
+  clearTimeout(timer);
+  timer = window.setTimeout(
+    () => {
+      notice.hidden = true;
+      notices.render(null);
+    },
+    number ? 10000 : 4200,
+  );
+}
+
+type Issue = { message: string; requestId?: string };
+let report: ((error: Issue | null) => void) | undefined;
+export function problem(error: unknown) {
+  if (error instanceof ServiceDisconnected) return;
+  const issue = error instanceof Error ? error : { message: String(error) };
+  if (dialog.open && report) report(issue);
+  else toast(issue.message);
+}
+export function clearProblem() {
+  report?.(null);
+}
+export function closeDialog() {
+  dialog.close();
+}
+
+function DialogProblem() {
+  const [error, setError] = useState<Issue | null>(null);
+  useLayoutEffect(() => {
+    report = setError;
+    return () => {
+      report = undefined;
+    };
+  }, []);
+  return (
+    <div className="error" role="alert" id="problem" hidden={!error}>
+      {error?.message}
+      {error?.requestId && <CopyNumber key={error.requestId} number={error.requestId} />}
+    </div>
+  );
+}
+
+export function DialogFooter({ children }: { children: ReactNode }) {
+  const host = useContext(Footer);
+  return host && createPortal(children, host);
+}
+
+function DialogContent({
+  title,
+  children,
+  footer,
+  locked,
+}: {
+  title: string;
+  children: ReactNode;
+  footer?: ReactNode;
+  locked: boolean;
+}) {
+  const [host, setHost] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (!locked) return;
+    const prevent = (e: Event) => e.preventDefault();
+    dialog.addEventListener('cancel', prevent);
+    return () => dialog.removeEventListener('cancel', prevent);
+  }, [locked]);
+  return (
+    <>
+      <header className="modal-hd">
+        <b>{title}</b>
+        <button
+          className="btn btn-ghost btn-sm"
+          aria-label="关闭"
+          id="close"
+          hidden={locked}
+          onClick={closeDialog}
+        >
+          <Icon name="close" />
+        </button>
+      </header>
+      <section className="modal-body">
+        <Footer.Provider value={host}>{children}</Footer.Provider>
+      </section>
+      <DialogProblem />
+      <footer ref={setHost} className="modal-ft">
+        {footer}
+      </footer>
+    </>
+  );
+}
+
+// 先挂载输入控件再交给浏览器定位焦点。连续切换对话框时，迟到的 close 不能卸载新内容。
+export function showDialog(title: string, body: ReactNode, footer?: ReactNode, lockClose = false) {
+  flushSync(() =>
+    dialogRoot.render(
+      <DialogContent key={++sequence} title={title} footer={footer} locked={lockClose}>
+        {body}
+      </DialogContent>,
+    ),
+  );
+  if (!dialog.open) dialog.showModal();
+  return dialog;
+}
+dialog.addEventListener('close', () => {
+  if (!dialog.open) dialogRoot.render(null);
+});
+
+type PathProps = {
+  id: string;
+  label: string;
+  value: string;
+  hint?: string;
+  onChange?: (value: string) => void;
+  disabled?: boolean;
+};
+export function PathField({ id, label, value, hint = '', onChange, disabled }: PathProps) {
+  const input = useRef<HTMLInputElement>(null);
+  const title = disabled ? '请等待当前任务结束' : undefined;
+  async function browse() {
+    try {
+      const path = await api('pick', { kind: 'directory' });
+      if (!input.current || input.current.disabled || !path) return;
+      if (onChange) onChange(path);
+      else input.current.value = path;
+    } catch (error) {
+      if (input.current) problem(error);
+    }
+  }
+  return (
+    <label className="field" htmlFor={id}>
+      {label}
+      <span className="line">
+        <input
+          ref={input}
+          id={id}
+          className="input"
+          placeholder={hint}
+          title={title}
+          disabled={disabled}
+          {...(onChange
+            ? { value, onChange: (event: React.ChangeEvent<HTMLInputElement>) => onChange(event.target.value) }
+            : { defaultValue: value })}
+        />
+        <button
+          type="button"
+          className="btn btn-sec"
+          data-pick={id}
+          disabled={disabled}
+          title={title}
+          onClick={browse}
+        >
+          浏览…
+        </button>
+      </span>
+    </label>
+  );
+}

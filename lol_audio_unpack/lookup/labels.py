@@ -25,6 +25,16 @@ _TFT = {
 }
 
 
+def _interface(parts, category):
+    if "voicechat" in category:
+        return Hint("界面", "语音聊天")
+    if "pings" in parts or "ping" in parts:
+        return Hint("界面", "信号")
+    if "attackfail" in parts:
+        return Hint("界面", "攻击失败提示")
+    return Hint("界面", "聊天" if "chat" in parts else "")
+
+
 def _map(name, category):
     # HUD、播报、装备等包含 Attack/Kill 时，动作描述的是该系统的提示。
     category = category.casefold()
@@ -38,13 +48,7 @@ def _map(name, category):
         or subject == "ui"
         or parts[2:4] == ["tft", "ui"]
     ):
-        if "voicechat" in category:
-            return Hint("界面", "语音聊天")
-        if "pings" in parts or "ping" in parts:
-            return Hint("界面", "信号")
-        if "attackfail" in parts:
-            return Hint("界面", "攻击失败提示")
-        return Hint("界面", "聊天" if "chat" in parts else "")
+        return _interface(parts, category)
     if system == "announcer":
         return Hint("系统播报")
     if system == "items":

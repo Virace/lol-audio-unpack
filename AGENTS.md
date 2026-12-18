@@ -1,0 +1,38 @@
+# Lol Audio Unpack V4 协作入口
+
+本项目从“找到用户想听的声音，按需获取，按选择保存”出发，独立定义产品和底层行为。在仓库根目录用 `uv run --locked lau` 启动命令行，`uv run --locked lau-web` 启动本机声音工作台。对应的模块入口、用法和已核对范围见 README。不要从包元数据推断已经存在的接口或兼容义务。
+
+## 接手时
+
+1. 确认当前 Git 根目录与工作区状态，保留用户改动。阅读 [开发规范](PROJECT_STANDARD.md) 和 [项目介绍](README.md)。联调时核实两个同级库的实际源码与安装内容，同号发行包缺少开发接口。库变化后按 README 重新安装受影响的包。
+2. 产品问题看 [PRODUCT.md](PRODUCT.md)，行为边界看 [PROJECT_CONSTRAINTS.md](PROJECT_CONSTRAINTS.md)，设计依据看 [PROJECT_DESIGN.md](PROJECT_DESIGN.md)。
+3. 通过下方解析器定位本项目的外部资料，先读 `agent-context/00_CURRENT.md`，再按任务阅读对应专题。用户最新决定优先，实验结果只在原观察范围内有效。
+
+## 定位外部资料
+
+从实际项目根目录在 PowerShell 执行以下只读命令。
+
+~~~powershell
+python "$HOME/.agents/scripts/resolve_project_document_root.py" --project (Get-Location).Path
+~~~
+
+仅在返回的 `document_root` 内按相对路径读取。解析失败保留原始错误，不猜目录或借用其他项目资料。已有文档的定位不使用创建选项。外部资料用于维护者接手，不是产品运行时依赖。
+
+| 相对路径 | 何时查阅 |
+| --- | --- |
+| `README.md` | 找完整目录、设计专题与研究证据 |
+| `agent-context/10_CONTEXT.md` | 理解项目来由、独立工具和优化目标 |
+| `agent-context/20_DECISIONS.md` | 区分已确认边界与仍可重选的方案 |
+| `agent-context/30_RUNBOOKS.md` | 核对真实文件、验证依据和适用范围 |
+| `agent-context/40_WORKLOG.md` | 了解已完成工作和交接状态 |
+| `specs/` | 查找、资源定位、版本、任务与交付的设计讨论 |
+| `research/` | 实测数据、故障反例、参考实现及结论边界 |
+
+## 维护原则
+
+- 写代码前沿真实入口确认请求、来源、选择、输出和失败语义。新增或修改代码时执行[质量门禁](PROJECT_STANDARD.md#代码质量门禁)，检查现有模块能否承担新职责，避免并行实现同一规则。不要把中间资源处理推给用户。
+- Python 改动运行 `uv run --locked python -B tools/quality.py --python-only`，只改前端运行 `npm run check`。跨端改动或发布前运行 `uv run --locked python -B tools/quality.py`，发布前按[验证要求](PROJECT_STANDARD.md#验证)完成真实数据和入口复核。记录实际运行的检查、未通过项和证据边界。
+- 同一次改动同步维护受影响的 PROJECT_CONSTRAINTS、PROJECT_DESIGN、PROJECT_STANDARD，核对新旧路径与实际行为，产品目标变化再更新 PRODUCT。README 的本轮更新留到打包流程跑通后。
+- 优先减少无用工作，保持原始身份、可解释来源、完整内容与用户选择。每项优化同时检查结果和成本。
+- 项目可以独立从本地来源工作。工作台沿用维护者确认的紧凑三栏、清爽与海克斯双主题。修改 [web/static](lol_audio_unpack/web/static) 后在仓库根目录运行 `npm run build`，Python 仅提供构建后的 web/dist。两套主题共用组件、交互和数据，装饰与动效不依赖客户端 UI 包。命令行与工作台共用应用层和查找规则。外部存量文件兼容和原生实现留待单独决定。
+- 调研或讨论不授权写代码。没有实际入口时不编造安装、运行、测试或发布说明。仓库文档保持简明，外部资料记录取舍与证据。

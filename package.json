@@ -3,12 +3,16 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "check": "tsc --noEmit && prettier --check \"lol_audio_unpack/web/static/**/*.{js,jsx,ts,tsx}\"",
     "build": "tsc --noEmit && vite build",
     "watch": "vite build --watch"
   },
+  "prettier": {
+    "printWidth": 115,
+    "singleQuote": true
+  },
   "dependencies": {
     "@tanstack/react-virtual": "3.15.3",
-    "lucide-react": "1.94.0",
     "motion": "15.0.3",
     "react": "19.3.1",
     "react-aria-components": "1.23.0",

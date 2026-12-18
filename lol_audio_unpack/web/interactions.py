@@ -4,7 +4,7 @@ import re
 
 from ..lookup.catalog import Catalog
 from ..lookup.labels import classify
-from .sources import _hero
+from .sources import hero_entry
 
 # 仅解释完整标记，尤其不能把英雄名中的一部分当作系列或阵营。
 _GROUPS = {
@@ -58,7 +58,7 @@ _TOKENS = {
 _ALIASES = {"mundo": "drmundo", "wukong": "monkeyking"}
 
 
-_CHAMPION_GROUPS = {
+CHAMPION_GROUPS = {
     "战斗": ("攻击", "击杀", "助攻"),
     "技能": ("P", "Q", "W", "E", "R", "技能"),
     "互动": ("初遇", "对话", "互动"),
@@ -66,7 +66,7 @@ _CHAMPION_GROUPS = {
     "对局": ("商店", "装备", "信号", "升级", "界面"),
     "音乐": ("音乐",),
 }
-_MAP_GROUPS = {
+MAP_GROUPS = {
     "界面与提示": ("界面", "系统播报", "表情"),
     "玩法": ("装备", "符文", "召唤师技能", "强化符文", "终极技能"),
     "场景": ("环境", "建筑", "小兵", "地图单位", "音乐"),
@@ -120,7 +120,7 @@ def _names(catalog, builds, tokens):
         if not hero:
             if number is None:
                 for key in dict.fromkeys(_related_heroes(token, heroes)):
-                    display = _hero(heroes[key], builds)
+                    display = hero_entry(heroes[key], builds)
                     yield (
                         token,
                         {
@@ -130,7 +130,7 @@ def _names(catalog, builds, tokens):
                         },
                     )
             continue
-        display = _hero(hero, builds)
+        display = hero_entry(hero, builds)
         info = {"kind": "英雄", "name": display["name"], "title": display["title"]}
         if number is not None:
             # 只读原名点到的英雄详情。缺失或历史编号保留原名，不套用当前原皮。
@@ -186,7 +186,7 @@ def annotate(events, champion, args, client, catalog, builds):
                         continue
                     event["tag"] = "对话"
                 event.setdefault("subjects", []).append(subject)
-    groups = _CHAMPION_GROUPS if champion else _MAP_GROUPS
+    groups = CHAMPION_GROUPS if champion else MAP_GROUPS
     parents = {tag: group for group, tags in groups.items() for tag in tags}
     for event in events:
         event["group"] = parents.get(event["tag"], "其他")

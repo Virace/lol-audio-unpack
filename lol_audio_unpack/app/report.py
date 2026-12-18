@@ -26,6 +26,18 @@ def progress(on_progress, result, phase, **fields):
         on_progress({"target": result.get("target"), "phase": phase, **fields})
 
 
+def batch_stats(total: int, unavailable: int = 0) -> dict[str, int]:
+    return {
+        "total": total,
+        "completed": 0,
+        "written": 0,
+        "reused": 0,
+        "unavailable": unavailable,
+        "bytes": 0,
+        "written_bytes": 0,
+    }
+
+
 def ticker(result, on_progress):
     """大型对象每秒至多通知一次。没有订阅时跳过计时。"""
     if on_progress is None:
@@ -72,6 +84,27 @@ def relations_report(events, result):
         "missing_media": len(missing),
     }
     result["issue_counts"] = dict(Counter(problem(e) for e in issues))
+
+
+def has_incomplete_results(result, unavailable: int) -> bool:
+    """已处理完的范围仍可能缺媒体或关系证据，不能只看文件是否取回。"""
+    return bool(
+        unavailable
+        or result.get("ownership_issues")
+        or result.get("relation_issues")
+        or result.get("missing_media")
+        or result.get("previous_relation_issues")
+        or result.get("previous_missing_media")
+        or result.get("event_counts", {}).get("unverified")
+        or result.get("content_counts", {}).get("unverified")
+    )
+
+
+def delivery_status(result, stats) -> str:
+    """全部并入先前成品时，本目标没有新增文件也已完成交付。"""
+    if not stats["completed"] and not stats.get("merged"):
+        return "failed"
+    return "partial" if has_incomplete_results(result, stats["unavailable"]) else "ok"
 
 
 def compact(result):

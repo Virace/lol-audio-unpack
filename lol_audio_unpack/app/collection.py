@@ -8,6 +8,7 @@ from ..lookup.events import incomplete
 from ..lookup.query import select
 from ..lookup.resources import ChoiceRequired, Clip
 from ..lookup.search import search
+from . import automatic
 from .library import (
     Objects,
     begin_version,
@@ -17,23 +18,23 @@ from .library import (
     resolve_target,
     store,
     target_dir,
+    versions,
 )
-from .report import relations_report, ticker
-
-
-def target_name(scope):
-    return scope["champion"] or ("bank" if "bank" in scope else f"map-{scope['map']}")
+from .manifest import link_events, record_of, scope_of, target_name
+from .report import (
+    batch_stats,
+    delivery_status,
+    has_incomplete_results,
+    relations_report,
+    ticker,
+)
 
 
 def read_manifest(root, snapshot=None, name=None, *, baseline=False):
-    from . import automatic
-
     # 早期 V4 目标目录只读，不能把旧文件混入新的共享内容池。
     root = root.absolute()
     legacy = root / (f"collection.{snapshot}.json" if snapshot else "collection.json")
     if not baseline and not snapshot and (root / "library.json").is_file():
-        from .library import versions
-
         folder = versions(root)
         choices = [
             p
@@ -68,6 +69,11 @@ def read_manifest(root, snapshot=None, name=None, *, baseline=False):
             raise ValueError(f"媒体库目标与版本清单不一致 {folder}")
         expected = 3
         objects = Objects(folder.parents[2] / "objects")
+    _validate_manifest(data, expected, name)
+    return data, objects
+
+
+def _validate_manifest(data, expected, name):
     if data["format"] != expected or not data["items"]:
         raise ValueError("无法识别媒体库清单")
     if name and target_name(data["scope"]).casefold() != name.casefold():
@@ -90,12 +96,22 @@ def read_manifest(root, snapshot=None, name=None, *, baseline=False):
             for event in data["events"]
         ):
             raise ValueError("媒体库清单中存在跨皮肤引用")
-    return data, objects
 
 
 def offline(options, result):
+    """仅需位置时使用，导出和路径预览用 query_offline 同时取得声明。"""
+    return query_offline(options, result)[0]
+
+
+def query_offline(options, result):
+    """位置与命名所用的事件来自同一次读取，避免跨越增量库的两次修订。"""
     name = options.champion if options.map is None else f"map-{options.map}"
     manifest, objects = read_manifest(options.client, options.snapshot, name)
+    locations = _offline_locations(options, result, manifest, objects)
+    return locations, manifest["events"]
+
+
+def _offline_locations(options, result, manifest, objects):
     scope = manifest["scope"]
     result.update(scope=scope, versions=manifest["versions"], locale=scope["locale"])
     events = manifest["events"]
@@ -127,20 +143,7 @@ def offline(options, result):
                 result,
             )
         return {}
-    targets = None
-    if options.event:
-        matches = [e for e in events if e["name"] == options.event]
-        if len(matches) != 1:
-            raise ChoiceRequired("skin", "媒体库中未记录该事件或有多份声明")
-        event = result["relation"] = matches[0]
-        if event.get("play_status", event["status"]) != "complete" or event.get(
-            "unresolved_events"
-        ):
-            raise ValueError(f"媒体库中的事件关系未确认 {event['status']}")
-        if event.get("missing_media"):
-            result["missing_media"] = [event]
-            result["status"] = "partial"
-        targets = {tuple(pair) for pair in event["targets"]}
+    targets = _offline_targets(options.event, events, result) if options.event else None
     locations = {}
     for item in items:
         if targets is not None and (item["id"], item["source"]) not in targets:
@@ -161,26 +164,19 @@ def offline(options, result):
     return locations
 
 
-def scope_of(options, result):
-    scope = {
-        "champion": options.champion.lower() if options.champion else None,
-        "skin": options.skin,
-        "map": options.map,
-        "locale": result["locale"],
-        "category": options.category,
-        "event": options.event,
-        "ids": sorted(options.select_ids),
-        "source": options.source,
-    }
-    if options.lobby:
-        scope["lobby"] = True
-    if options.champion is None and options.map is None:
-        scope["bank"] = options.client.name
-    if "skin_ids" in result:
-        scope.update(skin=None, skins=result["skin_ids"])
-        if options.all_skins:
-            scope["all_skins"] = True
-    return scope
+def _offline_targets(name, events, result):
+    matches = [event for event in events if event["name"] == name]
+    if len(matches) != 1:
+        raise ChoiceRequired("skin", "媒体库中未记录该事件或有多份声明")
+    event = result["relation"] = matches[0]
+    if event.get("play_status", event["status"]) != "complete" or event.get(
+        "unresolved_events"
+    ):
+        raise ValueError(f"媒体库中的事件关系未确认 {event['status']}")
+    if event.get("missing_media"):
+        result["missing_media"] = [event]
+        result["status"] = "partial"
+    return {tuple(pair) for pair in event["targets"]}
 
 
 def selection(scope):
@@ -196,24 +192,6 @@ def selected(options, locations):
     if any(not clips for clips in locations.values()):
         raise ValueError("部分候选缺少媒体，不能保存或核对完整范围")
     return [(n, clip) for n, clips in locations.items() for clip in clips]
-
-
-def link_events(relations, pairs):
-    """只给实际选择的位置附加关系。未选媒体不进入离线可用列表。"""
-    paths = {}
-    for number, clip in pairs:
-        paths.setdefault(number, []).append(clip.location)
-    events = []
-    for row, allowed in relations:
-        targets = [
-            (number, location["source"])
-            for number, banks in allowed.items()
-            for location in paths.get(number, ())
-            if location["path"] in banks
-            and ("skins" not in row or row["skins"][0] in location["skins"])
-        ]
-        events.append(dict(row, targets=targets))
-    return events
 
 
 def contents(pairs, jobs):
@@ -245,6 +223,38 @@ def contents(pairs, jobs):
             yield number, clip, data, future.result()
 
 
+def _begin_collection(options, client, result, version, scope, keys):
+    """发布本次选择凭据，完整清单在原件都已处理后才可见。"""
+    plan = {
+        "scope": scope,
+        "versions": result["versions"],
+        "inputs": fingerprint(encode({str(p): s for p, s in client.stamps.items()})),
+        "members": fingerprint(encode(sorted(keys))),
+    }
+    client.check()
+    if version is not None:
+        name = result["target"]
+        if version.builds != result["versions"]:
+            raise ValueError("入库过程中客户端版本变化，请重新启动任务")
+    else:
+        name = target_name(scope)
+        version = begin_version(
+            options.collect,
+            result["versions"],
+            {
+                "targets": {name: selection(scope)},
+                "locale": scope["locale"],
+                "ownership": options.ownership,
+            },
+            options.snapshot,
+            client.check,
+        )
+        result["version_dir"] = version.folder
+    folder = target_dir(version.folder, name, create=True)
+    store(folder / "selection.json", encode(plan), client.check)
+    return folder, version.objects
+
+
 def batch(options, client, locations, relations, result, on_progress, version):
     pairs = selected(options, locations)
     pairs.sort(key=lambda pair: (pair[1].location["source"], pair[1].offset))
@@ -264,36 +274,9 @@ def batch(options, client, locations, relations, result, on_progress, version):
         raise ValueError("本次选择没有可确定的媒体")
     scope = scope_of(options, result)
     if options.collect:
-        plan = {
-            "scope": scope,
-            "versions": result["versions"],
-            "inputs": fingerprint(
-                encode({str(p): s for p, s in client.stamps.items()})
-            ),
-            "members": fingerprint(encode(sorted(keys))),
-        }
-        client.check()
-        if version is not None:
-            name = result["target"]
-            if version.builds != result["versions"]:
-                raise ValueError("入库过程中客户端版本变化，请重新启动任务")
-        else:
-            name = target_name(scope)
-            version = begin_version(
-                options.collect,
-                result["versions"],
-                {
-                    "targets": {name: selection(scope)},
-                    "locale": scope["locale"],
-                    "ownership": options.ownership,
-                },
-                options.snapshot,
-                client.check,
-            )
-            result["version_dir"] = version.folder
-        folder = target_dir(version.folder, name, create=True)
-        store(folder / "selection.json", encode(plan), client.check)
-        objects = version.objects
+        folder, objects = _begin_collection(
+            options, client, result, version, scope, keys
+        )
     else:
         previous, objects = read_manifest(
             options.compare, options.snapshot, target_name(scope), baseline=True
@@ -301,15 +284,7 @@ def batch(options, client, locations, relations, result, on_progress, version):
         if selection(previous["scope"]) != selection(scope):
             raise ValueError(f"入库范围与本次查询范围不同，请核对 {previous['scope']}")
 
-    stats = result["batch"] = {
-        "total": len(pairs),
-        "unavailable": len(entries),
-        "completed": 0,
-        "written": 0,
-        "reused": 0,
-        "bytes": 0,
-        "written_bytes": 0,
-    }
+    stats = result["batch"] = batch_stats(len(pairs), unavailable=len(entries))
     update = ticker(result, on_progress)
     for number, clip, data, digest in contents(available, options.jobs):
         record = record_of(number, clip)
@@ -348,27 +323,13 @@ def batch(options, client, locations, relations, result, on_progress, version):
         }
     client.check()
     relations_report(events, result)
-    result["status"] = (
-        "partial"
-        if result["relation_issues"]
-        or (options.collect and result["missing_media"])
-        or stats["unavailable"]
-        or result.get("ownership_issues")
-        else "ok"
-    )
     if options.collect:
         store(folder / "collection.json", encode(snapshot), client.check)
         result["collection"] = folder
+        result["status"] = delivery_status(result, stats)
     else:
         compare(objects, previous, snapshot, result)
         client.check()
-
-
-def record_of(number, clip):
-    record = dict(clip.location, id=number)
-    if "wad" in record:
-        record["wad"] = Path(record["wad"]).name
-    return record
 
 
 def event_links(events):
@@ -449,9 +410,8 @@ def compare(objects, previous, current, result):
     result["previous_missing_media"] = [
         e for e in previous["events"] if e.get("missing_media")
     ]
+    # 已知引用缺媒体时，该声明未核实；只有播放关系本身不完整才影响同皮肤的其他位置。
     issues = result["previous_relation_issues"] + result["relation_issues"]
-    if issues:
-        result["status"] = "partial"
     uncertain = {skin for event in issues for skin in event.get("skins", [None])}
     changes = result["changes"] = []
     for key in sorted(old.keys() | new.keys()):
@@ -459,7 +419,6 @@ def compare(objects, previous, current, result):
         changes.append(row)
         if "recovery_issue" in old.get(key, {}) or "recovery_issue" in new.get(key, {}):
             row.update(content="unverified", error="存在未能唯一恢复的媒体")
-            result["status"] = "partial"
             continue
         if key not in old:
             row["content"] = "new"
@@ -468,7 +427,6 @@ def compare(objects, previous, current, result):
             objects.read(old[key])
         except (OSError, ValueError) as exc:
             row.update(content="unverified", error=str(exc))
-            result["status"] = "partial"
             continue
         if key not in new:
             row["content"] = "previous_only"
@@ -494,4 +452,8 @@ def compare(objects, previous, current, result):
         Counter(
             states[r["relations_changed"]] for r in changes if "relations_changed" in r
         )
+    )
+    unavailable = result.get("batch", {}).get("unavailable", 0)
+    result["status"] = (
+        "partial" if has_incomplete_results(result, unavailable) else "ok"
     )

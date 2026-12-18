@@ -89,14 +89,12 @@ class Previews:
             return loaded
 
     def queue(self, clip, data):
-        # 设置更改和入队共用同一把锁。迁移开始后拒绝新保存，入队后阻止迁移。
+        # 持有播放通道时按设置锁、队列锁的顺序入队。切换媒体库必须先等播放通道退出。
         with self.setup.lock if self.setup else nullcontext(), self.lock:
             if clip.key not in self.clips or not clip.save:
                 return
             clip.save = False
-            if self.closed or (
-                self.setup and self.setup.state.get("status") in {"running", "paused"}
-            ):
+            if self.closed or (self.setup and self.setup.moving):
                 reason = "工作台正在退出或迁移媒体库"
             elif (
                 len(self.saving) >= 16
@@ -152,6 +150,27 @@ def byte_range(value, size):
         if start < end:
             return start, end
     return None
+
+
+def _pcm16_header(length, rate, channels):
+    if not 0 < length <= 0xFFFFFFFF - 36 or rate <= 0:
+        raise ValueError("音频长度或采样率超出 WAV 试听范围")
+    width = channels * 2
+    return HEADER.pack(
+        b"RIFF",
+        length + 36,
+        b"WAVE",
+        b"fmt ",
+        16,
+        1,
+        channels,
+        rate,
+        rate * width,
+        width,
+        16,
+        b"data",
+        length,
+    )
 
 
 class Preview:
@@ -224,23 +243,7 @@ class Preview:
         )
         width = channels * 2
         length = frames * width
-        if not 0 < length <= 0xFFFFFFFF - 36 or rate <= 0:
-            raise ValueError("音频长度或采样率超出 WAV 试听范围")
-        header = HEADER.pack(
-            b"RIFF",
-            length + 36,
-            b"WAVE",
-            b"fmt ",
-            16,
-            1,
-            channels,
-            rate,
-            rate * width,
-            width,
-            16,
-            b"data",
-            length,
-        )
+        header = _pcm16_header(length, rate, channels)
         size = len(header) + length
         check()
         with self.lock:

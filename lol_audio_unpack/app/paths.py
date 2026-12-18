@@ -74,12 +74,16 @@ def default_root():
     return base / "output"
 
 
+def _configured_root():
+    config = settings()
+    if config.get("moving"):
+        raise ValueError("媒体库迁移尚未完成，请在工作台继续迁移")
+    return config.get("root", "")
+
+
 def layout(root=None):
     if root is None:
-        config = settings()
-        if config.get("moving"):
-            raise ValueError("媒体库迁移尚未完成，请在工作台继续迁移")
-        root = config.get("root", "")
+        root = _configured_root()
     value = str(root).strip().strip('"')
     root = Path(value) if value else default_root()
     if not root.is_absolute() or ".." in root.parts or root.drive.startswith("\\\\"):
@@ -110,8 +114,12 @@ def ensure_root(paths):
     return root
 
 
-def prepare_output(path):
-    paths = layout()
+def prepare_output(path, *, needs_library=False):
+    """离线另存只需目标目录。需登记原件时，在创建任何导出目录前校验存储位置。"""
+    root = _configured_root()
+    if not needs_library and not root and path != default_root() / "exports":
+        return directory(path)
+    paths = layout(root)
     if path == Path(paths["output"]):
         ensure_root(paths)
     return directory(path)

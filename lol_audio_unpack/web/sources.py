@@ -13,11 +13,10 @@ from ..app.tasks import targets
 from ..lookup.catalog import Catalog
 from ..lookup.query import game_versions
 from ..lookup.resources import Client
+from .source_stamp import client_stamp
 
 
-def discover():
-    """只查启动器已登记的安装位置，不扫描卷或读取玩家配置。"""
-    candidates = []
+def _registered_paths():
     if os.name == "nt":
         import winreg
 
@@ -25,20 +24,26 @@ def discover():
             with winreg.OpenKey(
                 winreg.HKEY_CURRENT_USER, r"Software\Tencent\LOL"
             ) as key:
-                candidates.append(winreg.QueryValueEx(key, "InstallPath")[0])
+                path = winreg.QueryValueEx(key, "InstallPath")[0]
         except OSError:
             pass
+        else:
+            yield path
     if program_data := os.environ.get("ProgramData"):
         index = Path(program_data) / "Riot Games/RiotClientInstalls.json"
         try:
             data = json.loads(index.read_bytes())
         except OSError, ValueError:
             data = {}
-        paths = data.get("associated_client") if isinstance(data, dict) else None
-        if isinstance(paths, dict):
-            candidates.extend(paths)
+        registered = data.get("associated_client") if isinstance(data, dict) else None
+        if isinstance(registered, dict):
+            yield from registered
+
+
+def discover():
+    """只查启动器已登记的安装位置，不扫描卷或读取玩家配置。"""
     found = {}
-    for raw in candidates:
+    for raw in _registered_paths():
         if not isinstance(raw, str):
             continue
         path = Path(os.path.normpath(raw))
@@ -51,7 +56,7 @@ def discover():
     return list(found.values())
 
 
-def _build(builds):
+def build_label(builds):
     version = builds.get("content") or builds.get("code")
     return version.split("+")[0] if version else "本地资源"
 
@@ -70,7 +75,7 @@ def _map(number, names, modes):
     return entry
 
 
-def _hero(row, builds):
+def hero_entry(row, builds):
     # 国服名单把称号放在 name，英雄名放在 description，两项都留给检索。
     name, title = row["name"], row["description"]
     if (
@@ -121,7 +126,7 @@ def _root(path):
     return matches[0]
 
 
-def _edition(builds):
+def edition_label(builds):
     code = builds.get("code", "").casefold()
     if "publictencent" in code:
         return "腾讯国服"
@@ -132,12 +137,10 @@ def _edition(builds):
     return "区服未识别"
 
 
-def inspect_client(path):
-    root = _root(path)
-    game = root / "Game"
+def _locales(game):
     champions = game / "DATA/FINAL/Champions"
     maps = game / "DATA/FINAL/Maps/Shipping"
-    locales = sorted(
+    return sorted(
         {
             p.name.split(".")[1]
             for folder in (champions, maps)
@@ -146,15 +149,20 @@ def inspect_client(path):
             and folder.joinpath(p.name.split(".")[0] + ".wad.client").is_file()
         }
     )
+
+
+def inspect_client(path):
+    root = _root(path)
+    game = root / "Game"
     with ExitStack() as stack:
         client = Client(stack)
         builds = game_versions(game, client)
         client.check()
     return {
         "path": str(root),
-        "version": _build(builds) if builds else "版本未知",
-        "edition": _edition(builds),
-        "locales": locales,
+        "version": build_label(builds) if builds else "版本未知",
+        "edition": edition_label(builds),
+        "locales": _locales(game),
         "builds": builds,
     }
 
@@ -173,12 +181,11 @@ def candidates(*preferred):
 
 
 def open_source(path, locale=None):
-    info = inspect_client(path)
-    root = Path(info["path"])
+    root = _root(path)
     game = root / "Game"
     champions = game / "DATA/FINAL/Champions"
     maps = game / "DATA/FINAL/Maps/Shipping"
-    locales = info["locales"]
+    locales = _locales(game)
     if not locale and len(locales) == 1:
         locale = locales[0]
     if not locale or locale not in locales:
@@ -186,6 +193,7 @@ def open_source(path, locale=None):
     with ExitStack() as stack:
         client = Client(stack)
         builds = game_versions(game, client)
+        stamp = client_stamp(root, locale, client)
         entries = []
         names = {}
         modes = {}
@@ -202,7 +210,7 @@ def open_source(path, locale=None):
                         )
             else:
                 metadata_locale = catalog.language
-                entries.extend(_hero(row, builds) for row in catalog.search(""))
+                entries.extend(hero_entry(row, builds) for row in catalog.search(""))
                 try:
                     names = {m["id"]: m["name"] for m in catalog.read("maps")}
                 except FileNotFoundError:
@@ -210,17 +218,18 @@ def open_source(path, locale=None):
                 modes = map_modes(catalog)
         if maps.is_dir() and any(maps.glob("*.wad.client")):
             groups = targets(Request(client=root, all_maps=True), None)
-            entries.extend(_map(n, names, modes) for n in sorted(int(x[4:]) for x in groups))
+            entries.extend(
+                _map(n, names, modes) for n in sorted(int(x[4:]) for x in groups)
+            )
         client.check()
     if not entries:
         raise ValueError("没有可用的英雄或地图资源，请选择包含 Game 的客户端根目录")
-    scope = {"client": str(root)}
-    if locale:
-        scope["locale"] = locale
+    version = build_label(builds) if builds else "版本未知"
     return {
-        "scope": scope,
-        "label": " · ".join([info["edition"], info["version"], locale]),
+        "scope": {"client": str(root), "locale": locale},
+        "label": " · ".join([edition_label(builds), version, locale]),
         "builds": builds,
+        "source_stamp": stamp,
         "entries": entries,
         "locale": locale,
         "locales": locales,
@@ -252,7 +261,7 @@ def cache_portraits(setup, source):
     def work():
         try:
             with setup.library_read:
-                if setup.state.get("status") not in {"paused", "running"}:
+                if not setup.moving:
                     root = Path(paths.layout()["library"])
                     portraits.cache(root, Path(source["scope"]["client"]))
         except (ValueError, OSError) as exc:
