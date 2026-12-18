@@ -6,8 +6,10 @@ __pycache__/
 *.egg-info/
 build/
 dist/
+node_modules/
 
 # 个人设置和凭据
+/config/
 .env
 .env.*
 !.env.example
