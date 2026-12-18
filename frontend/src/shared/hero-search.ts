@@ -1,5 +1,5 @@
-import table from '../../hero_keywords.json' with { type: 'json' };
-import terms from '../../search_terms.json' with { type: 'json' };
+import table from '../../../lol_audio_unpack/web/hero_keywords.json' with { type: 'json' };
+import terms from '../../../lol_audio_unpack/web/search_terms.json' with { type: 'json' };
 import { initials } from './initials';
 
 export type SearchEntry = {

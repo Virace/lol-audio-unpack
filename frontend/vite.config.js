@@ -1,9 +1,9 @@
 import { defineConfig } from 'vite';
 export default defineConfig({
-  root: 'lol_audio_unpack/web/static',
   base: './',
   build: {
-    outDir: '../dist',
+    outDir: '../lol_audio_unpack/web/dist',
+    // 本机服务只提供 dist 顶层的页面、脚本、样式和 SVG。
     assetsDir: '',
     emptyOutDir: true,
     target: 'es2022',

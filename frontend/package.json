@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "check": "tsc --noEmit && prettier --check \"lol_audio_unpack/web/static/**/*.{js,jsx,ts,tsx}\"",
+    "check": "tsc --noEmit && prettier --check \"src/**/*.{js,jsx,ts,tsx}\"",
     "build": "tsc --noEmit && vite build",
     "watch": "vite build --watch"
   },

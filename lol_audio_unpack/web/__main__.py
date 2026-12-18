@@ -13,14 +13,14 @@ from .jobs import Jobs
 from .routes import dispatch
 from .setup import PLAYBACK_SLOTS, Setup
 
-STATIC = Path(__file__).with_name("dist")
+DIST = Path(__file__).with_name("dist")
 TYPES = {
     ".css": "text/css",
     ".js": "text/javascript",
     ".html": "text/html",
     ".svg": "image/svg+xml",
 }
-ASSETS = {"/" + f.name: f for f in STATIC.glob("*") if f.suffix in TYPES}
+ASSETS = {"/" + f.name: f for f in DIST.glob("*") if f.suffix in TYPES and f.is_file()}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -196,7 +196,9 @@ def main():
     if args.path and args.path.is_file():
         parser.error("请选择英雄联盟客户端目录，不支持独立音频包")
     if "/index.html" not in ASSETS:
-        parser.error("缺少工作台构建产物，请在仓库根目录运行 npm ci 和 npm run build")
+        parser.error(
+            "缺少工作台构建产物，请在 frontend 目录运行 npm ci 和 npm run build"
+        )
     diagnostics.configure()
     with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
         server.address = f"127.0.0.1:{server.server_port}"

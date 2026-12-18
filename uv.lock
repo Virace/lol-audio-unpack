@@ -3,6 +3,11 @@ revision = 5
 requires-python = ">=3.15"
 
 [[package]]
+name = "lau-commands"
+version = "0.0.0"
+source = { directory = "tools/commands" }
+
+[[package]]
 name = "league-tools"
 version = "1.2.2"
 source = { directory = "../league-tools" }
@@ -35,11 +40,19 @@ dependencies = [
     { name = "pyvgmstream" },
 ]
 
+[package.dev-dependencies]
+dev = [
+    { name = "lau-commands" },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "league-tools", directory = "../league-tools" },
     { name = "pyvgmstream", directory = "../pyvgmstream" },
 ]
+
+[package.metadata.requires-dev]
+dev = [{ name = "lau-commands", directory = "tools/commands" }]
 
 [[package]]
 name = "pyvgmstream"

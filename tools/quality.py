@@ -7,25 +7,26 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGE = ROOT / "lol_audio_unpack"
+FRONTEND = ROOT / "frontend"
 
 
-def review_size(python_only: bool) -> None:
+def review_size(directory: Path, suffixes: set[str]) -> None:
     """提示审查职责，保留对声明表、纯组件等内聚模块的判断空间。"""
-    suffixes = {".py"} if python_only else {".py", ".js", ".jsx", ".ts", ".tsx"}
-    for path in sorted(PACKAGE.rglob("*")):
-        if path.suffix not in suffixes or "dist" in path.relative_to(PACKAGE).parts:
+    for path in sorted(directory.rglob("*")):
+        if path.suffix not in suffixes:
             continue
         count = len(path.read_text(encoding="utf-8").splitlines())
         if count > 400:
-            print(f"复核职责  {path.relative_to(PACKAGE)}  {count} 行", flush=True)
+            print(f"复核职责  {path.relative_to(ROOT)}  {count} 行", flush=True)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--python-only", action="store_true", help="仅检查 Python")
     args = parser.parse_args()
-    review_size(args.python_only)
+    review_size(ROOT / "lol_audio_unpack", {".py"})
+    if not args.python_only:
+        review_size(FRONTEND / "src", {".js", ".jsx", ".ts", ".tsx"})
     sources = ["lol_audio_unpack", "tests", "tools"]
     checks = [
         ["ruff", "check", "--no-cache", *sources],
@@ -33,7 +34,7 @@ def main() -> int:
         [sys.executable, "-B", "-m", "unittest", "discover", "-s", "tests", "-v"],
     ]
     if not args.python_only:
-        checks.append(["npm", "run", "check"])
+        checks.append(["npm", "--prefix", str(FRONTEND), "run", "check"])
     for command, *options in checks:
         executable = shutil.which(command)
         if not executable:

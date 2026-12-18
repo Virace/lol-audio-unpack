@@ -1,4 +1,4 @@
-import terms from '../../search_terms.json' with { type: 'json' };
+import terms from '../../../lol_audio_unpack/web/search_terms.json' with { type: 'json' };
 import { heroKeywords, type SearchEntry } from './hero-search';
 import type { Section, Track } from './track-types';
 

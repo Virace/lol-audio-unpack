@@ -10,9 +10,8 @@ dependencies = [
     "pyvgmstream>=0.1.1",
 ]
 
-[project.scripts]
-lau = "lol_audio_unpack.__main__:main"
-lau-web = "lol_audio_unpack.web.__main__:main"
+[dependency-groups]
+dev = ["lau-commands"]
 
 [build-system]
 requires = ["uv_build>=0.13,<0.14"]
@@ -20,8 +19,11 @@ build-backend = "uv_build"
 
 [tool.uv.build-backend]
 module-root = ""
+# 第三方库只提供 Python API。命令行和工作台随仓库源码运行。
+source-exclude = ["/lol_audio_unpack/__main__.py", "/lol_audio_unpack/web/**"]
 
-# 联调期间，已发布的同号包缺少当前接口。两库发布后再更新下限并移除此覆盖。
 [tool.uv.sources]
+lau-commands = { path = "tools/commands" }
+# 联调期间，已发布的同号包缺少当前接口。两库发布后再更新下限并移除此覆盖。
 league-tools = { path = "../league-tools" }
 pyvgmstream = { path = "../pyvgmstream" }
