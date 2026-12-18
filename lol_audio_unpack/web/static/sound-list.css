@@ -1,0 +1,3 @@
+.sound-row [data-action='remove-choice'] {
+  flex: none;
+}

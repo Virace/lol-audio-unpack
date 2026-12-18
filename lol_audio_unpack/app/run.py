@@ -49,9 +49,13 @@ class Request:
     group_event: bool = False
     filename: str | None = None
     hardlink: bool = False
-    organized: bool = False
+    # None 沿用显式命令行目标的按对象子目录。False 表示本次明确要求平铺。
+    organized: bool | None = None
+    include_version: bool | None = None
     descriptive: bool = False
     preferred_events: dict | None = None
+    layout_skin_ids: Sequence[int] = ()
+    prefix_lobby: bool = False
     lobby: bool = False
     collect: Path | None = None
     audit: bool = False

@@ -3,7 +3,7 @@
 from pathlib import Path
 from threading import Lock, Thread
 
-from ..app import migration, paths
+from ..app import diagnostics, migration, paths
 from . import sources
 
 
@@ -73,7 +73,7 @@ class Setup:
 
     def update(self, server, data):
         if (server.jobs.snapshot() or {}).get("status") in {"running", "cancelling"}:
-            raise ValueError("请等待当前任务结束后再更改客户端或存储位置")
+            raise diagnostics.Conflict("请等待当前任务结束后再更改客户端或存储位置")
         config = paths.settings()
         if config.get("moving"):
             if data:
@@ -144,6 +144,8 @@ class Setup:
         return result
 
     def start(self, server, config, next_settings, *, change_client=False):
+        number = diagnostics.request_id()
+        previous = self.state
         self.state = {
             "status": "running",
             "message": "正在检查文件",
@@ -164,10 +166,20 @@ class Setup:
                     server.path = server.locale = None
                 progress(status="done")
             except Exception as exc:  # noqa: BLE001  后台移动的错误要在原窗口展示。
-                progress(
-                    status="paused" if paths.settings().get("moving") else "failed",
-                    error=str(exc),
-                )
+                diagnostics.background("migration", number, exc)
+                try:
+                    status = "paused" if paths.settings().get("moving") else "failed"
+                    reason = str(exc) or type(exc).__name__
+                except (OSError, ValueError) as check_error:
+                    # 无法读取断点时保持暂停，避免错误放开其他读写操作。
+                    diagnostics.background("migration-state", number, check_error)
+                    status = "paused"
+                    reason = "无法核对迁移进度，请检查配置目录后重启工作台"
+                progress(status=status, error=reason, request_id=number)
 
-        Thread(target=work, daemon=False).start()
+        try:
+            Thread(target=work, daemon=False).start()
+        except RuntimeError:
+            self.state = previous
+            raise
         return {"moving": True}

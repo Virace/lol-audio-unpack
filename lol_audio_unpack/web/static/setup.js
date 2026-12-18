@@ -1,4 +1,4 @@
-import { $, api, esc, field, modal, problem, toast } from './common.js';
+import { $, api, copyNumber, esc, field, modal, problem, toast } from './common.js';
 import { stop } from './player.js';
 
 const languages = {zh_CN:'简体中文',zh_TW:'繁体中文',en_US:'英语',ja_JP:'日语',ko_KR:'韩语'};
@@ -25,7 +25,7 @@ export function watchOutput(boot,button,ready=()=>true) {
     $('output-note').textContent = invalid ? '程序在 C 盘，请手动选择存储位置。' :
       boot.outputError && same(value,boot.custom) ? boot.outputError :
       changed && boot.stored ? '保存时会自动迁移已保存的原件，期间暂停使用。已导出的文件留在原目录。' :
-      '收藏和导出会把原件保存在媒体库，游戏更新后仍可使用。单次另存不改变这里的设置。';
+      boot.onboarding ? '收藏和导出会保留原件，游戏更新后仍可使用。' : '';
     button.textContent=changed && boot.stored && !invalid ? '保存并迁移' : title;
     button.disabled=invalid || !ready();
   };
@@ -143,6 +143,10 @@ export async function migrationView() {
       if (state.status==='failed' || state.status==='paused') {
         $('move-message').textContent='迁移已暂停';
         $('move-count').textContent=state.error || '上次迁移未完成，继续时会核对已移动的文件。';
+        if (state.request_id) {
+          $('move-count').append(' · 编号 ' + state.request_id);
+          copyNumber($('move-count'),state.request_id);
+        }
         $('move-progress').hidden=true;
         const retry=document.createElement('button');
         retry.className='btn btn-primary';

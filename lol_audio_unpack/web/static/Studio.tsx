@@ -1,56 +1,14 @@
-import { useLayoutEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Button } from 'react-aria-components';
-import { motion, useReducedMotion } from 'motion/react';
-import { Sun, Diamond, PanelRightOpen, PanelRightClose, Rows3, Rows4, Undo2, RefreshCw } from 'lucide-react';
-import { api, portraitUrl } from './common.js';
+import { Columns3, Rows3, Rows4, Undo2, RefreshCw } from 'lucide-react';
+import { api, portraitUrl, toast } from './common.js';
 import { artworkColor } from './palette';
 import { settings as local, persist } from './preferences.js';
 
-type Settings = { theme: string; adaptive_color: boolean; dense: boolean; collapsed: boolean };
+type Settings = { theme: string; adaptive_color: boolean; dense: boolean };
 const toolbar = createRoot(document.getElementById('appearance')!);
-const narrow = matchMedia('(max-width: 679px)');
-function Tools({ light, settings, save }: { light: boolean; settings: Settings; save: () => void }) {
-  const reduce = useReducedMotion();
-  // 极窄窗口临时收起试听栏。恢复三栏时继续沿用用户保存的偏好。
-  const [compact, setCompact] = useState(narrow.matches);
-  const [expanded, expand] = useState(false);
-  const collapsed = compact ? !expanded : settings.collapsed;
-  useLayoutEffect(() => {
-    const change = () => {
-      setCompact(narrow.matches);
-      expand(false);
-    };
-    narrow.addEventListener('change', change);
-    return () => narrow.removeEventListener('change', change);
-  }, []);
-  useLayoutEffect(() => {
-    document.body.classList.toggle('collapsed', collapsed);
-  }, [collapsed]);
+function Tools({ settings, save }: { settings: Settings; save: () => void }) {
   return (
     <>
-      <div className="theme-switch" role="group" aria-label="外观">
-        {['light', 'dark'].map((value, i) => (
-          <Button
-            key={value}
-            onPress={() => {
-              settings.theme = value;
-              save();
-            }}
-            aria-pressed={light === (i === 0)}
-          >
-            {light === (i === 0) && (
-              <motion.span
-                className="theme-choice"
-                layoutId="theme"
-                transition={{ duration: reduce ? 0 : 0.18 }}
-              />
-            )}
-            {i ? <Diamond size={14} /> : <Sun size={15} />}
-            {i ? '海克斯' : '清爽'}
-          </Button>
-        ))}
-      </div>
       <button
         className="toolbar-icon"
         aria-label="紧凑列表"
@@ -65,18 +23,14 @@ function Tools({ light, settings, save }: { light: boolean; settings: Settings; 
         {settings.dense ? <Rows4 size={17} /> : <Rows3 size={17} />}
       </button>
       <button
+        id="restore-layout"
         className="toolbar-icon"
-        aria-label="显示试听栏"
-        aria-pressed={!collapsed}
-        aria-controls="inspector"
-        data-tip={collapsed ? '展开试听栏' : '收起试听栏'}
-        onClick={() => {
-          if (compact) return expand(!expanded);
-          settings.collapsed = !settings.collapsed;
-          save();
-        }}
+        aria-label="恢复布局"
+        aria-controls="find"
+        data-tip="恢复布局"
+        onClick={restoreLayout}
       >
-        {collapsed ? <PanelRightOpen size={17} /> : <PanelRightClose size={17} />}
+        <Columns3 size={17} />
       </button>
     </>
   );
@@ -97,12 +51,19 @@ export function appearance(settings: Settings, save: () => void) {
     updateAccent();
   }
   document.body.classList.toggle('dense', settings.dense);
-  toolbar.render(<Tools light={light} settings={settings} save={save} />);
+  toolbar.render(<Tools settings={settings} save={save} />);
 }
 createRoot(document.querySelector('[data-action="undo"]')!).render(<Undo2 size={16} />);
 createRoot(document.querySelector('[data-action="reload"]')!).render(<RefreshCw size={16} />);
 
 const layout = document.getElementById('find')!;
+function restoreLayout() {
+  layout.style.removeProperty('--left');
+  layout.style.removeProperty('--right');
+  persist({ left: null, right: null });
+  toast('已恢复默认栏宽');
+}
+
 for (const side of ['left', 'right'] as const) {
   const handle = document.getElementById('resize-' + side)!;
   const min = side === 'left' ? 204 : 278,
@@ -111,6 +72,7 @@ for (const side of ['left', 'right'] as const) {
   window.addEventListener('profile-loaded',()=>{
     const stored = Number(local[side]);
     if (stored) apply(stored);
+    else layout.style.removeProperty('--' + side);
   });
   handle.onpointerdown = (e) => {
     if (e.button !== 0) return;

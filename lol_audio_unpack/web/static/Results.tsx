@@ -7,12 +7,16 @@ import { ListTree, Pin, PinOff, X, Play, Pause, Heart } from 'lucide-react';
 import { followPlayback } from './player.js';
 import { basename, describeEvent, size, types } from './catalog.js';
 import { overlayScroll, revealChange } from './interaction.js';
+import { choice } from './sound-selection.js';
+import './sound-list.css';
 
 type Track = {
   type: keyof typeof types;
   id: number;
   key: string;
   choice?: string;
+  position?: string;
+  fragment?: boolean;
   title?: string;
   lobby?: boolean;
   source: string;
@@ -35,11 +39,20 @@ type EventInfo = {
   control_only?: boolean;
   skins?: number[];
 };
-type Group = { e?: EventInfo; list: Track[]; start: number };
+type Group = {
+  e?: EventInfo;
+  section?: { group: string; tag: string };
+  heading?: string;
+  detail?: string;
+  list: Track[];
+  start: number;
+};
 type Row = { t: Track; e?: EventInfo; index: number };
 type Props = {
   list: Group[];
   rows: Row[];
+  review: boolean;
+  offset: number;
   selected?: Row;
   playing?: string;
   chosen: Map<string, unknown>;
@@ -59,15 +72,15 @@ function structure(groups: Group[], rows: Row[]) {
     anchors: Anchor[] = [],
     positions: number[] = [];
   for (const [index, head] of groups.entries()) {
-    if (head.e) {
-      const { group, tag } = head.e;
+    if (head.section) {
+      const { group, tag } = head.section;
       const last = anchors.at(-1);
       if (last?.group === group && last.tag === tag) last.count++;
       else anchors.push({ group, tag, at: entries.length, count: 1 });
       entries.push({ head, index });
-    }
+    } else if (head.heading) entries.push({ head, index });
     head.list.forEach((_, offset) => {
-      positions.push(entries.length);
+      positions[head.start + offset] = entries.length;
       entries.push({ row: rows[head.start + offset], offset });
     });
   }
@@ -83,18 +96,20 @@ function Sound({ row, offset, view }: { row: Row; offset: number; view: Props })
     parameters.observe(el, t);
     return () => parameters.unobserve(el);
   }, [parameters, t, row]);
-  const active = view.selected === row;
-  const playing = active && view.playing === t.key;
+  const active = view.selected?.index === index;
+  const activeKey = active ? view.selected?.t.key : undefined;
+  const playing = active && view.playing === activeKey;
   useLayoutEffect(() => {
-    if (active) return followPlayback(ref.current!, t.key);
-  }, [active, t.key]);
-  // 搜索、共享过滤和仅看已选都会改变可见行号，声音序号始终来自事件原始关联。
+    if (activeKey) return followPlayback(ref.current!, activeKey);
+  }, [activeKey]);
+  // 搜索和共享过滤都会改变可见行号，声音序号始终来自事件原始关联。
   const ordinal = row.e ? row.e.tracks.indexOf(t) : offset;
   const title = view.label(row, ordinal);
   const liked = view.isFavorite(t);
   const caption =
     row.e && !t.lobby ? (types[t.type] || '声音') + ' ' + String(ordinal + 1).padStart(2, '0') : title;
   const info = [
+    t.fragment ? '预加载片段' : '',
     t.multiple && !t.lobby ? basename(t.source) : '',
     t.mode || (t.inherited || t.ordinary || (t.base && view.hideBase) ? '共用' : ''),
     view.multi && t.skins?.length ? '皮肤 ' + t.skins.join('、') : '',
@@ -114,8 +129,8 @@ function Sound({ row, offset, view }: { row: Row; offset: number; view: Props })
     >
       <input
         type="checkbox"
-        aria-label={'勾选 ' + (t.title || t.id)}
-        checked={view.chosen.has(t.choice ?? t.key)}
+        aria-label={(view.review ? '移除 ' : '勾选 ') + (t.title || t.id)}
+        checked={view.chosen.has(choice(t))}
         disabled={!!t.issue}
         readOnly
       />
@@ -141,9 +156,19 @@ function Sound({ row, offset, view }: { row: Row; offset: number; view: Props })
         {t.id}
       </small>
       {t.issue ? <span className="error">{t.issue}</span> : <span data-duration="">…</span>}
-      <small className="file-size">
-        {size(t.bytes)} · {t.source.split('.').at(-1)?.toUpperCase()}
-      </small>
+      {view.review ? (
+        <button
+          className="btn btn-ghost btn-xs"
+          data-action="remove-choice"
+          aria-label={'从清单移除 ' + title}
+        >
+          移除
+        </button>
+      ) : (
+        <small className="file-size">
+          {size(t.bytes)} · {t.source.split('.').at(-1)?.toUpperCase()}
+        </small>
+      )}
     </div>
   );
 }
@@ -152,6 +177,22 @@ let scrollToRow: ((i: number) => void) | undefined;
 export function reveal(index: number) {
   scrollToRow?.(index);
 }
+type Empty = { message: string; reveal: boolean };
+function EmptyResults({ message, reveal }: Empty) {
+  return (
+    <div className="empty">
+      {message}
+      {reveal && (
+        <div>
+          <button className="btn btn-sec btn-sm" data-action="reveal">
+            显示共享声音
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Results(view: Props) {
   const { entries, anchors, positions } = useMemo(
     () => structure(view.list, view.rows),
@@ -173,14 +214,14 @@ function Results(view: Props) {
   });
   useLayoutEffect(() => {
     virtual.measure();
-    virtual.scrollToOffset(0);
+    virtual.scrollToOffset(view.offset);
     scrollToRow = (i) => {
       if (positions[i] != null) virtual.scrollToIndex(positions[i], { align: 'auto' });
     };
     return () => {
       scrollToRow = undefined;
     };
-  }, [virtual, positions]);
+  }, [virtual, positions, view.offset]);
   useLayoutEffect(() => {
     if (density.current === view.dense) return;
     density.current = view.dense;
@@ -263,13 +304,33 @@ function Results(view: Props) {
                   <Sound {...entry} view={view} />
                 </div>
               );
-            const { head, index } = entry,
-              e = head.e!,
-              note = describeEvent(e);
+            const { head, index } = entry;
+            if (!head.section)
+              return (
+                <div
+                  className="virtual-line"
+                  style={style}
+                  key={v.key}
+                  ref={virtual.measureElement}
+                  data-index={v.index}
+                >
+                  <div className="event-head">
+                    <b title={head.heading}>{head.heading}</b>
+                    <span className="mono" title={head.detail}>
+                      {head.detail}
+                    </span>
+                    <small>{head.list.length} 条</small>
+                  </div>
+                </div>
+              );
+            const { e, section } = head;
+            const note = e ? describeEvent(e) : '';
             // 只省去紧邻标签的同名首段，播放器、检索和收藏仍使用完整标题。
-            const [first, ...rest] = (e.label || e.category).split(' · ');
-            const repeated = first === e.tag;
-            const heading = repeated ? rest.join(' · ') : e.label || e.category;
+            const label = e ? e.label || e.category : section.tag;
+            const tag = e ? e.tag : section.group;
+            const [first, ...rest] = label.split(' · ');
+            const repeated = first === tag;
+            const heading = repeated ? rest.join(' · ') : label;
             return (
               <div
                 className="virtual-line"
@@ -279,12 +340,12 @@ function Results(view: Props) {
                 data-index={v.index}
               >
                 <div className="event-head">
-                  <span className={repeated ? 'event-kind' : 'event-kind extra'}>{e.tag}</span>
-                  {heading && <b title={e.label}>{heading}</b>}
-                  <span className="mono" title={e.name}>
-                    {e.name}
+                  <span className={repeated ? 'event-kind' : 'event-kind extra'}>{tag}</span>
+                  {heading && <b title={label}>{heading}</b>}
+                  <span className="mono" title={e?.name}>
+                    {e?.name}
                   </span>
-                  {view.multi && e.skins?.length ? (
+                  {view.multi && e?.skins?.length ? (
                     <small title={e.skins.join('、')}>
                       皮肤 {e.skins.slice(0, 3).join('、')}
                       {e.skins.length > 3 ? ' 等 ' + e.skins.length + ' 款' : ''}
@@ -294,7 +355,7 @@ function Results(view: Props) {
                     <button
                       className="btn btn-ghost btn-xs event-select"
                       data-event={index}
-                      data-tip="勾选或移除此事件内可用的声音"
+                      data-tip="勾选或移除此组内可用的声音"
                     >
                       {view.eventLabel(head.list)}
                     </button>
@@ -393,21 +454,6 @@ function Results(view: Props) {
   );
 }
 const root = createRoot(document.getElementById('results')!);
-export function renderResults(view: Props, empty: { message: string; reveal: boolean }) {
-  root.render(
-    view.list.length ? (
-      <Results {...view} />
-    ) : (
-      <div className="empty">
-        {empty.message}
-        {empty.reveal && (
-          <div>
-            <button className="btn btn-sec btn-sm" data-action="reveal">
-              显示共享声音
-            </button>
-          </div>
-        )}
-      </div>
-    ),
-  );
+export function renderResults(view: Props, empty: Empty) {
+  root.render(view.list.length ? <Results {...view} /> : <EmptyResults {...empty} />);
 }

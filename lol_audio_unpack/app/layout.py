@@ -68,7 +68,8 @@ def _event_groups(options, pairs, relations):
     if options.offline:
         target = options.champion if options.map is None else f"map-{options.map}"
         manifest, _ = read_manifest(options.client, options.snapshot, target)
-        skins = set(options.skin_ids)
+        # 从库重跑时按位置精确选取，命名仍受当时所选的皮肤声明限制。
+        skins = set(options.layout_skin_ids or options.skin_ids)
         events = [
             row
             for row in manifest["events"]
@@ -77,6 +78,9 @@ def _event_groups(options, pairs, relations):
         ]
     else:
         events = link_events(relations or (), pairs)
+    if options.include_version is not None:
+        # 同一位置可能关联多个事件。完整查询与库内重跑不保证相同的声明顺序。
+        events.sort(key=lambda row: (row["name"], row["category"]))
     folders = {}
     used = {_UNLINKED}
     links = defaultdict(dict)
@@ -100,9 +104,29 @@ def _part(text, limit=64):
     )
 
 
-def _folder(options, result, labels, location, prime):
+def version_folder(options, result):
+    """只有主动分版交付时才按版本隔开成品，命令行保留原整理规则。"""
+    enabled = options.include_version
+    if not (options.organized if enabled is None else enabled):
+        return None
     builds = result.get("versions", {})
     version = (builds.get("content") or builds.get("code") or "本地版本").split("+")[0]
+    return _part(version)
+
+
+def _hero_title(options, result, labels, prime):
+    hero = prime or labels.get("hero") or result.get("champion") or {}
+    title = hero.get("name") or options.champion or labels.get("champion") or "英雄"
+    if (
+        "publictencent" in result.get("versions", {}).get("code", "")
+        and hero.get("description")
+        and re.search(r"[\u4e00-\u9fff]", title)
+    ):
+        title = hero["description"]
+    return title + " · 经典" if hero.get("special") else title
+
+
+def _folder(options, result, labels, location, prime):
     folder = Path(_part(result.get("locale") or "通用"))
     map_id = options.map if options.map is not None else labels.get("map")
     if map_id is not None:
@@ -111,17 +135,12 @@ def _folder(options, result, labels, location, prime):
         )
         folder = folder / "地图" / _part(title)
     else:
-        hero = prime or labels.get("hero", {})
-        title = hero.get("name") or options.champion or labels.get("champion") or "英雄"
-        if (
-            "publictencent" in builds.get("code", "")
-            and hero.get("description")
-            and re.search(r"[\u4e00-\u9fff]", title)
-        ):
-            title = hero["description"]
-        if hero.get("special"):
-            title += " · 经典"
+        title = _hero_title(options, result, labels, prime)
         skins = location.get("skins") or options.skin_ids
+        if options.offline and options.layout_skin_ids:
+            # 同一位置可能后来又被其他皮肤引用，重跑只按当时选中的归属命名。
+            skins = set(skins).intersection(options.layout_skin_ids)
+            skins = sorted(skins) or options.layout_skin_ids
         if location.get("lobby"):
             skin = "大厅"
         elif len(skins) == 1:
@@ -136,7 +155,7 @@ def _folder(options, result, labels, location, prime):
         if prime:
             folder /= "经典召唤师峡谷"
         folder /= _part(skin)
-    return folder / _part(version)
+    return folder
 
 
 def _description(location, events, preferred, champion):
@@ -178,17 +197,22 @@ def destinations(
         if options.group_event or options.descriptive
         else {}
     )
-    labels = {}
+    labels = result.get("scope") or {}
     if options.organized:
         from .automatic import labels_for
 
-        labels = result.get("scope") or labels_for(options, result.get("locale"))
+        labels = labels or labels_for(options, result.get("locale"))
     champion = (
         (result.get("champion") or {}).get("prime_alias")
         or options.champion
         or labels.get("champion")
     )
     pending = set(retry_files) if retry_files is not None else None
+    # 当时完全缺失的媒体尚无文件名，恢复后仅为原先选定的位置和格式规划文件。
+    unresolved = {(n, src) for n, src, path in pending or () if not path}
+    if unresolved:
+        pending = {key for key in pending if key[2]}
+    version = version_folder(options, result)
     paths = {}
     for number, clip in pairs:
         if type(number) is not int or not 0 <= number <= 0xFFFFFFFF:
@@ -211,13 +235,17 @@ def destinations(
             if options.organized
             else Path()
         )
+        if version:
+            parent /= version
         if options.group_type:
             parent /= media_kind(location)
         events = links.get((number, source), {})
         if options.descriptive and not custom:
             preferred = (options.preferred_events or {}).get((number, source))
             title = _description(location, events.values(), preferred, champion)
-            if location.get("lobby") and options.organized and location.get("title"):
+            if location.get("lobby") and location.get("title"):
+                if options.prefix_lobby and not options.organized:
+                    title = f"{_hero_title(options, result, labels, None)} · {title}"
                 stem = _part(title)
             else:
                 stem = _part(title, 80) + " - " + stem
@@ -227,7 +255,7 @@ def destinations(
                 path = parent / folder / f"{custom or stem}.{fmt}"
                 if path in paths:
                     raise ValueError(f"同一位置的媒体无法唯一命名 {number} {source}")
-                if pending is not None:
+                if pending is not None and (number, source) not in unresolved:
                     key = number, source, path.as_posix()
                     if key not in pending:
                         continue

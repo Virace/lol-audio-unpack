@@ -3,17 +3,21 @@ import { createRoot, type Root } from 'react-dom/client';
 import { Button } from 'react-aria-components';
 import { ChevronDown, SlidersHorizontal } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { groups, subjects, tags, visibleEvent } from './catalog.js';
+import { groups, subjects, tags, types, visibleEvent } from './catalog.js';
+import { soundQuery } from './sound-query.js';
 import './filters.css';
 
-type EventInfo = {
+type Section = {
   group: string;
   tag: string;
-  category: string;
-  tracks: unknown[];
   subjects: { kind: string; name: string }[];
 };
+type EventInfo = Section & {
+  category: string;
+  tracks: unknown[];
+};
 type Selection = {
+  type: keyof typeof types;
   group: string;
   tag: string;
   subject: string;
@@ -21,12 +25,14 @@ type Selection = {
   division: string;
   hideShared: boolean;
   showEmpty: boolean;
+  showFragments?: boolean;
 };
 type Model = Selection & {
   events: EventInfo[];
+  tracks: Track[];
+  lobbyTracks: Track[];
   view: string;
-  type: string;
-  lobby: boolean;
+  q: string;
   numbers: number[];
   ordinary?: boolean;
   inherited?: boolean;
@@ -35,13 +41,17 @@ type Model = Selection & {
   signal: AbortSignal;
 };
 type Context = { settings: { hide_base: boolean }; save(): void };
-type Match = { e: EventInfo; list: unknown[] };
+type Track = { fragment?: boolean; events: EventInfo[] };
+type RowGroup = { section?: Section; list: Track[] };
+type Match = { section: Section; list: Track[] };
 type Option = [string, string];
 type Props = {
   m: Model;
   raw: string[];
   branches: Map<string, Match[]>;
   families: Option[];
+  hint: string;
+  fragmentCount: number;
   apply: (next: Partial<Selection>) => void;
 };
 
@@ -76,16 +86,54 @@ export function renderFilters(element: HTMLElement, model: Model, refresh: () =>
   const kinds = events ? subjects(model) : new Map<string, Set<string>>();
   if (![...kinds].some(([kind, names]) => kind === model.subject || names.has(model.subject)))
     model.subject = '';
-  const matches = events ? (groups({ ...model, group: '', tag: '', subject: '' }) as Match[]) : [];
+  const query = soundQuery(model);
+  const music = model.type === 'MUS' || query.media.includes('MUS');
+  const all: RowGroup[] = groups({ ...model, group: '', tag: '', subject: '', showFragments: true }, query);
+  const matches = all.filter((hit): hit is Match => !!hit.section);
   const branches = new Map<string, Match[]>([['', matches]]);
   for (const hit of matches) {
-    if (!branches.has(hit.e.group)) branches.set(hit.e.group, []);
-    branches.get(hit.e.group)!.push(hit);
+    if (!branches.has(hit.section.group)) branches.set(hit.section.group, []);
+    branches.get(hit.section.group)!.push(hit);
   }
+  const showFamilies = events && (model.events.length || model.lobbyTracks.length) &&
+    (!music || model.group || matches.some(({section}) => section.tag !== '音乐'));
   const families: Option[] =
-    events && model.events.length ? [['', '全部'], ...(tags(matches, model.group, 'group') as Option[])] : [];
+    showFamilies ? [['', '全部'], ...(tags(matches, model.group, 'group') as Option[])] : [];
+  let selected = all;
+  if (events && model.subject) selected = groups({ ...model, showFragments: true }, query);
+  else if (events && model.group) {
+    const branch = branches.get(model.group) ?? [];
+    selected = model.tag ? branch.filter(({ section }) => section.tag === model.tag) : branch;
+  }
+  const hint = [query.explanation];
+  if (model.type !== 'ALL' && query.media.some((kind: string) => kind !== model.type)) {
+    hint.push(`当前限定${types[model.type]}，可切回全部类型`);
+  }
+  let fragmentCount = 0;
+  if (music || model.tracks.some(t => t.fragment)) {
+    const positions = new Set(selected.flatMap(group => group.list));
+    let orphaned = 0;
+    for (const track of positions) {
+      if (track.fragment) fragmentCount++;
+      if (!track.events.length) orphaned++;
+    }
+    if (music && positions.size) {
+      hint.push(`共 ${positions.size} 个音乐位置`);
+      if (orphaned) hint.push(`${orphaned} 个位置未关联事件`);
+    }
+    if (fragmentCount && !model.showFragments) {
+      selected = selected.flatMap(group => {
+        if (!group.list.some(t => t.fragment)) return [group];
+        const list = group.list.filter(t => !t.fragment);
+        return list.length ? [{ ...group, list }] : [];
+      });
+    }
+  }
   function apply(next: Partial<Selection>) {
     if (model.signal.aborted) return;
+    if (next.group === '音乐' || next.tag === '音乐') {
+      next = { type: 'MUS', group: '', tag: '', raw: '', subject: '' };
+    }
     Object.assign(model, next);
     if (next.hideShared !== undefined && !model.ordinary && !model.inherited && !model.numbers.includes(0)) {
       ctx.settings.hide_base = next.hideShared;
@@ -98,10 +146,9 @@ export function renderFilters(element: HTMLElement, model: Model, refresh: () =>
     root = createRoot(element);
     roots.set(element, root);
   }
-  root.render(<Filters m={model} raw={raw} branches={branches} families={families} apply={apply} />);
-  if (!events || model.subject) return groups(model);
-  const branch = branches.get(model.group) ?? [];
-  return model.tag ? branch.filter(({ e }) => e.tag === model.tag) : branch;
+  root.render(<Filters m={model} raw={raw} branches={branches} families={families}
+    hint={hint.filter(Boolean).join(' · ')} fragmentCount={fragmentCount} apply={apply} />);
+  return selected;
 }
 
 function Options({
@@ -129,7 +176,7 @@ function Options({
   );
 }
 
-function Filters({ m, raw, families, branches, apply }: Props) {
+function Filters({ m, raw, families, branches, hint, fragmentCount, apply }: Props) {
   const bar = useRef<HTMLDivElement>(null);
   const popup = useRef<HTMLDivElement>(null);
   const keyboardOpen = useRef(false);
@@ -139,7 +186,7 @@ function Filters({ m, raw, families, branches, apply }: Props) {
   const [pinned, pin] = useState(false);
   const [query, search] = useState('');
   const reduce = useReducedMotion();
-  const division = m.numbers.length > 1 && !m.lobby;
+  const division = m.numbers.length > 1;
   const shared = m.inherited || m.ordinary || m.hasBase;
   const empty = m.view === 'events' && m.type === 'ALL' && m.events.some((e) => !e.tracks.length);
   const scope = division || shared || empty;
@@ -156,9 +203,9 @@ function Filters({ m, raw, families, branches, apply }: Props) {
   const branch = panel === null ? [] : (branches.get(panel) ?? []);
   const actions = panel ? (tags(branch, action) as Option[]) : [];
   const names = new Map<string, Set<string>>();
-  for (const { e } of branch) {
-    if (action && e.tag !== action) continue;
-    for (const { kind, name } of e.subjects) {
+  for (const { section } of branch) {
+    if (action && section.tag !== action) continue;
+    for (const { kind, name } of section.subjects) {
       if (!names.has(kind)) names.set(kind, new Set());
       names.get(kind)!.add(name);
     }
@@ -258,8 +305,7 @@ function Filters({ m, raw, families, branches, apply }: Props) {
     };
   }, [open]);
 
-  if (m.lobby) return <small>大厅声音按英雄提供，与对局皮肤无关。</small>;
-  if (!families.length && raw.length < 2 && !scope) return null;
+  if (!families.length && raw.length < 2 && !scope && !hint && !fragmentCount) return null;
   function expander(id: string, label: string, summary = '') {
     return (
       <Button
@@ -305,8 +351,8 @@ function Filters({ m, raw, families, branches, apply }: Props) {
           const selected = group === m.group;
           const items = branches.get(group) ?? [];
           const more =
-            (group && items.some(({ e }) => e.tag !== items[0].e.tag)) ||
-            items.some(({ e }) => e.subjects.length) ||
+            (group && items.some(({ section }) => section.tag !== items[0].section.tag)) ||
+            items.some(({ section }) => section.subjects.length) ||
             (selected && (m.tag || m.subject));
           const label = [group || '全部', selected && m.tag, selected && m.subject]
             .filter(Boolean)
@@ -340,6 +386,16 @@ function Filters({ m, raw, families, branches, apply }: Props) {
         {scope && expander('scope', '显示范围', scopeLabel || '范围')}
         {m.noIndependent && <small>无独立音频</small>}
       </div>
+      {(hint || !!fragmentCount) && (
+        <div className="facet-summary">
+          {hint && <span title={hint}>{hint}</span>}
+          {!!fragmentCount && (
+            <Button aria-pressed={!!m.showFragments} onPress={() => apply({ showFragments: !m.showFragments })}>
+              {m.showFragments ? '隐藏' : '展开'} {fragmentCount} 个预加载片段
+            </Button>
+          )}
+        </div>
+      )}
       <AnimatePresence>
         {open && (
           <motion.div
@@ -408,7 +464,7 @@ function Filters({ m, raw, families, branches, apply }: Props) {
                       choose={(tag) => {
                         search('');
                         apply({ group: panel!, tag, subject: '' });
-                        if (!pinned && !branch.some(({ e }) => (!tag || e.tag === tag) && e.subjects.length))
+                        if (!pinned && !branch.some(({ section }) => (!tag || section.tag === tag) && section.subjects.length))
                           close();
                       }}
                     />

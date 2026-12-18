@@ -36,27 +36,39 @@ def defer_interrupt():
 
 
 @contextmanager
-def output(path, check):
-    if path.exists():
-        raise FileExistsError(f"已有文件，拒绝覆盖 {path}")
+def staged(folder):
+    """在输出卷上生成临时文件，校验完成或确认需要合并之后再决定是否发布。"""
     stack = ExitStack()
     try:
         # 在允许取消前注册清理，覆盖底层已建文件但尚未返回名称的窗口。
         with defer_interrupt():
             file = stack.enter_context(
-                tempfile.NamedTemporaryFile(dir=path.parent, delete_on_close=False)  # noqa: SIM115  由 ExitStack 管理
+                tempfile.NamedTemporaryFile(dir=folder, delete_on_close=False)  # noqa: SIM115  由 ExitStack 管理
             )
         yield file
-        file.close()
-        temp = type(path)(file.name)
-        check()
-        if os.name == "nt":
-            temp.rename(path)
-        else:
-            os.link(temp, path)
     finally:
         with defer_interrupt():
             stack.close()
+
+
+def publish(file, path, check):
+    """同卷独占发布，已有文件即使恰好在核对之后出现也不覆盖。"""
+    file.close()
+    temp = type(path)(file.name)
+    check()
+    if os.name == "nt":
+        temp.rename(path)
+    else:
+        os.link(temp, path)
+
+
+@contextmanager
+def output(path, check):
+    if path.exists():
+        raise FileExistsError(f"已有文件，拒绝覆盖 {path}")
+    with staged(path.parent) as file:
+        yield file
+        publish(file, path, check)
 
 
 class CompareWriter:

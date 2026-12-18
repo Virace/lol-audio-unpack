@@ -3,6 +3,7 @@
 from collections import defaultdict
 from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import replace
+from hashlib import sha256
 from pathlib import Path
 
 from ..app import Request, automatic
@@ -18,7 +19,7 @@ from ..lookup.lobby import asset_paths
 from ..lookup.ownership import read_units, skin_path
 from ..lookup.query import discover, query, select
 from ..lookup.resources import Client, identity
-from . import cache
+from . import cache, music
 from .interactions import annotate
 from .sharing import ordinary_matches, shared_skins
 
@@ -45,6 +46,10 @@ def _request(scope):
     )
 
 
+def _source_stamp(client):
+    return fingerprint(encode({str(k): v for k, v in client.stamps.items()}))
+
+
 def _stamp(args, evidence=None, *, hero=None):
     with ExitStack() as stack:
         inputs = _Inputs(stack)
@@ -58,7 +63,7 @@ def _stamp(args, evidence=None, *, hero=None):
                 evidence.update(client=inputs, result=result)
         else:
             inputs.track(args.client)
-        return fingerprint(encode({str(k): v for k, v in inputs.stamps.items()}))
+        return _source_stamp(inputs)
 
 
 def checked_request(scope, stamp, evidence=None):
@@ -122,6 +127,77 @@ def _scope_key(args, stamp):
     )
 
 
+class _SelectionReads(ranges.Reads):
+    """直接读区间不经过 WAD 的 Reader，也要计入实际交付读取量。"""
+
+    def __init__(self, stack, stamps, result):
+        super().__init__(stack, stamps)
+        self.result = result
+
+    def _read(self, region, offset, length):
+        data = super()._read(region, offset, length)
+        self.result["range_bytes"] = self.result.get("range_bytes", 0) + len(data)
+        return data
+
+
+def _remember_links(scope, locations, links, result):
+    if result.get("ownership_issues") or any(
+        r.get("status") == "failed" for r, _ in links
+    ):
+        cache.relations.discard(scope)
+        return
+    multiple = {n: len(clips) for n, clips in locations.items() if len(clips) > 1}
+    context = {
+        field: result[field]
+        for field in ("champion", "metadata_locale", "skin_ids", "declaration_groups")
+        if field in result
+    }
+    if "ownership" in result:
+        context["checked"] = result["ownership"]["checked"]
+    cache.relations.put(scope, cache.EventLinks(links, multiple, context))
+
+
+def selected_media(args, client, result, keys, evidence):
+    """为精确勾选复用已核实的完整候选和事件。预览不触发音频读取。"""
+    source = evidence["client"]
+    stamp = _source_stamp(source)
+    scope = _scope_key(args, stamp)
+    positions = cache.positions.get(scope)
+    links = cache.relations.get(scope)
+    if links is not None and positions and all(positions.get(k) for k in keys):
+        # 同一 ID 还可能有压缩、恢复或歧义位置，少一个来源就会改变文件名。
+        numbers = {n for n, _ in keys}
+        reads = _SelectionReads(client.stack, source.stamps, result)
+        locations = {n: [] for n in numbers}
+        for (number, _), position in positions.items():
+            if number in numbers and position:
+                locations[number].append(reads.clip(position, number))
+        if all(
+            len(clips) == links.multiple.get(n, 1) for n, clips in locations.items()
+        ):
+            client.stamps.update(source.stamps)
+            result.update(evidence["result"], **links.context)
+            # 按事件分目录时须保留完整声明顺序，未选事件也可能占用同名目录。
+            relations = links.rows
+            if not args.group_event:
+                relations = tuple(
+                    row for row in relations if not numbers.isdisjoint(row[1])
+                )
+            return locations, relations
+
+    locations, relations = query(args, client, result)
+    if result.get("unresolved"):
+        raise ValueError("来源不完整，无法确认所选媒体")
+    relations = tuple(relations)
+    client.check()
+    if _stamp(args) != stamp:
+        raise ValueError("读取期间来源已变化，请刷新")
+    if not args.lobby:
+        cache.positions.put(scope, ranges.positions(client, locations))
+        _remember_links(scope, locations, relations, result)
+    return locations, relations
+
+
 @contextmanager
 def _audio(args, evidence, stamp, keys, *, save, payload=None):
     """日常读取优先用当前来源的内存结果。只有保存或离线使用时才访问媒体库。"""
@@ -148,13 +224,12 @@ def _audio(args, evidence, stamp, keys, *, save, payload=None):
             return locations, links, result
 
         def prepare_save():
-            relations = cache.relations.get(scope)
-            if relations is not None and all(positions.get(k) for k in keys):
+            linked = cache.relations.get(scope)
+            if linked is not None and all(positions.get(k) for k in keys):
                 # 这里只复用原始事件关系，展示标签和合并后的皮肤不参与登记。
                 client.stamps.update(evidence["client"].stamps)
-                result = dict(evidence["result"])
-                if len(args.skin_ids) > 1:
-                    result["skin_ids"] = args.skin_ids
+                result = {**evidence["result"], **linked.context}
+                relations = linked.rows
                 clips = {p: reads.clip(positions[p], p[0]) for p in keys}
             else:
                 locations, relations, result = lookup()
@@ -322,17 +397,37 @@ def locate(scope, number):
         ]
 
 
-def _tracks(locations, base_paths, shared_media, comparison=None):
+def _tracks(locations, base_paths, shared_media, comparison, client, result):
+    archives = {
+        str(p): stamp for p, stamp in client.stamps.items() if stamp is not None
+    }
+    containers = {}
+
+    def position_id(number, clip, path):
+        # 勾选跟随物理位置。大厅共用原件时用实际资产编号，保留各自的逻辑英雄编号。
+        loc = clip.location
+        wad = loc["wad"]
+        key = wad, path, loc.get("lobby")
+        if key not in containers:
+            # 同一容器可有数万条声音，文件凭据只需编码一次。
+            source = result["versions"], result["locale"], archives[wad], key
+            containers[key] = sha256(encode(source))
+        position = containers[key].copy()
+        asset = loc.get("asset_id", number)
+        position.update(f"{asset}/{clip.offset}/{loc['bytes']}".encode())
+        return position.hexdigest()
+
     for number, clips in locations.items():
         for clip in clips:
             loc = clip.location
+            path = loc["path"].casefold()
             row = {
                 "id": number,
                 "source": loc["source"],
                 "bytes": loc["bytes"],
                 "type": media_kind(loc),
                 "multiple": len(clips) > 1,
-                "base": loc["path"].casefold() in base_paths,
+                "base": path in base_paths,
             }
             if (number, loc["source"]) in shared_media:
                 row["ordinary"] = True
@@ -341,8 +436,11 @@ def _tracks(locations, base_paths, shared_media, comparison=None):
                     row[key] = loc[key]
             if issue := loc.get("recovery_issue"):
                 row["issue"] = issue["reason"]
-            elif comparison is not None:
-                comparison.add(number, clip, row)
+            else:
+                if loc.get("wad") in archives and loc["bytes"]:
+                    row["position"] = position_id(number, clip, path)
+                if comparison is not None:
+                    comparison.add(number, clip, row)
             if "file" in loc:
                 path = Path(loc["file"])
                 if not path.is_file() or path.stat().st_size != loc["bytes"]:
@@ -488,7 +586,7 @@ def browse(scope, *, relations=False, combined=False, stamp=None, comparison=Non
             )
         if not relations:
             response["tracks"] = list(
-                _tracks(locations, base_paths, shared_media, comparison)
+                _tracks(locations, base_paths, shared_media, comparison, client, result)
             )
             if args.lobby:
                 for row in response["tracks"]:
@@ -497,6 +595,7 @@ def browse(scope, *, relations=False, combined=False, stamp=None, comparison=Non
                     ):
                         row["origin"] = origin
             else:
+                music.mark_fragments(client, locations, response["tracks"])
                 response["origin"] = automatic.origin_for(args, client, result)
         if relations or combined:
             try:
@@ -529,7 +628,9 @@ def browse(scope, *, relations=False, combined=False, stamp=None, comparison=Non
     if not response["warnings"]:
         cache.positions.put(key, positions)
         if relations or combined:
-            cache.relations.put(key, links)
+            _remember_links(key, locations, links, result)
+    else:
+        cache.relations.discard(key)
     return response
 
 

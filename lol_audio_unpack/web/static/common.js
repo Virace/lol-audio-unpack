@@ -4,41 +4,106 @@ export function esc(value) {
     ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'})[ch]);
 }
 
+export function copyNumber(container, number) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'btn btn-ghost btn-xs';
+  button.textContent = '复制编号';
+  button.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(number);
+      button.textContent = '已复制';
+    } catch {
+      container.style.userSelect = 'text';
+      button.textContent = '请手动复制';
+    }
+  };
+  container.append(button);
+}
+
 let noticeTimer;
 export function toast(text, folder) {
   const el = $('notice');
   el.textContent = text;
+  const number = String(text).match(/ · 编号 ([0-9a-f]{12})$/)?.[1];
   if (folder) {
     const open=document.createElement("button");
     open.textContent="打开所在文件夹";
     open.onclick=folder;
     el.append(open);
-  }
+  } else if (number) copyNumber(el, number);
   el.hidden = false;
   clearTimeout(noticeTimer);
-  noticeTimer = setTimeout(() => el.hidden = true, 4200);
+  noticeTimer = setTimeout(() => el.hidden = true, number ? 10000 : 4200);
+}
+
+function connection(connected) {
+  const warning = $('offline');
+  if (warning.hidden === connected) return;
+  warning.hidden = connected;
+  window.dispatchEvent(new CustomEvent('workbench-connection', {detail:{connected}}));
+}
+
+function failure(message, status, number) {
+  const error = new Error(message + (number ? ' · 编号 ' + number : ''));
+  error.status = status;
+  error.requestId = number;
+  return error;
 }
 
 export async function api(route, data={}, signal) {
+  const body = JSON.stringify(data);
   let response;
   try {
     response = await fetch('/api/' + route, {
-      method: 'POST', signal, body: JSON.stringify(data),
+      method: 'POST', signal, body,
       headers: {'Content-Type':'application/json', 'X-Workbench':'1'}
     });
-    $('offline').hidden = true;
   } catch (err) {
-    if (err.name === 'AbortError') throw err;
-    $('offline').hidden = false;
-    throw new Error('无法联系本机服务');
+    if (err.name === 'AbortError' || signal?.aborted) throw err;
+    connection(false);
+    throw failure('无法联系本机服务，请确认启动窗口仍在运行，然后重新连接', 0);
   }
+  connection(true);
+  const number = response.headers.get('X-Request-ID');
   if (!response.ok) {
     const detail = await response.json().catch(() => ({}));
-    throw new Error(detail.error || '本机服务无法完成请求');
+    throw failure(detail.error || '本机服务无法完成请求，请检查诊断日志', response.status,
+      detail.request_id || number);
   }
-  if (route === 'cover' || route === 'portrait' || route === 'item-icon') return response.blob();
-  return response.json();
+  try {
+    if (route === 'cover' || route === 'portrait' || route === 'item-icon') return await response.blob();
+    return await response.json();
+  } catch (err) {
+    if (err.name === 'AbortError' || signal?.aborted) throw err;
+    if (err.name === 'TypeError') connection(false);
+    throw failure('本机服务返回的数据不完整，请重新连接并核对任务状态', 0, number);
+  }
 }
+
+// 错误对象可能包含用户输入、文件名和路径，仅回传脚本位置，不上报原始堆栈。
+let lastReport = 0;
+async function pageError(event) {
+  const error = event.error || event.reason;
+  if (error?.name === 'AbortError' || Date.now() - lastReport < 1500) return;
+  lastReport = Date.now();
+  if (error?.requestId || error?.status === 0) return problem(error);
+  const message = '工作台页面发生错误，请刷新后核对任务状态';
+  try {
+    const frames = String(error?.stack || '').match(/[\w-]+\.js:\d+:\d+/g)?.slice(0,10) || [];
+    if (!frames.length && event.filename) {
+      frames.push(event.filename.split('/').pop() + ':' + event.lineno + ':' + event.colno);
+    }
+    const result = await api('page-error', {
+      kind:event.type === 'error' ? 'error' : 'promise', name:error?.name || 'Error', frames
+    });
+    problem(failure(message, 0, result.request_id));
+  } catch {
+    problem(new Error(message));
+  }
+}
+window.addEventListener('error', pageError);
+window.addEventListener('unhandledrejection', pageError);
 
 export function modal(title, body, footer='') {
   const dialog = $('dialog');
@@ -54,6 +119,7 @@ export function modal(title, body, footer='') {
 export function problem(error) {
   if (!$('dialog').open) return toast(error.message);
   $('problem').textContent = error.message;
+  if (error.requestId) copyNumber($('problem'), error.requestId);
   $('problem').hidden = false;
 }
 

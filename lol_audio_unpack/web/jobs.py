@@ -1,13 +1,19 @@
-"""一次仅允许一个写入任务。轮询取汇总，明细只在展开和导出报告时解压。"""
+"""主任务互斥。单条另存独立反馈，不能占用主任务的进度、重试和报告。"""
 
 import json
 import zlib
+from collections import OrderedDict
 from datetime import datetime
+from pathlib import Path
 from threading import Lock, Thread
+from time import monotonic
 from uuid import uuid4
 
+from ..app import diagnostics, paths
+from ..app.library import encode, fingerprint
 from ..app.report import problem
-from . import batch, selection
+from . import batch, exports_history, selection
+from .progress import Progress
 
 PAGE = 50
 SECTIONS = (
@@ -28,7 +34,9 @@ def _time():
 def _capture(row, *, complete=False):
     """及时释放每个对象的完整关系图。压缩页只驻留在当前任务内存中。"""
     for section in SECTIONS:
-        if section in ("export_errors", "archive_errors", "files") and not complete:
+        if section in ("export_errors", "archive_errors") and not complete:
+            continue
+        if section in row.get("_pages", {}):
             continue
         records = row.pop(section, None)
         if not records:
@@ -80,6 +88,22 @@ def _failures(payload, rows):
     return retry
 
 
+def _remember(payload, task, state):
+    result = state.get("result", state)
+    try:
+        state["record_id"] = exports_history.remember(
+            payload, result, task={**task, **state}
+        )
+    except Exception as exc:  # noqa: BLE001  配置磁盘不可写时也要返回真实的交付结果。
+        diagnostics.task(task["id"], "history", task["request_id"], error=exc)
+        result["history_error"] = "任务记录未能保存，请检查配置目录"
+
+
+def _overlaps(a, b):
+    a, b = Path(a).resolve(), Path(b).resolve()
+    return a.is_relative_to(b) or b.is_relative_to(a)
+
+
 class Jobs:
     def __init__(self):
         self.lock = Lock()
@@ -89,10 +113,41 @@ class Jobs:
         self.failures = []
         self.merge_history = {}
         self.log = []
+        self.receipts = OrderedDict()
+        self.side = None
 
     def snapshot(self):
         with self.lock:
-            return self.current
+            return self._snapshot()
+
+    def _snapshot(self):
+        if not self.current:
+            return None
+        snapshot = dict(self.current, side_busy=self.side is not None)
+        if self._active():
+            snapshot["elapsed"] = int(monotonic() - self.started)
+        return snapshot
+
+    def _check_submission(self, payload):
+        token = payload.get("submission")
+        if token is None:
+            return None
+        if not isinstance(token, str) or not 1 <= len(token) <= 80:
+            raise ValueError("提交编号无效")
+        if token not in self.receipts:
+            return None
+        digest, task_id = self.receipts[token]
+        if digest != fingerprint(encode(payload)):
+            raise diagnostics.Conflict("本次提交内容已变化，请重新确认")
+        if task_id == self.current["id"]:
+            return self._snapshot()
+        raise diagnostics.Conflict("该请求已经受理，请查看任务记录")
+
+    def _register(self, payload, task_id):
+        if token := payload.get("submission"):
+            self.receipts[token] = fingerprint(encode(payload)), task_id
+            if len(self.receipts) > 128:
+                self.receipts.popitem(last=False)
 
     def _active(self):
         return self.current and self.current["status"] in ("running", "cancelling")
@@ -101,13 +156,81 @@ class Jobs:
         if "retry" in payload:
             raise ValueError("失败范围只能来自已完成的任务")
         with self.lock:
-            return self._start(payload)
+            return self._check_submission(payload) or self._start(payload)
+
+    def reserve_single(self, payload):
+        """在设置锁内确认主任务、写入范围与迁移状态，耗时交付在锁外进行。"""
+        with self.lock:
+            if self._check_submission(payload):
+                raise diagnostics.Conflict("这次另存已提交")
+            if (
+                not self._active()
+                or self.current["status"] != "running"
+                or payload.get("alongside") != self.current["id"]
+                or self.payload["kind"] != "batch"
+                or self.side
+            ):
+                raise diagnostics.Conflict("任务状态已改变，请核对当前任务后重试")
+            if (
+                payload.get("kind") != "selection"
+                or payload.get("action") != "export"
+                or len(payload.get("items", ())) != 1
+                or payload.get("save_as") is not True
+                or "retry" in payload
+                or payload.get("group_event")
+                or payload.get("hardlink")
+            ):
+                raise ValueError(
+                    "批量处理期间只支持单条独立另存，请关闭按事件分组和硬链接"
+                )
+            root = batch._path(payload["output"])
+            layout = paths.layout()
+            if _overlaps(root, layout["library"]) or (
+                self.payload.get("output") and _overlaps(root, self.payload["output"])
+            ):
+                raise diagnostics.Conflict("请另选与批量输出和媒体库互不包含的目录")
+            paths.prepare_output(root)
+            self.side = uuid4().hex
+            self._register(payload, self.side)
+
+    def save_single(self, payload):
+        request_id = diagnostics.request_id()
+        task = {"id": self.side, "request_id": request_id, "at": _time()}
+        started = monotonic()
+        state = {"status": "failed"}
+        try:
+            with diagnostics.bind(self.side, request_id):
+                result = selection.execute(payload)
+                state = {"status": result["status"], "result": result}
+            diagnostics.task(self.side, "finished", request_id, status=result["status"])
+        except KeyboardInterrupt:
+            state["status"] = "cancelled"
+            raise
+        finally:
+            state["elapsed"] = int(monotonic() - started)
+            _remember(payload, task, state)
+            with self.lock:
+                self.side = None
+        return dict(
+            result,
+            request_id=request_id,
+            task_id=task["id"],
+            record_id=state.get("record_id"),
+        )
 
     def _start(self, payload, retry_of=None):
-        if self._active():
-            raise ValueError("已有任务正在执行，请先查看进度")
+        if self._active() or self.side:
+            raise diagnostics.Conflict("已有任务正在执行，请先查看进度")
         if payload["kind"] not in ("batch", "selection"):
             raise ValueError("未知任务")
+        if payload["action"] not in ("export", "archive", "audit"):
+            raise ValueError("不支持此任务")
+        label = payload["label"]
+        progress = Progress(payload)
+        if payload["action"] == "export":
+            paths.prepare_output(batch._path(payload["output"]))
+        self.progress = progress
+        self.started = monotonic()
         self.payload = payload
         if not payload.get("retry"):
             self.merge_history.clear()
@@ -116,24 +239,45 @@ class Jobs:
         self.log = [{"at": _time(), "phase": "submitted"}]
         self.current = {
             "id": uuid4().hex,
+            "at": self.log[0]["at"],
             "status": "running",
-            "label": payload["label"],
+            "label": label,
+            "request_id": diagnostics.request_id(),
+            "kind": payload["kind"],
+            "action": payload["action"],
+            "overall": self.progress.snapshot(),
             "progress": {},
         }
         if retry_of:
             self.current["retry_of"] = retry_of
-        Thread(target=self._execute, daemon=False).start()
-        return self.current
+        else:
+            self.current["submission"] = payload.get("submission")
+            self._register(payload, self.current["id"])
+        try:
+            Thread(target=self._execute, daemon=False).start()
+        except RuntimeError as exc:
+            diagnostics.task(
+                self.current["id"],
+                "start",
+                self.current["request_id"],
+                status="failed",
+                error=exc,
+            )
+            self.current = dict(
+                self.current, status="failed", error="无法启动工作线程，请稍后重试"
+            )
+            _remember(payload, self.current, self.current)
+        return self._snapshot()
 
     def control(self, action, task_id):
         with self.lock:
             if not self.current or self.current["id"] != task_id:
-                raise ValueError("任务已变化，请刷新")
+                raise diagnostics.Conflict("任务已变化，请刷新")
             if action == "cancel":
                 if self.current["status"] == "running":
                     self.log.append({"at": _time(), "phase": "cancelling"})
                     self.current = dict(self.current, status="cancelling")
-                return self.current
+                return self._snapshot()
             if action == "retry-failed":
                 if not self.failures:
                     raise ValueError("没有能单独重试的失败项")
@@ -149,6 +293,13 @@ class Jobs:
             if not self.current or self.current["id"] != task_id:
                 raise ValueError("当前任务已变化，请重新打开记录")
             return self.log.copy()
+
+    def detail(self, task_id):
+        with self.lock:
+            if not self.current or self.current["id"] != task_id:
+                raise ValueError("当前任务已变化，请重新打开记录")
+            payload, task = self.payload, self._snapshot()
+        return exports_history.task_detail(payload, task)
 
     def report(self, data):
         """按任务 ID 固定本次结果，避免读取到后来提交的任务。"""
@@ -198,9 +349,25 @@ class Jobs:
                 raise KeyboardInterrupt
             if update.get("phase") in ("start", "done"):
                 self.log.append({"at": _time(), **update})
-            self.current = dict(self.current, progress=dict(update))
+                diagnostics.task(
+                    self.current["id"],
+                    update["phase"],
+                    self.current["request_id"],
+                    status=update.get("status"),
+                )
+            self.current = dict(
+                self.current,
+                progress=dict(update),
+                overall=self.progress.advance(update),
+            )
 
     def _execute(self):
+        task_id, request_id = self.current["id"], self.current["request_id"]
+        with diagnostics.bind(task_id, request_id):
+            self._run(task_id, request_id)
+
+    def _run(self, task_id, request_id):
+        diagnostics.task(task_id, "started", request_id)
         try:
             if self.payload["kind"] == "batch":
                 result = batch.execute(
@@ -210,14 +377,25 @@ class Jobs:
                     merge_history=self.merge_history,
                 )
             else:
-                result = selection.execute(self.payload, self._progress)
+                result = selection.execute(
+                    self.payload,
+                    self._progress,
+                    merge_history=self.merge_history,
+                    capture=_capture,
+                )
             rows = result.get("targets", [])
             failures = _failures(self.payload, rows)
+            if not failures:
+                self.merge_history.clear()
             pages = []
             for row in rows:
                 _capture(row, complete=True)
                 pages.append(row.pop("_pages", {}))
-            state = {"status": result["status"], "result": result}
+            state = {
+                "status": result["status"],
+                "result": result,
+                "overall": self.progress.finalize(rows),
+            }
             if failures:
                 state["retryable"] = {
                     "targets": len(failures),
@@ -230,7 +408,11 @@ class Jobs:
         except KeyboardInterrupt:
             state = {"status": "cancelled"}
         except Exception as exc:  # noqa: BLE001  工作线程退出前必须发布终态。
-            state = {"status": "failed", "error": str(exc)}
+            state = {"status": "failed", "error": str(exc) or type(exc).__name__}
+            diagnostics.task(task_id, "execute", request_id, status="failed", error=exc)
+        diagnostics.task(task_id, "finished", request_id, status=state["status"])
+        state["elapsed"] = int(monotonic() - self.started)
+        _remember(self.payload, self.current, state)
         with self.lock:
             if "result" in state:
                 self.pages = pages

@@ -177,6 +177,8 @@ function updateSelection() {
   all.indeterminate = count > 0 && !all.checked;
   $('favorite-clear').disabled = !chosen.size;
   $('favorite-export').disabled = !chosen.size;
+  $('favorite-export').dataset.exportCount = chosen.size;
+  window.dispatchEvent(new Event('export-selection'));
   $('favorite-selected').textContent = '已选 ' + chosen.size + ' 条' +
     (hidden ? '（另有 ' + hidden + ' 条未显示）' : '');
 }

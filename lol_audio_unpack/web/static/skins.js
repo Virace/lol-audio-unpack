@@ -82,7 +82,8 @@ function skinRows(groups,mode,query,only,collapse,expanded) {
     const {id,items,kids,split,link} = node;
     const matches = items.some(s=>matchSkin(s,query));
     const via = !matches && only ? kids.filter(k=>k.items.some(s=>matchSkin(s,query))) : [];
-    const show = (matches || via.length) && (!only || items.some(s=>s.types?.length));
+    // 独立音频以原皮为比较基准，原皮本身没有新增类型，也要能选。
+    const show = (matches || via.length) && (!only || items.some(s=>s.skin===0 || s.types?.length));
     const folded = kids.filter(k=>k.folded);
     const open = expanded.get(id) ?? (!collapse || !!query);
     const count = !only && !query ? folded.length : 0;
@@ -163,18 +164,21 @@ async function choose({selected,signal,batch,apply,classic,load,music=false}) {
     `<input class="input" type="search" placeholder="皮肤名、序号或完整 ID" id="skin-search">
      <div class="line wrap" ${music?'hidden':''}>
        ${classic?'<select id="skin-mode" class="input" aria-label="筛选模式" disabled></select>':''}
-       <label class="line"><input id="independent-only" type="checkbox" disabled>仅显示有独立音频的皮肤</label>
+       <label class="line"><input id="independent-only" type="checkbox" disabled>仅显示原皮和有独立音频的皮肤</label>
        <label class="line" hidden id="shared-option"><input id="collapse-skins" type="checkbox" checked>收起重复款式</label>
      </div>
      <div class="line space"><span class="muted" id="skin-count">${classic?'正在核对两种模式的声音…':'正在查找独立音频…'}</span>
        <div class="line">
        <button class="btn btn-sec btn-sm" id="skin-all" disabled>全选当前</button>
        <button class="btn btn-ghost btn-sm" id="skin-none">清空</button></div>
-     </div><div id="skin-list"></div>`,
+     </div>
+     <details id="hidden-skins" hidden><summary></summary><div class="line wrap"></div></details>
+     <div id="skin-list"></div>`,
     `<small>${batch?'点名称只选该款，多选后应用':'点名称查看声音，勾选多款合并浏览'}</small>
      <button class="btn btn-primary" id="skin-apply" disabled>应用选择</button>`);
   const filter = $('skin-search');
   const list = $('skin-list');
+  const hiddenSkins = $('hidden-skins');
   filter.focus();
   const valid = () => dialog.open && list.isConnected && !signal.aborted;
   let family;
@@ -248,11 +252,19 @@ async function choose({selected,signal,batch,apply,classic,load,music=false}) {
         if (box.indeterminate) note.textContent = '仅选'+modeName(items.find(s=>picks.has(s.id)));
       }
     }
-    const hidden = groups.filter(g=>g.variants.some(s=>picks.has(s.id) && !visible.has(s.id))).length;
+    const hidden = groups.map(g=>g.variants.filter(s=>picks.has(s.id) && !visible.has(s.id)))
+      .filter(items=>items.length);
+    hiddenSkins.hidden = !hidden.length;
+    if (hidden.length) {
+      hiddenSkins.querySelector('summary').textContent = `${hidden.length} 款含隐藏选择，展开可取消`;
+      hiddenSkins.querySelector('div').innerHTML = hidden.flat().map(s=>{
+        const label = esc(`${family.classic ? modeName(s)+' · ' : ''}${s.skin} · ${nameOf(s)}`);
+        return `<button class="btn btn-sec btn-xs" data-remove="${s.id}" aria-label="取消选择 ${label}">${label} ×</button>`;
+      }).join('');
+    } else hiddenSkins.open = false;
     const picked = groups.filter(g=>g.variants.some(s=>picks.has(s.id))).length;
     const shown = rows.filter(r=>!r.modeRow).length;
-    $('skin-count').textContent = `显示 ${shown} / ${groups.length} 款 · 已选 ${picked}` +
-      (hidden ? `（${hidden} 款含隐藏选择）` : '');
+    $('skin-count').textContent = `显示 ${shown} / ${groups.length} 款 · 已选 ${picked}`;
     $('skin-apply').disabled = !picks.size;
     $('skin-all').disabled = !visible.size;
     $('skin-all').textContent = visible.size && [...visible].every(n=>picks.has(n)) ? '取消当前' : '全选当前';
@@ -270,6 +282,12 @@ async function choose({selected,signal,batch,apply,classic,load,music=false}) {
     list.scrollTop=0;
   };
   if (mode) mode.onchange = filter.oninput;
+  hiddenSkins.onclick = ({target}) => {
+    if (!target.matches('[data-remove]')) return;
+    picks.delete(Number(target.dataset.remove));
+    update();
+    (hiddenSkins.hidden ? filter : hiddenSkins.querySelector('summary')).focus({preventScroll:true});
+  };
   list.onchange = ({target}) => {
     for (const s of rows[target.value].items) {
       if (target.checked) picks.add(s.id); else picks.delete(s.id);

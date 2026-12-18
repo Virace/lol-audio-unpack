@@ -37,6 +37,26 @@
 .facet-strip > * {
   flex-shrink: 0;
 }
+.facet-summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  min-height: 24px;
+}
+.facet-summary span {
+  min-width: 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.facets .facet-summary button {
+  color: var(--primary);
+  flex-shrink: 0;
+}
+.facet-summary button:hover {
+  background: var(--hover);
+}
 .facets button {
   display: inline-flex;
   align-items: center;

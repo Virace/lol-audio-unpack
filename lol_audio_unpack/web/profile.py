@@ -1,4 +1,4 @@
-"""跨端口共享工作台偏好和声音收藏。收藏仅作定位线索，不替代试听与导出的来源复核。"""
+"""跨端口共享工作台偏好、声音收藏和导出选择。再次取用时仍须复核来源。"""
 
 import json
 import math
@@ -132,17 +132,21 @@ def startup_theme():
     try:
         file = _profile_file()
         if file.is_file():
-            with closing(sqlite3.connect(file.as_uri() + "?mode=ro", uri=True, timeout=0.1)) as db:
-                row = db.execute("SELECT value FROM settings WHERE name='theme'").fetchone()
+            with closing(
+                sqlite3.connect(file.as_uri() + "?mode=ro", uri=True, timeout=0.1)
+            ) as db:
+                row = db.execute(
+                    "SELECT value FROM settings WHERE name='theme'"
+                ).fetchone()
             if row and (theme := json.loads(row[0])) in _OPTIONS["theme"]:
                 return theme
-    except (OSError, sqlite3.Error, ValueError):
+    except OSError, sqlite3.Error, ValueError:
         pass
     return "light"
 
 
 @contextmanager
-def _database():
+def database():
     file = _profile_file()
     file.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(file, timeout=15, autocommit=True)) as db:
@@ -153,6 +157,11 @@ def _database():
             "CREATE TABLE IF NOT EXISTS favorites (seq INTEGER PRIMARY KEY, "
             "key TEXT UNIQUE NOT NULL, track TEXT NOT NULL)"
         )
+        # 清空历史后不复用旧编号，避免另一页仍打开的确认框重跑了新任务。
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS exports (seq INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "summary BLOB NOT NULL, selection BLOB NOT NULL)"
+        )
         # 每个请求独立连接。写入只涉及本次改动的键，读取共享一个快照。
         db.execute("BEGIN")
         yield db
@@ -160,7 +169,7 @@ def _database():
 
 
 def read():
-    with _database() as db:
+    with database() as db:
         settings = {
             k: json.loads(v) for k, v in db.execute("SELECT name, value FROM settings")
         }
@@ -188,7 +197,7 @@ def _keep(track):
 
 def archive(key):
     """补存旧收藏。读原件时不占用配置事务，不恢复期间已删除或变更的记录。"""
-    with _database() as db:
+    with database() as db:
         row = db.execute("SELECT track FROM favorites WHERE key=?", (key,)).fetchone()
     if not row:
         return None
@@ -196,7 +205,7 @@ def archive(key):
     if "library" in track["scope"]:
         return track
     saved = _keep(track)
-    with _database() as db:
+    with database() as db:
         changed = db.execute(
             "UPDATE favorites SET track=? WHERE key=? AND track=?",
             (json.dumps(saved, ensure_ascii=False), key, row[0]),
@@ -213,7 +222,7 @@ def update(data):
             _valid_setting(k, v) for k, v in changes.items()
         ):
             raise ValueError("工作台偏好无效")
-        with _database() as db:
+        with database() as db:
             db.executemany(
                 "INSERT OR REPLACE INTO settings(name, value) VALUES (?, ?)",
                 [(k, json.dumps(v)) for k, v in changes.items()],
@@ -224,7 +233,7 @@ def update(data):
             raise ValueError("声音收藏无效")
         if data["active"]:
             track = _keep(track)
-        with _database() as db:
+        with database() as db:
             if data["active"]:
                 db.execute(
                     "INSERT OR REPLACE INTO favorites(key, track) VALUES (?, ?)",

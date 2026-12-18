@@ -72,12 +72,26 @@ body:not(.theme-light) #control-tip { border-radius: 2px; color: var(--text); ba
 .preferences nav button:hover:not(.active) { background: var(--hover); }
 .preferences nav [aria-pressed=true] { color: var(--primary); }
 .preferences section { padding: 22px 24px; min-width: 0; }
-.preferences section > * + * { margin-top: 17px; }
+.preferences section > * + * { margin-top: 14px; }
+.preferences .pref-choice { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.preferences .pref-choice .seg { min-width: 0; max-width: 100%; flex-wrap: wrap; }
+.preferences .pref-choice button { padding-inline: 9px; }
+.preferences .pref-note { display: block; color: var(--text-2); font-size: 12px; line-height: 1.55; margin-top: 7px; }
+.preferences #output-note:empty, .preferences .pref-note:empty { display: none; }
+.preferences .log-options { padding-top: 14px; border-top: 1px solid var(--border); }
+.preferences .log-options .line { gap: 8px; }
+.preferences .log-options .pref-note { flex: 1; }
+.preferences .log-options button#open-logs { margin-top: 7px; }
+@media (max-width: 650px) {
+  .preferences { grid-template-columns: 1fr; }
+  .preferences nav { display: flex; border-bottom: 1px solid var(--border); }
+  .preferences nav button { text-align: center; margin: 0; padding: 7px; }
+  .preferences section { padding: 13px 15px; }
+}
 .preferences section select { width: auto; max-width: 100%; }
 .preferences #output-note { display: block; margin-top: 7px; }
 .preferences .export-options { border: 0; border-top: 1px solid var(--border); padding: 15px 0 0; border-radius: 0; background: none; }
-.pref-option { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-top: 17px; border-top: 1px solid var(--border); cursor: pointer; }
-.pref-option small { display: block; margin-top: 5px; color: var(--text-2); font-size: 12px; }
+.pref-option { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-block: 4px; cursor: pointer; }
 .pref-option input[role=switch] { appearance: none; flex: none; width: 33px; height: 19px; border-radius: 14px; background: var(--text-3); cursor: pointer; transition: background .16s; }
 .pref-option input[role=switch]::after { content: ''; display: block; margin: 3px; width: 13px; height: 13px; border-radius: 50%; background: white; transition: transform .16s; }
 .pref-option input:checked { background: var(--primary); }

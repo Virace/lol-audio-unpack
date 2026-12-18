@@ -7,7 +7,7 @@ from struct import Struct
 from threading import Lock
 from uuid import uuid4
 
-from ..app import Request, run
+from ..app import Request, diagnostics, run
 from ..app.delivery import deliver
 from .browse import listen, preview_request, retain
 from .cache import Recent
@@ -104,22 +104,25 @@ class Previews:
             ):
                 reason = "试听保存队列已满，请用收藏保存这条声音"
             else:
+                number = diagnostics.request_id()
                 try:
-                    self.worker.submit(self._retain, clip.key, clip.item, data)
+                    self.worker.submit(self._retain, clip.key, clip.item, data, number)
                 except RuntimeError as exc:
-                    reason = f"无法启动试听保存任务。{exc}"
+                    diagnostics.background("preview-save", number, exc)
+                    reason = f"无法启动试听保存任务。{exc} · 编号 {number}"
                 else:
                     self.saving.add(clip.key)
                     self.queued_bytes += len(data)
                     return
             self.completed.put(clip.key, {"status": "failed", "error": reason})
 
-    def _retain(self, key, item, data):
+    def _retain(self, key, item, data, number):
         try:
             retain(item, payload=data)
             result = {"status": "saved"}
         except Exception as exc:  # noqa: BLE001  入库失败不能中断已经开始的试听。
-            result = {"status": "failed", "error": str(exc)}
+            diagnostics.background("preview-save", number, exc)
+            result = {"status": "failed", "error": f"{exc} · 编号 {number}"}
         with self.lock:
             self.queued_bytes -= len(data)
             self.saving.remove(key)

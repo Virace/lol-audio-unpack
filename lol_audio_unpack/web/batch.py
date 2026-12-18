@@ -1,14 +1,16 @@
 """工作台的批量范围与精确位置选择。读取、交付和版本证据沿用应用层。"""
 
 from contextlib import ExitStack
+from dataclasses import replace
 from pathlib import Path
 from time import perf_counter
 
-from ..app import Request
+from ..app import Request, diagnostics
 from ..app.automatic import Originals
 from ..app.collection import offline
 from ..app.export import export_files, media_kind
 from ..app.library import directory
+from ..app.products import Products
 from ..app.report import compact, failure, ticker, totals
 from ..app.run import execute as execute_target
 from ..app.run import prepare
@@ -20,7 +22,39 @@ from ..lookup.ownership import parse_units, skin_path
 from ..lookup.query import discover, query, select
 from ..lookup.resources import Client, find_media
 from . import cache
-from .browse import _stamp
+from .browse import _stamp, selected_media
+
+
+def layout_options(payload):
+    """单条预览、清单与批量共享本次选择，平铺时不带入记住的分组偏好。"""
+    organized = bool(payload.get("organized"))
+    return {
+        "organized": organized,
+        "descriptive": True,
+        "include_version": bool(payload.get("include_version")),
+        "group_type": organized and bool(payload.get("group_type")),
+        "group_event": organized and bool(payload.get("group_event")),
+    }
+
+
+def output_plan(payload, history):
+    copies = payload.get("organized") and (
+        payload.get("separate") or payload.get("group_event")
+    )
+    return Products(merge=not copies, history=history)
+
+
+def multiple_heroes(targets):
+    return (
+        len(
+            {
+                target.get("object") or target["id"]
+                for target in targets
+                if not target["id"].startswith("map:")
+            }
+        )
+        > 1
+    )
 
 
 def _archive(args, client, row, pairs, relations, progress):
@@ -56,6 +90,7 @@ def _archive(args, client, row, pairs, relations, progress):
         try:
             length = len(originals.read(number, clip))
         except (OSError, EOFError, ValueError) as exc:
+            diagnostics.caught("archive", exc)
             client.check()
             row.setdefault("archive_errors", []).append(
                 {
@@ -119,10 +154,13 @@ def _resolve(
     keys=None,
     retry_files=None,
     statistics=False,
+    evidence=None,
 ):
     """按本次任务的类型和独有条件筛选实际交付位置。"""
     if args.offline:
         locations, relations = offline(args, row), None
+    elif keys and evidence and not statistics:
+        locations, relations = selected_media(args, client, row, keys, evidence)
     else:
         locations, relations = query(args, client, row, catalog)
     if row.get("unresolved") and not args.offline:
@@ -145,7 +183,28 @@ def _resolve(
     if keys is not None:
         if not keys:
             raise ValueError("请先选择要处理的媒体位置")
-        pairs = [(n, select(locations, n, source)) for n, source in sorted(keys)]
+        pairs = []
+        for n, source in sorted(keys):
+            if args.offline and not any(
+                c.location["source"] == source for c in locations.get(n, ())
+            ):
+                # 历史记录可能含当时未成功入库的项。还未规划出文件名时，重试只认该位置。
+                files = [
+                    name
+                    for item, src, name in retry_files or ()
+                    if (item, src) == (n, source)
+                ]
+                for name in files or [""]:
+                    row.setdefault("export_errors", []).append(
+                        {
+                            "id": n,
+                            "source": source,
+                            "file": name,
+                            "error": f"媒体库缺少所选位置 {n}，请核对原件",
+                        }
+                    )
+                continue
+            pairs.append((n, select(locations, n, source)))
         if kind and any(media_kind(clip.location) != kind for _, clip in pairs):
             raise ValueError("失败项的音频分类已变化，请重新选择")
     else:
@@ -170,7 +229,9 @@ def _resolve(
     row["positions"] = len(pairs)
     if args.lobby or row.get("scope", {}).get("lobby"):
         row["lobby_positions"] = sum("lobby" in c.location for _, c in pairs)
-    if not pairs:
+    if not pairs and row.get("export_errors"):
+        row.update(status="failed", wad_bytes=client.bytes_read)
+    elif not pairs:
         reason = (
             "所选范围全部共用，没有独有音频"
             if row.get("shared_positions")
@@ -196,8 +257,10 @@ def _deliver(
     retry_files=None,
     archive=False,
     unique_only=False,
-    merged=None,
+    products=None,
     prime_hero=None,
+    evidence=None,
+    remember=False,
 ):
     with ExitStack() as stack:
         client = Client(stack)
@@ -210,13 +273,32 @@ def _deliver(
             unique_only,
             keys=keys,
             retry_files=retry_files,
-            statistics=merged is not None,
+            statistics=catalog is not None,
+            evidence=evidence,
         )
+        missing = len(row.get("export_errors", ()))
         if not pairs:
+            if missing:
+                row["batch"] = {
+                    "total": missing,
+                    "completed": 0,
+                    "unavailable": missing,
+                    "written": 0,
+                    "reused": 0,
+                    "bytes": 0,
+                    "written_bytes": 0,
+                }
             return
+        if missing and retry_files:
+            available = {(n, clip.location["source"]) for n, clip in pairs}
+            retry_files = {f for f in retry_files if f[:2] in available}
         if archive:
             _archive(args, client, row, pairs, relations, progress)
         else:
+            if remember:
+                from .exports_history import pack_selection
+
+                row["_picked"] = pack_selection(pairs)
             export_files(
                 args,
                 client,
@@ -227,10 +309,15 @@ def _deliver(
                 pairs=pairs,
                 relations=relations,
                 retry_files=retry_files,
-                merged=merged,
+                products=products,
                 prime=prime_hero,
             )
-        row["wad_bytes"] = client.bytes_read
+            if missing:
+                row["batch"]["total"] += missing
+                row["batch"]["unavailable"] += missing
+                if row["status"] == "ok":
+                    row["status"] = "partial"
+        row["wad_bytes"] = client.bytes_read + row.pop("range_bytes", 0)
         if (
             row.get("lobby_missing")
             and row["status"] == "ok"
@@ -241,7 +328,14 @@ def _deliver(
 
 
 def export_selection(
-    request: Request, pairs: set[tuple[int, str]], on_progress=None, *, retry_files=None
+    request: Request,
+    pairs: set[tuple[int, str]],
+    on_progress=None,
+    *,
+    retry_files=None,
+    products=None,
+    evidence=None,
+    prime_hero=None,
 ):
     """在单个对象内重新定位每一条勾选的来源，再交由批量导出逻辑命名和校验。"""
     args = prepare(request)
@@ -262,6 +356,9 @@ def export_selection(
             on_progress,
             keys=pairs,
             retry_files=retry_files,
+            products=products,
+            evidence=evidence,
+            prime_hero=prime_hero,
         )
     except KeyboardInterrupt:
         row["status"] = "cancelled"
@@ -404,16 +501,18 @@ def execute(payload, on_progress, capture=None, *, merge_history=None):
     """同一客户端范围可保存原件、导出文件或只读检查事件。"""
     action = payload["action"]
     args, groups, kind = _scope(payload)
+    products = None
     if action == "export":
-        args.summary = True
-        args.export = directory(_path(payload["output"]))
-        args.format = payload["format"]
-        args.hardlink = bool(payload.get("hardlink"))
-        args.descriptive = True
-        args.organized = bool(payload.get("organized"))
-        args.sample_format = payload.get("sample_format", "pcm16")
-        args.group_type = bool(payload.get("group_type"))
-        args.group_event = bool(payload.get("group_event"))
+        args = replace(
+            args,
+            export=directory(_path(payload["output"])),
+            format=payload["format"],
+            hardlink=bool(payload.get("hardlink")),
+            sample_format=payload.get("sample_format", "pcm16"),
+            prefix_lobby=multiple_heroes(payload["targets"]),
+            **layout_options(payload),
+        )
+        products = output_plan(payload, merge_history)
     elif action == "audit":
         args.audit = True
     elif action != "archive":
@@ -428,52 +527,22 @@ def execute(payload, on_progress, capture=None, *, merge_history=None):
             args.lobby = False
 
     unique_only = action != "audit" and bool(payload.get("unique_only"))
-    merge = action == "export" and not (payload.get("separate") or args.group_event)
-    family = None
-    merged = {}
-    members = []
-
-    def remember():
-        # 只为可能重试的英雄保留成功交付凭据，不缓存原件或整批的目标路径。
-        if merge_history is None or not members:
-            return
-        if any(
-            r.get("error") or r.get("export_errors") or r["status"] == "failed"
-            for r in members
-        ):
-            merge_history[family] = {k: v for k, v in merged.items() if v}
-        members.clear()
 
     def executor(options, row, elapsed, progress, catalog, version):
-        nonlocal family
         retry = retries.get(row["target"], {})
         try:
-            unique = unique_only and bool(options.champion)
-            # 同一英雄的两个目标相邻，切到下一位时即可释放本轮的内容摘要。
-            combine = merge and options.champion
-            prime_hero = None
-            if combine:
-                prime = row["target"]
-                if is_special_alias(prime):
-                    prime = catalog.find(prime)["prime_alias"]
-                    if options.organized:
-                        prime_hero = catalog.find(prime)
-                if prime != family:
-                    remember()
-                    merged.clear()
-                    family = prime
-                    if merge_history is not None:
-                        merged.update(merge_history.pop(family, {}))
-                if merge_history is not None:
-                    members.append(row)
-            if (
-                action != "archive"
-                and not kind
-                and not retry.get("export_errors")
-                and not combine
-                and not (unique_only and options.champion)
-            ):
+            if action == "audit":
                 return execute_target(options, row, elapsed, progress, catalog, version)
+            unique = unique_only and bool(options.champion)
+            prime_hero = None
+            if (
+                products
+                and products.merge
+                and options.organized
+                and is_special_alias(row["target"])
+            ):
+                prime = catalog.find(row["target"])["prime_alias"]
+                prime_hero = catalog.find(prime)
             files = keys = None
             if "export_errors" in retry:
                 files = {
@@ -492,7 +561,8 @@ def execute(payload, on_progress, capture=None, *, merge_history=None):
                 keys=keys,
                 archive=action == "archive",
                 unique_only=unique,
-                merged=merged if combine else None,
+                products=products,
+                remember=action == "export" and not retries,
                 prime_hero=prime_hero,
             )
         finally:
@@ -513,7 +583,7 @@ def execute(payload, on_progress, capture=None, *, merge_history=None):
             for skin in (skins or ["*"])
         ]
         run_targets(
-            prepare(args), result, elapsed, executor, on_progress, family_order=merge
+            prepare(args), result, elapsed, executor, on_progress, family_order=True
         )
     except KeyboardInterrupt:
         result["status"] = "cancelled"
@@ -522,7 +592,6 @@ def execute(payload, on_progress, capture=None, *, merge_history=None):
         if any(r.get("batch", {}).get("completed") for r in result.get("targets", [])):
             result["status"] = "partial"
 
-    remember()
     rows = result.get("targets", [])
     if "totals" not in result:
         result["totals"] = totals(rows, len(groups), 0)

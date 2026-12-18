@@ -15,6 +15,8 @@ type Options = {
   playable: boolean;
   playing: boolean;
   loading: boolean;
+  canExport: boolean;
+  singleSave: boolean;
   play: () => void;
   choose: () => void;
   collect: () => void;
@@ -98,6 +100,7 @@ function TrackMenu({ options }: { options: Options }) {
   function item(Icon: typeof Play, name: string, action: () => void) {
     return (
       <button
+        disabled={action === options.deliver && !options.canExport}
         role="menuitem"
         tabIndex={-1}
         onClick={() => {
@@ -124,7 +127,11 @@ function TrackMenu({ options }: { options: Options }) {
           )}
           {item(checked ? CheckSquare : Square, checked ? '取消勾选' : '勾选此条', options.choose)}
           {item(Heart, favorite ? '取消收藏' : '加入收藏', options.collect)}
-          {item(Download, '导出此条…', options.deliver)}
+          {item(
+            Download,
+            !options.canExport ? '导出此条（请稍候）' : options.singleSave ? '单条另存为…' : '导出此条…',
+            options.deliver,
+          )}
           <hr />
         </>
       )}

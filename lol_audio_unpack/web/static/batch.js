@@ -1,3 +1,5 @@
+import { active, renderProgress, copyWarning, organizedOptions } from './task-view.js'
+import {mountHistory} from './task-history.js'
 import {esc, avatar, observePortraits} from './common.js'
 import {chooseFamily, chooseMusic, chooseSkin} from './skins.js'
 import {entryMatcher} from './hero-search.js'
@@ -11,14 +13,14 @@ function retire(dialog) {
 }
 
 const actions = {archive: '保存到媒体库', export: '导出音频', audit: '检查事件'}
-const statuses = {running: '进行中', cancelling: '正在取消', cancelled: '已取消', partial: '部分完成', failed: '失败', ok: '完成', skipped: '跳过'}
+const historyLink = '<button class="roster-item" id="batch-history-link" data-b="history" aria-label="任务记录">任务记录</button>'
 const modes = {archive: '批量入库', export: '音频导出', audit: '事件检查'}
 const types = {all: '全部', VO: '语音', SFX: '音效', MUS: '音乐', onlyLobby: '仅选人'}
 const lobbyLabels = {all: '选用语音、禁用语音和选人音效', VO: '选用语音和禁用语音', SFX: '选人音效'}
 const samples = {pcm16: 'PCM 16 位', pcm24: 'PCM 24 位', pcm32: 'PCM 32 位', float: '浮点 32 位', auto: '自动'}
 const formats = {wav: 'WAV', wem: '原始文件', both: '两种格式'}
 const preferences = ['hardlink', 'format', 'sample_format', 'group_type', 'group_event', 'separate']
-let state, ctx, view, task, music, range, noticeTimer
+let state, ctx, view, task, music, range, noticeTimer, records
 
 // 头像和计数以英雄为单位，选择和提交始终保留各模式自己的内部名和皮肤序号。
 function groupEntries(entries) {
@@ -36,13 +38,22 @@ const isSelected = id => state.groups.get(id).some(e => state.selected.has(e.id)
 const targetsOf = group => group.filter(e => state.selected.has(e.id)).map(e => ({id: e.id, skins: state.selected.get(e.id)}))
 
 function mountBatch(root, context) {
-  ctx = context
   leaveBatch()
+  ctx = context
+  view = document.createElement('div')
+  view.className = 'tri-layout batch'
+  root.replaceChildren(view)
+  if (!ctx.source) {
+    view.innerHTML = `<aside class="col col-left"><div class="right-hd"><b>批量处理</b></div>
+      <div class="roster-scroll"><button class="roster-item" data-b="client">选择客户端</button>${historyLink}</div></aside>`
+    view.querySelector('[data-b="client"]').onclick = () => document.getElementById('source').click()
+    return showHistory()
+  }
   const key = JSON.stringify([ctx.source.scope, ctx.source.builds, ctx.source.entries.map(e => [e.id, e.prime_alias])])
   if (state?.key !== key) {
     state = {
       key, selected: new Map(), preset: '', tab: 'all', search: '', scroll: 0,
-      action: 'export', filter: 'all', advanced: false, lobby: true, unique_only: false
+      saveAs:false, organized:false, includeVersion:false, action: 'export', filter: 'all', advanced: false, lobby: true, unique_only: false
     }
   }
   if (state.source !== ctx.source) {
@@ -50,13 +61,13 @@ function mountBatch(root, context) {
     music = batchMusic(ctx.api, ctx.source.scope, () => renderList())
   }
   state.groups = groupEntries(ctx.source.entries)
-  if (state.defaultOutput !== ctx.settings.output) state.output = state.defaultOutput = ctx.settings.output
+  if (state.defaultOutput !== ctx.settings.output) {
+    state.output = state.defaultOutput = ctx.settings.output
+    state.saveAs = state.organized = state.includeVersion = false
+  }
   for (const field of preferences) state[field] = ctx.settings[field]
   if (!Object.hasOwn(formats, state.format)) state.format = 'wav'
   if (!Object.hasOwn(samples, state.sample_format)) state.sample_format = 'pcm16'
-  view = document.createElement('div')
-  view.className = 'tri-layout batch'
-  root.replaceChildren(view)
   view.innerHTML = `
     <aside class="col col-left">
       <div class="right-hd"><b>选择范围</b></div>
@@ -65,6 +76,7 @@ function mountBatch(root, context) {
         <div id="batch-presets"></div>
         <div class="batch-label" id="batch-preset-hint"></div>
         <button class="btn btn-sec btn-sm batch-paste" data-b="paste">粘贴多个 ID…</button>
+        <div class="history-nav">${historyLink}</div>
       </div>
     </aside>
     <section class="col col-mid">
@@ -91,6 +103,8 @@ function mountBatch(root, context) {
     </section>
     <aside class="col col-right">
       <div class="right-hd"><b>批量任务</b><span class="batch-hint" data-tip="${esc(ctx.source.label)}">${esc(ctx.source.label)}</span></div>
+      <div id="batch-live" hidden></div>
+      <div id="batch-finished" role="status" hidden></div>
       <div class="right-scroll">
         <div id="batch-options">
           <div class="batch-actions seg" role="group" aria-label="任务类型"></div>
@@ -108,7 +122,6 @@ function mountBatch(root, context) {
           </div>
           <div id="batch-action-options"></div>
         </div>
-        <div id="batch-task" aria-live="polite"></div>
       </div>
     </aside>`
   view.onclick = e => handleClick(e).catch(error => ctx.toast(error.message))
@@ -119,7 +132,8 @@ function mountBatch(root, context) {
     if (preferences.includes(key)) persist({[key]:state[key]})
     if (key === 'search' || key === 'unique_only' || key === 'lobby') renderList(true)
     if (key === 'group_event') updateScope()
-    if (key === 'output') $('output-hint').textContent = outputHint()
+    if (key === 'output') state.saveAs = true
+    if (key === 'output' || key === 'organized' || key === 'includeVersion') syncLayout()
     if (key === 'hardlink') $('options').querySelector('summary').textContent = advancedLabel()
     if (key === 'output') syncButton()
   }
@@ -129,12 +143,15 @@ function mountBatch(root, context) {
 }
 
 export function leaveBatch() {
+  records?.destroy()
+  records = null
+  clearTimeout(finishTimer)
   music?.stop()
   clearTimeout(noticeTimer)
 }
 
 const $ = id => view.querySelector(`#batch-${id}`)
-const busy = () => ['running', 'cancelling'].includes(task?.status)
+const busy = () => ctx.blocked()
 function renderChoices(group, key, options) {
   updateSegments(group, options, state[key], 'value', group.classList.contains('seg') ? '' : 'fchip')
   for (const button of group.children) button.dataset.b = key
@@ -324,7 +341,7 @@ function renderScopes() {
   hint.hidden = !onlyMusic() && !classics.length
   hint.textContent = onlyMusic()
     ? '快捷选择会重选完整范围。只勾选当前音乐结果，请用「全选当前」。'
-    : '勾选英雄包含普通和经典模式。点头像下的皮肤按钮可单独选择。'
+    : '有经典模式时，勾选整位英雄会一并选上。点头像下的皮肤按钮可单独选择。'
   const tabs = groups.map(([id,label]) => {
     const n = available.filter(({group}) => id === 'all' || group[0].group === id).length
     const unknown = onlyMusic() && id !== 'map' && !range.pending && range.incomplete
@@ -377,18 +394,6 @@ function showSelected() {
   state.preset = ''
   view.querySelector('[data-field=search]').value = ''
   renderList(true)
-}
-
-function addTarget(target, skins = null) {
-  const additions = target instanceof Map ? target : new Map([[target,skins]])
-  const entries = new Map(ctx.source.entries.map(e=>[e.id,e]))
-  if ([...additions.keys()].some(id=>!entries.has(id))) return ctx.toast('该对象不在当前来源中')
-  for (const [id,numbers] of additions) {
-    const previous = state.selected.get(id)
-    if (entries.get(id).group !== 'champion' || previous === null || numbers === null) state.selected.set(id, null)
-    else if (numbers.length) state.selected.set(id, [...new Set([...(previous || []), ...numbers])].sort((a,b) => a - b))
-  }
-  showSelected()
 }
 
 function pasteTargets() {
@@ -446,7 +451,12 @@ function targetSummary({group, targets}, lobby) {
     const label = entry.group !== 'champion' || lobby ? '' : skins ? ' · 皮肤 ' + skins.join('、') : ' · 全部皮肤'
     return `<div class="batch-hint">${esc(mode + id + label)}</div>`
   })
-  return `<div>${esc(group[0].name)}${rows.join('')}</div>`
+  const modes = group.length < 2 ? '' : targets.length > 1 ? '含经典' :
+    targets[0].id === group[0].id ? '仅普通模式' : '仅经典模式'
+  const scope = group[0].group !== 'champion' || lobby ? '' :
+    targets.some(t => t.skins) ? '指定皮肤' : '全部皮肤'
+  const title = [group[0].name, modes, scope].filter(Boolean).join(' · ')
+  return `<details><summary>${esc(title)}</summary>${rows.join('')}</details>`
 }
 
 function confirmTask(payload, groups) {
@@ -465,15 +475,15 @@ function confirmTask(payload, groups) {
       <div class="batch-targets">${groups.map(group => targetSummary(group,payload.category==='Lobby')).join('')}</div>
       ${isExport ? `<div>${formats[payload.format]}${payload.format === 'wem' ? '' : ` · ${samples[payload.sample_format]}`}
         ${payload.group_type ? ' · 按类型' : ''}${payload.group_event ? ' · 按事件' : ''}
-        ${hasHero() ? `<div class="batch-hint">${payload.separate ? '按来源分别导出，保留重复原件。' : '同一英雄本次所选范围内，相同原件只导出一份。'}</div>` : ''}
-        ${payload.group_event ? '<div class="batch-hint">同一音频关联多个事件时，会在每个事件目录保存一份。</div>' : ''}</div>` : ''}
+        ${!payload.separate ? '<div class="batch-hint">本次所选范围内，相同的成品只导出一份。</div>' : ''}</div>` : ''}
+      ${isExport ? copyWarning(payload) : ''}
       ${isExport ? `<div>导出到<div class="mono">${esc(payload.output)}</div></div>` : ''}
       ${payload.action === 'audit' ? '<div class="batch-hint">只检查对应关系，不写入媒体库或导出文件。</div>' :
         `<div>${isExport ? '原件同时保留在媒体库' : '保存到媒体库'}<div class="mono">${esc(ctx.settings.library)}</div></div>
         <div class="batch-hint">${payload.hardlink ? '原始文件与库内原件须在同一卷，共用一份数据。原地修改会影响原件。WAV 单独保存。'
           : isExport ? '媒体库保留原件，导出文件另占空间。' : '相同内容只保存一份。可离线试听，之后按需导出。'}</div>`}
     </div>
-    <div class="modal-ft"><b>共 ${groups.length} 个对象</b><button value="apply" class="btn btn-primary">确认${actions[payload.action]}</button></div>
+    <div class="modal-ft"><b>共 ${groups.length} 个对象</b><button value="apply" data-submit-task class="btn btn-primary">确认${actions[payload.action]}</button></div>
   </form>`
   view.append(dialog)
   dialog.showModal()
@@ -530,6 +540,7 @@ function renderDelivery() {
         <div class="batch-hint">保留所选原件和版本信息，便于离线试听。相同内容只存一份，不另外生成导出文件。</div>
       </div>` : '<div class="batch-hint">检查范围包含没有关联音频的事件，不能按音频类型筛选。检查不保存文件。</div>'}
     <button id="batch-go" class="btn btn-primary" data-b="start">${mode === 'export' ? `批量导出 · ${formats[state.format]}` : actions[mode]} →</button>`
+  if (mode === 'export') syncLayout()
   updateScope()
   const advanced = $('options').querySelector('details')
   if (advanced) {
@@ -569,8 +580,7 @@ function updateScope() {
   const separate = view.querySelector('[data-field="separate"]')
   if (separate) {
     separate.closest('label').hidden = !heroOptions
-    separate.checked = !!state.group_event || state.separate
-    separate.disabled = !!state.group_event
+    syncLayout()
   }
   $('lobby').hidden = !include
   $('lobby').querySelector('input').checked = state.lobby
@@ -582,16 +592,33 @@ function updateScope() {
 }
 
 const advancedLabel = () => '高级设置 · ' + formats[state.format] + (state.hardlink && state.format !== 'wav' ? ' · 硬链接' : '')
-const outputHint = () => state.output.trim() === ctx.settings.output ? '按语言、英雄或地图、皮肤和版本整理。' : '仅本次使用，按对象分目录。'
+const outputHint = () => !state.saveAs ? '默认按语言、英雄或地图和皮肤整理，不带版本号。' :
+  (state.organized ? '本次按原目录结构保存' : '本次直接保存文件') + (state.includeVersion ? '，另加游戏版本目录。' : '。')
+function syncLayout() {
+  $('output-hint').textContent = outputHint()
+  $('save-as').hidden = !state.saveAs
+  $('path-label').textContent = state.saveAs ? '本次另存到' : '默认导出目录'
+  const grouped = !state.saveAs || state.organized
+  for (const key of ['group_type','group_event','separate']) {
+    const field = view.querySelector(`[data-field="${key}"]`)
+    field.disabled = !grouped || (key === 'separate' && state.group_event)
+    field.checked = grouped && (state[key] || (key === 'separate' && state.group_event))
+  }
+  $('group-note').textContent = grouped ? '格式与分组设置自动保存。按事件分目录会保留各来源的文件。' : '直接保存时不创建类型或事件目录。'
+}
 function deliveryOptions() {
   return `<div class="batch-fields batch-delivery">
       <div class="hero-row">
-        <label for="batch-output"><b>本次导出目录</b></label>
+        <label for="batch-output"><b id="batch-path-label">本次导出目录</b></label>
         <button class="btn btn-ghost btn-xs" data-b="default-output">恢复默认目录</button>
       </div>
       <div class="batch-path">
         <input class="input mono" data-field="output" id="batch-output" value="${esc(state.output)}">
         <button class="btn btn-sec btn-sm" data-b="output" aria-label="另存到其他目录">浏览…</button>
+      </div>
+      <div class="batch-line" id="batch-save-as" hidden>
+        <label class="batch-option"><input type="checkbox" data-field="organized" ${state.organized?'checked':''}>保留目录结构</label>
+        <label class="batch-option"><input type="checkbox" data-field="includeVersion" ${state.includeVersion?'checked':''}>加入游戏版本号</label>
       </div>
       <div class="batch-hint" id="batch-output-hint">${outputHint()}</div>
       <div class="batch-hint">原件同时保留在媒体库。只需原件时，选择「批量入库」。</div>
@@ -619,7 +646,7 @@ function deliveryOptions() {
           <label class="batch-option"><input type="checkbox" data-field="group_event" ${state.group_event ? 'checked' : ''}>按事件分目录</label>
         </div>
         <label class="batch-option"><input type="checkbox" data-field="separate">按来源分别导出，保留重复原件</label>
-        <div class="batch-hint">以上设置自动保存。按事件分目录时会保留各来源的文件。</div>
+        <div id="batch-group-note" class="batch-hint">以上设置自动保存。按事件分目录时会保留各来源的文件。</div>
       </div>
     </details>`
 }
@@ -645,150 +672,62 @@ function changeFormat(format) {
 }
 
 function syncButton() {
-  if ($('go')) $('go').disabled = busy() || !range.selected.length || range.waiting || (state.action === 'export' && !state.output.trim())
+  const button = $('go')
+  if (!button) return
+  button.disabled = busy() || !range.selected.length || range.waiting || (state.action === 'export' && !state.output.trim())
+  button.title = busy() ? '请等待当前任务结束，可先调整下次选择' : ''
+  const confirm = view.querySelector('dialog [data-submit-task]')
+  if (confirm) confirm.disabled = busy()
 }
 
-
-function resultInfo(row) {
-  const b = row.batch
-  const r = row.relations
-  const text = []
-  if (b) text.push(`新增 ${b.written} · 复用 ${b.reused} · 不可用 ${b.unavailable}`)
-  if (b?.merged) text.push(`已合并 ${b.merged} 个重复文件`)
-  if (row.statuses?.skipped) text.push(`已跳过 ${row.statuses.skipped} 个无匹配来源，普通和经典分开统计`)
-  if (row.shared_positions) text.push(`已跳过 ${row.shared_positions} 个共用位置`)
-  if (row.lobby_positions) text.push(`选人音频 ${row.lobby_positions} 条`)
-  if (r && (!row.lobby_positions || r.events || r.issues || r.missing_media)) text.push(`事件 ${r.events} · 关系未决 ${r.issues} · 缺媒体 ${r.missing_media}`)
-  if (row.issue_counts && Object.keys(row.issue_counts).length) text.push(Object.entries(row.issue_counts).map(([id, n]) => `${issues[id] || id} ${n}`).join(' · '))
-  if (row.multiple_sources) text.push(`同号多来源 ${row.multiple_sources}`)
-  if (row.unavailable) text.push(`媒体不可用 ${row.unavailable}`)
-  if (row.lobby_missing) text.push(`选人音频缺失 · ${row.lobby_missing}`)
-  return text.map(t => `<div class="batch-hint">${esc(t)}</div>`).join('')
-}
-
-const sections = {
-  relation_issues: '关系未决', missing_media: '缺失媒体', ownership_issues: '归属问题', unresolved: '来源未决',
-  export_errors: '导出失败', archive_errors: '入库失败', files: '导出清单'
-}
-
-const issues = {
-  missing_target: '目标缺失', missing_bank: '音频库缺失', missing_event: '事件缺失', play_event: '关联事件未决',
-  empty_branch: '分支为空', unsupported_node: '节点暂不支持', unsupported: '暂不支持',
-  failed: '解析失败', partial: '部分未决', missing: '缺失'
-}
-
-function recordTitle(record) {
-  if (typeof record !== 'object' || record === null) return String(record)
-  return [
-    issues[record.issue] || record.issue,
-    record.id != null && `ID ${record.id}`, record.name, record.file || record.source, record.error
-  ].filter(Boolean).join(' · ') || '查看记录'
-}
-
-async function downloadReport(task, api, button) {
-  // 大报告逐对象生成，避免在浏览器中同时展开所有对象的记录。
-  const head = await api('report', {id: task.id})
-  const pieces = [JSON.stringify(head).slice(0, -1), ',"targets":[']
-  const targets = task.result.targets
-  for (const [target, row] of targets.entries()) {
-    if (!button.isConnected) return
-    button.textContent = `准备 ${target + 1} / ${targets.length}`
-    const data = row.details ? await api('report', {id: task.id, target}) : row
-    if (target) pieces.push(',')
-    pieces.push(new Blob([JSON.stringify(data)]))
-  }
-  if (!button.isConnected) return
-  const link = document.createElement('a')
-  link.download = `lol-audio-${task.result.action}-${task.id}.json`
-  link.href = URL.createObjectURL(new Blob([...pieces, ']}'], {type:'application/json'}))
-  link.click()
-  setTimeout(() => URL.revokeObjectURL(link.href), 30000)
-}
-
-function showReport(task, context) {
-  const result = task.result
-  const dialog = document.createElement('dialog')
-  dialog.className = 'batch-results'
-  dialog.innerHTML = `<form method="dialog"><div class="modal-hd"><b>${esc(task.label)}</b>
-    <button type="button" class="btn btn-sec btn-sm" data-download>导出完整 JSON</button><button aria-label="关闭">✕</button></div></form>
-    <div class="modal-body">
-      <div class="batch-error" role="alert" data-error></div>
-      <div>${resultInfo(result.totals)}</div>
-      ${result.error ? `<div class="batch-error">${esc(result.error)}</div>` : ''}
-      ${result.targets.map((row, index) => `<details class="info-card" data-target="${index}" ${row.error || result.targets.length === 1 ? 'open' : ''}>
-        <summary>${esc(row.target)} · ${statuses[row.status]} · ${row.positions ?? 0} 个位置</summary>
-        ${resultInfo(row)}
-        ${row.reason || row.error ? `<div class="batch-error">${esc(row.error || row.reason)}</div>` : ''}
-        ${row.export ? `<div class="batch-hint mono">${esc(row.export)}</div>` : ''}
-        <div class="batch-pages">${Object.entries(row.details || {}).map(([field, count]) =>
-          `<button class="fchip" data-section="${esc(field)}">${esc(sections[field] || field)} (${count})</button>`).join('')}</div>
-        <div data-page></div>
-      </details>`).join('')}
-    </div>`
-  dialog.onclick = async e => {
-    const button = e.target.closest('button')
-    if (!button || button.closest('form') && button.type !== 'button') return
-    if (button.hasAttribute('data-download')) {
-      button.disabled = true
-      const error = dialog.querySelector('[data-error]')
-      error.textContent = ''
-      try { await downloadReport(task, context.api, button) }
-      catch (err) { error.textContent = err.message }
-      finally {
-        button.textContent = '导出完整 JSON'
-        button.disabled = false
-      }
-      return
-    }
-    const section = button.dataset.section
-    if (!section) return
-    const box = button.closest('[data-target]')
-    const area = box.querySelector('[data-page]')
-    const page = Number(button.dataset.index || 0)
-    for (const chip of box.querySelectorAll('.fchip')) chip.classList.toggle('active', chip.dataset.section === section)
-    const loading = document.createElement('div')
-    loading.textContent = '读取中…'
-    area.replaceChildren(loading)
-    try {
-      const {pages, records} = await context.api('report', {id:task.id, target:Number(box.dataset.target), section, page})
-      if (!loading.isConnected) return
-      const step = (delta, text) => `<button class="btn btn-xs btn-sec" data-section="${esc(section)}" data-index="${page+delta}" ${page+delta < 0 || page+delta >= pages ? 'disabled' : ''}>${text}</button>`
-      area.innerHTML = `<div class="batch-pages">${step(-1, '上一页')}<span class="batch-hint">第 ${page+1} / ${pages} 页</span>${step(1, '下一页')}</div>
-        <div class="batch-records">${records.map(r => `<details><summary>${esc(recordTitle(r))}</summary><pre class="mono">${esc(JSON.stringify(r, null, 2))}</pre></details>`).join('')}</div>`
-    } catch (err) { loading.textContent = err.message }
-  }
-  document.body.append(dialog)
-  dialog.onclose = () => retire(dialog)
-  dialog.showModal()
-}
 
 function updateTask(next) {
   task = next
-  if (!view?.isConnected || !$('task')) return
+  if (!view?.isConnected) return
+  if (records) return records.update(task)
   syncButton()
-  if (!task) {
-    $('task').innerHTML = ''
-    return
+  if (active(task)) $('finished').hidden = true
+  renderProgress($('live'), task, showHistory, ctx.cancel)
+}
+
+// 批量页只短暂反馈完成状态，详情和重试统一留在任务记录。
+let finishTimer
+function batchFinished(message,open) {
+  const area = $('finished')
+  if (!area || records) return
+  clearTimeout(finishTimer)
+  area.textContent = message
+  if (open) {
+    const button = document.createElement('button')
+    button.textContent = '打开目录'
+    button.onclick = open
+    area.append(button)
   }
-  const result = task.result
-  const {phase, index, completed, target, total} = task.progress || {}
-  const dest = result?.output
-  const errors = task.error || result?.error || result?.targets?.find(r => r.error)?.error
-  const bar = phase === 'media' ? completed : (index || 1) - (phase === 'done' ? 0 : 1)
-  $('task').innerHTML = `<div class="info-card">
-    <div class="hero-row"><b>${esc(task.label)}</b><span class="badge ${task.status === 'ok' ? 'b-ok' : task.status === 'failed' ? 'b-err' : 'b-warn'}">${statuses[task.status]}</span></div>
-    ${busy() ? `<progress ${total ? `value="${bar}" max="${total}"` : ''}></progress>
-      <div class="batch-hint">${esc(target || '准备任务')} ${total ? (phase === 'media' ? `· 媒体 ${completed}/${total}` : `· 来源 ${index}/${total}`) : ''}</div>` : ''}
-    ${errors ? `<div class="batch-error">${esc(errors)}</div>` : ''}
-    ${result?.totals ? resultInfo(result.totals) : ''}
-    <div class="batch-line">
-      ${task.status === 'running' ? '<button class="btn btn-sec btn-xs" data-b="cancel">取消任务</button>' : ''}
-      ${result?.targets?.length ? '<button class="btn btn-sec btn-xs" data-b="results">逐项结果</button>' : ''}
-      ${dest ? '<button class="btn btn-sec btn-xs" data-b="open">打开目录</button>' : ''}
-      ${task.retryable ? `<button class="btn btn-sec btn-xs" data-b="retry-failed">仅重试失败项（${task.retryable.targets} 个来源${task.retryable.files ? ' · ' + task.retryable.files + (result.action === 'archive' ? ' 条原件' : ' 个文件') : ''}）</button>` : ''}
-      ${['partial', 'failed', 'cancelled'].includes(task.status) ? '<button class="btn btn-sec btn-xs" data-b="retry">按原范围重试</button>' : ''}
-    </div>
-  </div>`
+  area.hidden = false
+  finishTimer = setTimeout(()=>area.hidden=true,5500)
+}
+
+function showHistory() {
+  if (!view?.isConnected || records) return
+  records = mountHistory(view,ctx,closeHistory)
+  $('history-link').setAttribute('aria-current','page')
+  $('finished')?.setAttribute('hidden','')
+  updateTask(ctx.task)
+}
+
+function refreshHistory() {
+  records?.refresh()
+}
+
+function closeHistory() {
+  if (!records) return
+  records.destroy()
+  records = null
+  $('history-link').removeAttribute('aria-current')
+  if (ctx.source) {
+    updateTask(ctx.task)
+    $('history-link').focus({preventScroll:true})
+  }
 }
 
 async function startTask() {
@@ -797,7 +736,11 @@ async function startTask() {
   const scope = ctx.source.scope
   const groups = range.selected
   const payload = {
-    kind: 'batch', scope, targets: groups.flatMap(item => item.targets), ...filters()
+    kind: 'batch', scope, builds:ctx.source.builds, ...filters(),
+    targets: groups.flatMap(({group, targets}) => targets.map(target => ({
+      ...target, object:group[0].id, name:group[0].name,
+      mode:group.length > 1 ? (target.id === group[0].id ? '普通' : '经典') : ''
+    })))
   }
   payload.lobby &&= hasHero()
   payload.unique_only &&= hasHero()
@@ -805,10 +748,9 @@ async function startTask() {
     payload.output = state.output.trim()
     payload.format = state.format
     payload.sample_format = state.sample_format
-    payload.group_type = !!state.group_type
-    payload.group_event = !!state.group_event
-    payload.separate = payload.group_event || (state.separate && hasHero())
-    payload.organized = payload.output === ctx.settings.output
+    payload.save_as = state.saveAs
+    Object.assign(payload, organizedOptions(!state.saveAs || state.organized, state.saveAs && state.includeVersion, state))
+    payload.separate = payload.group_event || (payload.organized && state.separate && hasHero())
     payload.hardlink = !!state.hardlink && state.format !== 'wav'
     if (!payload.output) throw new Error('请选择导出目录')
   }
@@ -818,18 +760,21 @@ async function startTask() {
   payload.label = `${actions[mode]} · ${count} 个对象${payload.format ? ' · ' + formats[payload.format] : ''}`
   const owner = state
   if (!await confirmTask(payload, groups) || state !== owner) return
-  const created = await ctx.start(payload)
+  await ctx.start(payload)
   if (mode === 'export') {
     owner.output = ctx.settings.output
-    renderDelivery()
+    owner.saveAs = owner.organized = owner.includeVersion = false
+    if (view.isConnected && state === owner) renderDelivery()
   }
-  updateTask(created)
+  if (view.isConnected) updateTask(ctx.task)
 }
 
 async function handleClick(event) {
   const btn = event.target.closest('[data-b]')
   if (!btn) return
   const {b, value} = btn.dataset
+  if (b === 'history') return showHistory()
+  if (records) closeHistory()
   const {selected} = state
   if (b === 'preset') {
     selected.clear()
@@ -875,6 +820,7 @@ async function handleClick(event) {
     updateTask(task)
   } else if (b === 'default-output') {
     state.output = ctx.settings.output
+    state.saveAs = state.organized = state.includeVersion = false
     renderDelivery()
     updateTask(task)
   } else if (b === 'output') {
@@ -882,16 +828,11 @@ async function handleClick(event) {
     const path = await ctx.pick('directory')
     if (path && owner === view) {
       state[b] = path
+      state.saveAs = true
       renderDelivery()
       updateTask(task)
     }
   } else if (b === 'start') await startTask()
-  else if (b === 'cancel') await ctx.cancel()
-  else if (b === 'retry') await ctx.retry()
-  else if (b === 'retry-failed') await ctx.retryFailed()
-  else if (b === 'open') await ctx.openFolder(task.result.folder || task.result.output)
-  else if (b === 'results') showReport(task, ctx)
 }
 
-
-export {mountBatch, updateTask, resultInfo, addTarget, showReport}
+export {mountBatch, updateTask, showHistory, refreshHistory, batchFinished}

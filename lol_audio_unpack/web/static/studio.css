@@ -49,26 +49,13 @@ body.theme-light.has-art-color:has(#find:not([hidden], .show-favorites)) {
 #find {
   /* 只约束当前可用空间，不改写用户拖动后保存的栏宽。 */
   --panel-width: min(var(--right, clamp(278px, 22vw, 300px)), 100vw - 634px);
-  --panel-space: var(--panel-width);
-  --rail-width: min(var(--left, clamp(210px, 18vw, 252px)), 100vw - var(--panel-space) - 430px);
-  grid-template-columns: var(--rail-width) minmax(0, 1fr) var(--panel-space);
-}
-.collapsed #find {
-  --panel-space: 0px;
+  --rail-width: min(var(--left, clamp(210px, 18vw, 252px)), 100vw - var(--panel-width) - 430px);
+  grid-template-columns: var(--rail-width) minmax(0, 1fr) var(--panel-width);
 }
 #find.show-favorites {
-  grid-template-columns: minmax(0,1fr) var(--panel-space);
+  grid-template-columns: minmax(0,1fr) var(--panel-width);
 }
-/* 收起时只移动整栏，避免波形与参数随动画逐帧换行。 */
-#inspector {
-  width: var(--panel-width);
-}
-.collapsed #inspector {
-  visibility: hidden;
-  opacity: 0;
-  pointer-events: none;
-}
-.collapsed #resize-right {
+body:has(#find[hidden]) #restore-layout {
   display: none;
 }
 #find .col-mid {
@@ -95,8 +82,6 @@ body.theme-light.has-art-color:has(#find:not([hidden], .show-favorites)) {
   right: -3px;
 }
 #appearance,
-.theme-switch,
-.theme-switch button,
 .toolbar-icon,
 .event-head,
 .sound-row,
@@ -118,31 +103,6 @@ body.theme-light.has-art-color:has(#find:not([hidden], .show-favorites)) {
 .toolbar-icon[aria-pressed='true'] {
   background: var(--surface-2);
   color: var(--primary);
-}
-.theme-switch {
-  padding: 3px;
-  background: var(--surface-2);
-  border-radius: 8px;
-}
-.theme-switch button {
-  padding: 4px 10px;
-  font-size: 12px;
-  font-weight: 600;
-  gap: 5px;
-  position: relative;
-  isolation: isolate;
-  color: var(--text-2);
-}
-.theme-switch button[aria-pressed='true'] {
-  color: var(--primary);
-}
-.theme-choice {
-  position: absolute;
-  inset: 0;
-  background: var(--surface);
-  border-radius: 6px;
-  z-index: -1;
-  box-shadow: 0 1px 4px #0d235426;
 }
 .topbar {
   background: var(--bg-main);
@@ -185,8 +145,6 @@ body:not(.theme-light)
     .input,
     .seg,
     .seg button,
-    .theme-switch,
-    .theme-choice,
     .skin-inline-btn,
     .fchip,
     .badge,
@@ -195,7 +153,7 @@ body:not(.theme-light)
   ) {
   border-radius: 2px;
 }
-body:not(.theme-light) :is(.theme-choice, .seg:not(.has-choice) button.active) {
+body:not(.theme-light) .seg:not(.has-choice) button.active {
   box-shadow: inset 0 0 0 1px #947644;
   background: linear-gradient(#322c20, #112232);
   color: var(--primary);
@@ -241,7 +199,7 @@ body:not(.theme-light) .mid-hero-hd {
   font-size: 16px;
 }
 #hero .skin-inline-btn {
-  max-width: clamp(118px, 12vw, 200px);
+  max-width: clamp(150px, 12vw, 200px);
 }
 #warning {
   margin: 4px 12px;
@@ -258,9 +216,6 @@ body:not(.theme-light) .mid-hero-hd {
   padding: 0 3px 0 10px;
   border-left: 1px solid var(--border);
   font-size: 12px;
-}
-#result-summary [data-action='all-music'] {
-  color: var(--primary);
 }
 .selection-tools {
   display: flex;
@@ -554,13 +509,9 @@ body:not(.theme-light) #cover {
   .topbar {
     padding-inline: 9px;
   }
-  .theme-switch button {
-    padding-inline: 6px;
-  }
 }
 @media (max-width: 1030px) {
-  #source-label,
-  #task {
+  #source-label {
     max-width: 95px;
   }
   .topbar .brand {
@@ -590,7 +541,9 @@ body:not(.theme-light) #cover {
   .topbar .tb-group { gap: 4px; min-width: 0; }
   .topbar .seg button, #find .mid-hero-hd .seg button { padding-inline: 6px; }
   .topbar .src-btn { padding-inline: 6px; min-width: 0; }
-  #source-label, #task { max-width: 11vw; }
+  #source-label { display: none; }
+  #source::after { content: '来源'; order: -1; }
+  #source .dot { display: none; }
   #roster { padding-inline: 4px; }
   #roster .roster-item { padding-inline: 5px; gap: 0; }
   #roster .roster-main { gap: 6px; }
@@ -613,14 +566,43 @@ body:not(.theme-light) #cover {
   .batch .mid-hero-hd .btn-xs, #batch-tabs .fchip { padding-inline: 4px; }
 }
 @media (max-width: 679px) {
-  #find { position: relative; --panel-space: 0px; --panel-width: min(278px, 100%); }
-  #find #inspector {
-    position: absolute;
-    inset: 0 0 0 auto;
-    z-index: 42;
-    box-shadow: var(--shadow);
+  /* 同一个播放器移到下方，清单和导出按钮常驻。切换窗宽不重建音轨。 */
+  #find {
+    grid-template-columns: var(--rail-width) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) min(182px, 30vh);
+  }
+  #find.show-favorites { grid-template-columns: minmax(0, 1fr); }
+  #inspector {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(146px, 32vw, 200px);
+    grid-template-rows: auto minmax(0, 1fr);
+    border-top: 1px solid var(--border);
+  }
+  #inspector .right-scroll {
+    grid-column: 1;
+    grid-row: 1 / -1;
+  }
+  #inspector #cover { display: none; }
+  #inspector .right-hd {
+    grid-column: 2;
+    height: auto;
+    padding: 8px 10px;
+    flex-wrap: wrap;
+    gap: 2px;
     border-left: 1px solid var(--border);
   }
+  #actions {
+    grid-column: 2;
+    justify-content: safe center;
+    overflow-y: auto;
+    border: 0;
+    border-left: 1px solid var(--border);
+  }
+  #actions .btn { flex-shrink: 0; }
+  #inspector .big-wave-wrap { height: 36px; margin-top: 5px; }
+  #inspector .transport { margin: 3px 0; }
   .topbar .tb-group:last-child { flex-wrap: wrap; }
   .tri-layout.batch { grid-template-columns: 145px minmax(170px, 1fr) 264px; overflow-x: auto; }
 }

@@ -1,6 +1,7 @@
 """按来源凭据短暂复用查询结果及探测用原件。不持有打开的文件或解码流。"""
 
 from collections import OrderedDict
+from dataclasses import dataclass
 from threading import Lock
 
 
@@ -40,12 +41,22 @@ class Recent:
                 self.size -= self.weight(self.values.pop(key))
 
 
+@dataclass(frozen=True, slots=True)
+class EventLinks:
+    """保留原始声明、同号候选数与本次范围，不持有目录中的音频读取回调。"""
+
+    rows: tuple
+    multiple: dict
+    context: dict
+
+    def weight(self):
+        return len(self.multiple) + sum(1 + len(ids) for _, ids in self.rows)
+
+
 directories = Recent(48, bytes_limit=32 * 1024 * 1024)
 # 区间按媒体位置数限制，事件按声明和关联的媒体数限制。只保留纯数据。
 positions = Recent(24, bytes_limit=65536)
-relations = Recent(
-    12, bytes_limit=65536, weight=lambda rows: sum(1 + len(ids) for _, ids in rows)
-)
+relations = Recent(12, bytes_limit=65536, weight=EventLinks.weight)
 parameters = Recent(8192)
 probes = Recent(128, bytes_limit=24 * 1024 * 1024, weight=lambda entry: len(entry[0]))
 

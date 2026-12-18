@@ -5,6 +5,8 @@ import { openTrackMenu } from './TrackMenu.tsx';
 import { $, api, avatar, esc, modal, observePortraits, toast } from './common.js';
 import { chooseSkin, chooseFamily } from './skins.js';
 import { readFamily } from './family-view.js';
+import { loadLobby } from './lobby-sounds.js';
+import { available, choice, selectedTrack, selectionGroups, syncFamilyChoices } from './sound-selection.js';
 import { initials } from './initials.js';
 import { entryMatcher } from './hero-search.js';
 import { basename, types, orderEvents, groups, attachEvents, describeEvent, size } from './catalog.js';
@@ -275,17 +277,15 @@ async function locate() {
 }
 
 function hero() {
-  const {entry,skins,numbers,lobby,selection,classic} = model;
+  const {entry,skins,numbers,selection,classic} = model;
   const skin = skins.find(s=>s.skin===numbers[0]);
   const text = numbers.length>1 ? (!selection && numbers.length===skins.length?'全部皮肤':'已选 '+numbers.length+' 款') :
       skin ? skin.skin+' · '+(skin.skin===0?'原皮肤':skin.name) : '';
   const mode = !selection ? '' : model.mixed ? '普通 + 经典' : selection.has(entry.id) ? '普通' : '经典';
   $('hero').innerHTML = `${avatar(entry,36)}<div class="object-title"><b>${esc(entry.name)}</b>
     <small>${esc(entrySubtitle(entry))}</small></div>
-    ${(skin || classic) && !lobby ? `<button class="skin-inline-btn" id="skin" data-tip="选择皮肤">
-      <span>${esc(text || '选择皮肤')}</span><small>${mode || (classic ? '含经典' : '('+skins.length+')')} ▾</small></button>` : entry.group==='champion' && !lobby && model.busy?'<span class="skin-loading"></span>':''}
-    ${entry.group==='champion' ? `<button class="fchip ${lobby?'active':''}" id="lobby">${lobby?'返回对局':'大厅音频'}</button>` : ''}
-    ${['champion','map'].includes(entry.group) && !lobby ? '<button class="btn btn-ghost btn-xs" id="to-batch" data-tip="加入整个对象及所选皮肤，包含共享声音。仅导出当前列表请用「全选筛选结果」。">＋ 批量</button>' : ''}`;
+    ${skin || classic ? `<button class="skin-inline-btn" id="skin" data-tip="选择皮肤">
+      <span>${esc(text || '选择皮肤')}</span><small>${mode || (classic ? '含经典' : '('+skins.length+')')} ▾</small></button>` : entry.group==='champion' && model.busy?'<span class="skin-loading"></span>':''}`;
   if ($('skin')) $('skin').onclick = () => {
     const apply = ids=>enter(entry,ids,true);
     if (!classic) return chooseSkin(model,apply);
@@ -294,12 +294,6 @@ function hero() {
         if (err.name!=='AbortError') toast(err.message);
       });
   };
-  if ($('lobby')) $('lobby').onclick = () => enter(entry,selection || numbers,false,'',!lobby);
-  if ($('to-batch')) {
-    $('to-batch').disabled = entry.group==='champion' && !numbers.length;
-    $('to-batch').onclick = () => selection ? ctx.batch(selection) :
-      ctx.batch(entry.id,entry.group==='map'?null:numbers);
-  }
   observePortraits();
 }
 
@@ -318,13 +312,20 @@ function showObjectCover({scope, lobby, numbers, signal, stamp}) {
   return showCover(scope?.champion && !lobby && numbers.length === 1 ? scope : null, signal, stamp);
 }
 
+function showCurrentCover() {
+  if (!$('favorites').hidden) return;
+  const track = selected?.t;
+  if (!track?.version) return showObjectCover(model);
+  showObjectCover({scope:track.scope,lobby:track.lobby,numbers:track.scope.skin_ids || [],signal:model.signal,stamp:track.stamp});
+}
+
 async function checkSource() {
   const m = model;
   if (m.busy || reload.disabled) return;
   reload.disabled=true;
   reload.classList.add('checking');
   try {
-    if (!m.mixed && m.stamp && !m.warning) {
+    if (!m.mixed && m.stamp && !m.warning && !m.lobbyWarning) {
       const {stamp} = await api('media',{...m.scope,known_stamp:m.stamp},m.signal);
       if (m.signal.aborted) return;
       if (stamp===m.stamp) {
@@ -332,7 +333,7 @@ async function checkSource() {
         return;
       }
     }
-    await enter(m.entry,m.selection || m.numbers,true,'',m.lobby,true);
+    await enter(m.entry,m.selection || m.numbers,true,'',true);
   } catch (err) {
     if (!m.signal.aborted) toast(err.message);
   } finally {
@@ -370,7 +371,7 @@ function startTransition(current,initial) {
   };
 }
 
-async function enter(entry, number, keep=false, mediaId='', lobby=false, reloading=false) {
+async function enter(entry, number, keep=false, mediaId='', reloading=false) {
   const initial=!$('results').childElementCount;
   controller?.abort();
   controller = new AbortController();
@@ -379,11 +380,11 @@ async function enter(entry, number, keep=false, mediaId='', lobby=false, reloadi
   const classic = entry.group==='champion' && entries.find(e=>e.prime_alias===entry.id);
   const selection = number instanceof Map ? number : null;
   const current = {entry,scope,classic,selection,skins:[],numbers:[],tracks:[],events:[],abilities:{},group:'',tag:'',type:'ALL',
-    lobby, chosen, raw:'', subject:'', hideShared:false, division:'', onlyChosen:false,
+    lobbyTracks:[], raw:'', subject:'', hideShared:false, division:'',
     signal, parameters:watchParameters(signal),
-    view:lobby?'lobby':'events',q:'',busy:true,showEmpty:false};
+    view:'events',q:'',busy:true,showEmpty:false};
   if (keep) for (const key of ['group','tag','type','view','q','showEmpty']) current[key] = model[key];
-  if (reloading) for (const key of ['raw','subject','division','onlyChosen']) current[key]=model[key];
+  if (reloading) for (const key of ['raw','subject','division','showFragments']) current[key]=model[key];
   if (mediaId) Object.assign(current,{view:'media',q:mediaId});
   if (selection) {
     if (!selection.has(entry.id)) scope.champion=classic.id;
@@ -401,16 +402,15 @@ async function enter(entry, number, keep=false, mediaId='', lobby=false, reloadi
   if (entry.events) showHints = entry.hint;
   category = section(entry);
   roster();
-  const key=scope.champion && number===undefined && !lobby && !mediaId ? entry.id : null;
+  const key=scope.champion && number===undefined && !mediaId ? entry.id : null;
   const cached=key && recentSources.get(key);
   function present() {
     recentEntries();
     $('search').value = current.q;
-    $('search').placeholder = lobby ? '搜选用、禁用或选人音效' : entry.group==='item' ?
+    $('search').placeholder = entry.group==='item' ?
       '搜装备名称、装备 ID、事件或媒体 ID' : scope.champion?'搜技能、动作、关联对象或媒体 ID':'搜分类、事件或媒体 ID';
     hero();
     refresh();
-    if ($('favorites').hidden) showObjectCover(current);
     finishTransition();
     reload.disabled=current.busy;
   }
@@ -418,9 +418,11 @@ async function enter(entry, number, keep=false, mediaId='', lobby=false, reloadi
     await new Promise(resolve=>setTimeout(resolve,55));
     if (signal.aborted) return;
   }
+  let lobbyReady;
   try {
-    if (!lobby && selection?.size===2) {
-      await readFamily(current,classic,ctx.source.label);
+    if (selection?.size===2) {
+      lobbyReady = loadLobby(current,ctx.source);
+      await Promise.all([readFamily(current,classic,ctx.source.label), lobbyReady]);
       if (signal.aborted) return;
       current.busy = false;
       present();
@@ -431,6 +433,8 @@ async function enter(entry, number, keep=false, mediaId='', lobby=false, reloadi
       if (signal.aborted) return;
       if (probe.stamp===cached.stamp) {
         Object.assign(current,cached,{busy:false,hideShared:cached.ordinary && cached.tracks.some(t=>!t.ordinary)});
+        await loadLobby(current,ctx.source);
+        if (signal.aborted) return;
         for (const t of current.tracks) if (t.info?.error) delete t.info;
         if (!current.events.some(e=>e.tracks.length)) current.view='media';
         rememberSource(key,current);
@@ -451,29 +455,29 @@ async function enter(entry, number, keep=false, mediaId='', lobby=false, reloadi
         throw new Error('当前版本皮肤名单已变化，请重新选择');
       }
       if (!current.numbers.length && info.skins.length) {
-        current.numbers = [info.skins[0].skin];
+        current.numbers = [info.skins.some(s=>s.skin===0) ? 0 : info.skins[0].skin];
       }
-      if (lobby) Object.assign(scope,{lobby:true,category:'Lobby'});
-      else if (current.numbers.length) scope.skin_ids = current.numbers;
+      if (current.numbers.length) scope.skin_ids = current.numbers;
+      lobbyReady = loadLobby(current,ctx.source);
     }
-    const withEvents = current.view==='events' && !lobby && entry.group!=='item';
+    const withEvents = current.view==='events' && entry.group!=='item';
     const {stamp, tracks, warnings, origin, events:readyEvents} = await api('media',{...scope,with_events:withEvents},signal);
     if (signal.aborted) return;
     const skin = current.skins.find(s=>s.skin===current.numbers[0]);
-    const variant=lobby?'大厅':current.numbers.length>1?'多款皮肤':skin?.skin===0?'原皮肤':skin?.name;
+    const variant=current.numbers.length>1?'多款皮肤':skin?.skin===0?'原皮肤':skin?.name;
     const object = classic && scope.champion===classic.id ? classic.name : entry.name;
     const owner=variant?.includes(object)?variant:[object,variant].filter(Boolean).join(' · ');
-    const context = [ctx.source.label,entry.hint?entry.title:object,lobby?'大厅':scope.skin_ids?'皮肤 '+summary(scope.skin_ids):''].filter(Boolean).join(' · ');
+    const context = [ctx.source.label,entry.hint?entry.title:object,scope.skin_ids?'皮肤 '+summary(scope.skin_ids):''].filter(Boolean).join(' · ');
     current.stamp = stamp;
     if (previousSharing?.stamp===stamp) current.sharing = previousSharing.data;
     const skinId = current.numbers[0];
-    if (skinId && !lobby && !current.sharing) {
+    if (skinId && !current.sharing) {
       try { current.sharing = await api('skin-sharing',scope,signal); }
       catch { if (signal.aborted) return; }
       if (signal.aborted) return;
     }
-    const singleSkin = current.numbers.length===1 && !lobby;
-    const classicScope = !lobby && (entry.special || (classic && scope.champion===classic.id));
+    const singleSkin = current.numbers.length===1;
+    const classicScope = entry.special || (classic && scope.champion===classic.id);
     const overlap = !classicScope && singleSkin && current.sharing?.overlap?.[skinId];
     const known = singleSkin && skinId && current.sharing?.independent?.[skinId];
     current.noIndependent = Array.isArray(known) && !known.length;
@@ -481,9 +485,9 @@ async function enter(entry, number, keep=false, mediaId='', lobby=false, reloadi
       current.inherited = true;
       if (overlap) current.parentEvents = new Set(overlap.events.map(e=>JSON.stringify(e)));
     }
-    current.tracks = tracks.filter(t=>!lobby || t.lobby).map(t=>({...t, base:!classicScope && t.base, origin:t.origin ?? origin, context,owner,scope,stamp,events:[],
+    current.tracks = tracks.map(t=>({...t, base:!classicScope && t.base, origin:t.origin ?? origin, context,object,owner,scope,stamp,events:[],
       partial:!!overlap, inherited:current.inherited && (!overlap || overlap.paths.some(p=>t.source.endsWith('/'+p))),
-      skins:t.lobby?undefined:t.skins?.filter(n=>current.numbers.includes(n)),
+      skins:t.skins?.filter(n=>current.numbers.includes(n)),
       key:JSON.stringify([scope,stamp,t.id,t.source])}));
     current.warning = warnings?.length ? warnings[0] : '';
     current.ordinary = current.tracks.some(t=>t.ordinary);
@@ -491,53 +495,54 @@ async function enter(entry, number, keep=false, mediaId='', lobby=false, reloadi
     current.hideShared = !selection && !mediaId && !current.noIndependent &&
       (!current.ordinary || current.tracks.some(t=>!t.ordinary)) && (current.ordinary || !!current.inherited ||
       (current.hasBase && !current.numbers.includes(0) && ctx.settings.hide_base!==false));
-    if (!lobby) {
-      if (entry.group==='item' && (equipment?.stamp!==stamp || !entry.events)) {
-        try { await loadItems(current,signal); }
-        catch (err) { if (signal.aborted) return; current.warning = err.message; }
-      }
-      if (signal.aborted) return;
-      const item = entry.events && entries.find(e=>e.id===entry.id);
-      if (entry.events && (!item || equipment?.stamp!==stamp)) throw new Error('当前来源无法确认此装备，请重新选择');
-      if (!entry.events && current.view==='media' && current.tracks.length) present();
-      const links = readyEvents ? {stamp,events:readyEvents} : await api('relations',scope,signal);
-      if (signal.aborted) return;
-      if (links.stamp !== stamp) throw new Error('来源在查询期间发生变化，请刷新');
-      if (links.warnings?.length) current.warning ||= links.warnings[0];
-      if (entry.events) {
-        const matched = new Set(item.events);
-        if (entry.hint) current.warning ||= '仅按编号前缀列出声音，可能含历史版本事件。请核对原名后再导出。';
-        const events = links.events.filter(e=>matched.has(e.name));
-        attachEvents(current,events);
-        current.tracks = current.tracks.filter(t=>t.events.length);
-      } else attachEvents(current,links.events);
-      if (entry.group==='item' && equipment?.stamp===stamp) {
-        const names = new Map();
-        for (const item of equipment.items) for (const event of item.events) names.set(event,item);
-        for (const e of current.events) {
-          if (entry.hint) {
-            e.label = '编号线索 '+entry.number;
-            e.words += ' '+[entry.name,entry.english].join(' ').toLowerCase();
-            continue;
-          }
-          const item = names.get(e.name);
-          if (!item) continue;
-          e.label = item.name;
-          e.words += ' '+[item.name,item.english,item.id].join(' ').toLowerCase();
-        }
-      }
-      if (current.numbers.length>1) {
-        for (const e of current.events) if (e.skins) e.skins = e.skins.filter(n=>current.numbers.includes(n));
-      }
-      if (!current.events.some(e=>e.tracks.length)) current.view = 'media';
+    await lobbyReady;
+    if (signal.aborted) return;
+    if (entry.group==='item' && (equipment?.stamp!==stamp || !entry.events)) {
+      try { await loadItems(current,signal); }
+      catch (err) { if (signal.aborted) return; current.warning = err.message; }
     }
-    if (!current.tracks.some(t=>t.type===current.type)) current.type='ALL';
+    if (signal.aborted) return;
+    const item = entry.events && entries.find(e=>e.id===entry.id);
+    if (entry.events && (!item || equipment?.stamp!==stamp)) throw new Error('当前来源无法确认此装备，请重新选择');
+    if (!entry.events && current.view==='media' && current.tracks.length) present();
+    const links = readyEvents ? {stamp,events:readyEvents} : await api('relations',scope,signal);
+    if (signal.aborted) return;
+    if (links.stamp !== stamp) throw new Error('来源在查询期间发生变化，请刷新');
+    if (links.warnings?.length) current.warning ||= links.warnings[0];
+    if (entry.events) {
+      const matched = new Set(item.events);
+      if (entry.hint) current.warning ||= '仅按编号前缀列出声音，可能含历史版本事件。请核对原名后再导出。';
+      const events = links.events.filter(e=>matched.has(e.name));
+      attachEvents(current,events);
+      current.tracks = current.tracks.filter(t=>t.events.length);
+    } else attachEvents(current,links.events);
+    if (entry.group==='item' && equipment?.stamp===stamp) {
+      const names = new Map();
+      for (const item of equipment.items) for (const event of item.events) names.set(event,item);
+      for (const e of current.events) {
+        if (entry.hint) {
+          e.label = '编号线索 '+entry.number;
+          e.words += ' '+[entry.name,entry.english].join(' ').toLowerCase();
+          continue;
+        }
+        const item = names.get(e.name);
+        if (!item) continue;
+        e.label = item.name;
+        e.words += ' '+[item.name,item.english,item.id].join(' ').toLowerCase();
+      }
+    }
+    if (current.numbers.length>1) {
+      for (const e of current.events) if (e.skins) e.skins = e.skins.filter(n=>current.numbers.includes(n));
+    }
+    if (!current.events.some(e=>e.tracks.length)) current.view = 'media';
+    if (![current.tracks,current.lobbyTracks].some(rows=>rows.some(t=>t.type===current.type))) current.type='ALL';
   } catch (err) {
     if (signal.aborted) return;
     current.warning = err.message;
     if (entry.events) current.tracks = [];
     if (current.tracks.length) current.view = 'media';
   }
+  await lobbyReady;
   if (signal.aborted) return;
   current.busy = false;
   rememberSource(key,current);
@@ -550,56 +555,60 @@ async function enter(entry, number, keep=false, mediaId='', lobby=false, reloadi
   } else present();
 }
 
-// 原始分类按事件过滤，会漏掉没有事件映射的音乐。预览数量与点击后的媒体范围保持一致。
-const musicView = {view:'media', type:'MUS', raw:''};
-
-function refresh() {
+function refresh({restore,offset=0}={}) {
   const m = model;
   const before = m.filters;
-  const present = Object.entries(types).filter(([k]) => k === 'ALL' || m.tracks.some(t=>t.type===k));
-  updateSegments($('views'),m.lobby ? [] : Object.entries(names),m.view,'view');
-  $('views').hidden = m.lobby;
-  $('types').hidden = present.length < 3;
-  updateSegments($('types'),present,m.type,'type');
   const previous = selected;
+  const review = !!m.review;
+  document.querySelector('#find .mid-hero-hd').hidden = review;
+  if (review) {
+    list = selectionGroups(chosen);
+  } else {
+    if (m.mixed) syncFamilyChoices(m.tracks, chosen);
+    const present = Object.entries(types).filter(([k]) => k === 'ALL' || m.tracks.some(t=>t.type===k) || m.lobbyTracks.some(t=>t.type===k));
+    updateSegments($('views'),Object.entries(names),m.view,'view');
+    $('types').hidden = present.length < 3 && !present.some(([k])=>k==='MUS');
+    updateSegments($('types'),present,m.type,'type');
+    list = m.busy && m.view==='events' ? [] : renderFilters($('filters'),m,refresh,ctx);
+    if (m.view === 'events') orderEvents(list);
+  }
   rows = [];
-  list = m.busy && m.view==='events' ? [] : renderFilters($('filters'),m,refresh,ctx);
-  if (m.view === 'events') orderEvents(list);
   for (const group of list) {
     group.start = rows.length;
     for (const t of group.list) rows.push({t,e:group.e,index:rows.length});
   }
-  selected = rows.find(row => row.t.key === previous?.t.key && row.e===previous.e) ||
-    rows.find(row => row.t.key === previous?.t.key) ||
-    (previous && !favoriteFocus && (audio?.playing || audio?.loading || audio?.progress) ? {...previous,index:-1} : rows.find(row=>!row.t.issue));
-  const count = new Set(rows.map(r=>r.t.choice ?? r.t.key)).size;
-  const hidden = m.hideShared ? new Set(groups({...m, hideShared:false}).flatMap(g=>g.list)).size - count : 0;
-  const available = new Map();
-  for (const row of rows) {
-    const key = row.t.choice ?? row.t.key;
-    if (!row.t.issue && !available.has(key)) available.set(key,row);
+  const target = restore && !restore.changed ? restore.selected : previous;
+  const keep = target && !favoriteFocus && (restore?.changed || audio?.playing || audio?.loading || audio?.progress);
+  selected = target && (rows.find(row => row.t.key===target.t.key && row.e===target.e) ||
+    rows.find(row => row.t.key===target.t.key));
+  if (!selected) {
+    // 同一位置可以从单皮肤与多皮肤进入。保留已打开的试听流，定位到另一范围内的同一条。
+    const alias = target?.t.position && rows.find(row=>row.t.position===target.t.position);
+    selected = keep ? {...target,index:alias?.index ?? -1} : alias || rows.find(row=>!row.t.issue);
   }
-  m.available = [...available.values()];
-  $('warning').hidden=!m.warning;
-  $('warning').textContent=m.warning||'';
-  const music = m.type==='MUS' || (m.type==='ALL' && (m.group==='音乐' || /_MUS$/i.test(m.raw)));
-  const musicCount = music && !m.busy && !m.q.trim() && (m.view==='events' || m.raw)
-    ? groups({...m,...musicView}).reduce((n,g)=>n+g.list.length,0) : 0;
-  $('result-summary').innerHTML = (m.view==='events'?list.length+' 个事件 · ':'')+
-    count+(m.mixed?' 份音频':' 个媒体位置')+(hidden?' · 已隐藏 '+hidden+' 条共享':'')+
-    (musicCount>count?` <button class="btn btn-ghost btn-xs" data-action="all-music">查看全部 ${musicCount} ${m.mixed?'份音乐':'个音乐位置'} ›</button>`:'')+
-    (m.busy?'<span id="media-loading" aria-label="正在关联事件"></span>':'');
+  m.available = available(rows);
+  const count = new Set(rows.map(r=>choice(r.t))).size;
+  const hidden = !review && m.hideShared
+    ? Math.max(0,new Set(groups({...m, hideShared:false}).flatMap(g=>g.list.map(choice))).size - count)
+    : 0;
+  const events = list.filter(g=>g.e).length;
+  $('result-summary').innerHTML = review
+    ? `<b>已选清单 · ${chosen.size} 条</b>`
+    : (events?events+' 个事件 · ':'')+count+(m.mixed?' 份音频':' 个媒体位置')+
+      (hidden?' · 已隐藏 '+hidden+' 条共享':'')+
+      (m.busy?'<span id="media-loading" aria-label="正在关联事件"></span>':'');
+  m.offset = offset;
   renderSelection();
   m.parameters.reset();
   m.empty = {
-    message: m.busy ? '' :
+    message: review ? '清单已空。可以撤销选择或返回查找。' : m.busy ? '' :
       m.view==='events' && !m.events.length ? '没有可用事件关系，请切换到按媒体浏览。' :
       hidden ? (m.noIndependent ? '这款皮肤没有独立音频。' : '当前匹配的声音均为共用音频。') :
       '当前筛选没有命中，换个关键词或清除筛选。',
     reveal: !m.busy && hidden>0
   };
   drawResults();
-  m.filters = JSON.stringify([m.view,m.type,m.group,m.tag,m.subject,m.raw,m.division,m.hideShared,m.showEmpty,m.onlyChosen]);
+  m.filters = JSON.stringify([m.view,m.type,m.group,m.tag,m.subject,m.raw,m.division,m.hideShared,m.showEmpty,review,m.showFragments]);
   if (before && before !== m.filters) {
     revealChange($('results'));
     revealChange($('filters'));
@@ -616,8 +625,8 @@ function refresh() {
 function drawResults() {
   if (!model?.empty) return;
   renderResults({
-    list,rows,selected,chosen,playing:audio?.playing && !favoriteFocus ? audio.key : null,
-    multi:model.numbers.length>1,hideBase:model.hasBase,dense:ctx.settings.dense,
+    list,rows,offset:model.offset,review:!!model.review,selected,chosen,playing:audio?.playing && !favoriteFocus ? audio.key : null,
+    multi:!model.review && model.numbers.length>1,hideBase:!model.review && model.hasBase,dense:ctx.settings.dense,
     parameters:model.parameters,label:trackTitle,eventLabel:chosenLabel,isFavorite,
   },model.empty);
 }
@@ -626,16 +635,17 @@ window.addEventListener('density',drawResults);
 
 function trackTitle(row, index) {
   const {t,e} = row;
-  if (t.lobby) return t.title;
+  if (t.title) return t.title;
   const group = e?.label || e?.category || basename(t.source).replace(/_audio\w*\.(bnk|wpk)$/i,'');
   return group + (e ? ' · '+types[t.type]+' #'+(index+1) : ' · '+t.id);
 }
 
 function favoriteTrack(row) {
   const {t,e}=row;
+  if (t.preferred || t.version) return t;
   const event=e || t.events?.[0];
   return {...t, title:trackTitle(row,e ? e.tracks.indexOf(t) : 0),
-    version:ctx.source.label, object:model.classic && t.scope.champion===model.classic.id ? model.classic.name : model.entry.name, preferred:event?.name,
+    version:ctx.source.label, object:t.object || (model.classic && t.scope.champion===model.classic.id ? model.classic.name : model.entry.name), preferred:event?.name,
     group:event?.group, tag:event?.tag, category:event?.category, event:event?.label};
 }
 
@@ -647,6 +657,9 @@ function onAudio(state) {
   const changed=audio?.playing!==state.playing || state.key!==audio?.key;
   audio=state;
   if (focused()?.t.key!==state.key) return;
+  if (model.review && !favoriteFocus && state.playing && model.review.selected?.t.key!==state.key) {
+    model.review.changed = true;
+  }
   if(changed) {
     highlightFavorite(state.key,state.playing);
     drawResults();
@@ -666,6 +679,7 @@ function inspect() {
   const e = row?.e;
   renderExport();
   position();
+  showCurrentCover();
   if (!track) {
     stop();
     $('details').innerHTML = !$('favorites').hidden ? '<p class="empty">选择已保存的声音，查看来源和试听。</p>' :
@@ -679,7 +693,7 @@ function inspect() {
     ${kv(track.lobby?'英雄 ID / 大小':'媒体 ID / 大小',track.id+' · '+size(track.bytes),true)}
     ${track.lobby?kv('大厅原件',track.title+' · 来源英雄 '+track.asset_id):''}
     <div class="kv"><div class="kv-k">音频参数</div><div class="mono" id="specs"></div></div>
-    ${track.skins && model.numbers.length>1?kv('本次选择中的声明皮肤',track.skins.join('、')):''}
+    ${track.skins?.length && (track.scope.skin_ids?.length>1 || model.mixed)?kv('本次选择中的声明皮肤',track.skins.join('、')):''}
     ${kv('取自',track.context)}
     ${track.saved_at?kv('保存时间',new Date(track.saved_at).toLocaleString('zh-CN',{hour12:false})):''}
     <details><summary>查看来源</summary>${kv('文件',track.source,true)}
@@ -714,7 +728,6 @@ export function showFavorites(open) {
     } else {
       favoriteParameters?.reset();
       favoriteParameters = favoriteFocus = null;
-      showObjectCover(model);
     }
     inspect();
   }
@@ -734,6 +747,10 @@ function selectFavorite(row,play) {
 
 function select(row, play) {
   if (!row || row.t.issue) return;
+  if (model.review) model.review.changed = true;
+  if (play && selected?.index===row.index && selected.t.key!==row.t.key && audio?.key===selected.t.key) {
+    return toggle();
+  }
   selected = row;
   drawResults();
   reveal(row.index);
@@ -778,9 +795,16 @@ setNavigation({step, isFavorite, toggleFavorite, locate(){
   }
   if (!$('favorites').hidden) $('find-tab').click();
   if (!selected) return;
-  if(selected.index<0){
-    Object.assign(model,{q:'',onlyChosen:false,group:'',tag:'',subject:'',type:'ALL',division:'',raw:'',hideShared:false});
-    if(!model.lobby) model.view=selected.e?'events':'media';
+  if (selected.index<0 && model.review) {
+    if (!chosen.has(choice(selected.t))) return toast('当前声音不在已选清单中');
+  } else if (selected.index<0 && chosen.has(choice(selected.t))) {
+    review();
+  } else if (selected.index<0) {
+    if (selected.t.scope.client!==model.scope.client || selected.t.scope.champion!==model.scope.champion || selected.t.scope.map!==model.scope.map) {
+      return toast('当前声音来自其他对象，请重新选择该对象');
+    }
+    Object.assign(model,{q:'',group:'',tag:'',subject:'',type:'ALL',division:'',raw:'',hideShared:false,showFragments:true});
+    model.view=selected.e?'events':'media';
     $('search').value='';
     refresh();
   }
@@ -793,95 +817,90 @@ function checkpoint() {
 }
 
 function chosenLabel(tracks) {
-  const enabled = tracks.filter(t=>!t.issue);
-  const count = enabled.filter(t=>chosen.has(t.choice ?? t.key)).length;
-  return (count===enabled.length?'✓ ':count?count+'/':'＋ ')+enabled.length+' 条';
+  const enabled = new Set(tracks.filter(t=>!t.issue).map(choice));
+  let count = 0;
+  for (const key of enabled) if (chosen.has(key)) count++;
+  return (count===enabled.size?'✓ ':count?count+'/':'＋ ')+enabled.size+' 条';
 }
 
-function remember(t,event) {
-  const {scope,stamp,id,source,owner,lobby,title} = t;
-  const key = t.choice ?? t.key;
-  const e = event || t.events?.[0];
-  chosen.set(key,{key,scope,stamp,id,source,owner,lobby,title,preferred:e?.name,
-    label:title || e?.label || types[t.type] || '音频'});
+function remember(t,e) {
+  if (chosen.has(choice(t))) return;
+  const item = selectedTrack(favoriteTrack({t,e}));
+  chosen.set(choice(item),item);
 }
 
 function renderExport() {
-  if (!$('favorites').hidden) {
-    const count=favoriteSelection().length;
-    $('actions').innerHTML=`<div class="export-scope">${count?'已选 '+count+' 条':favoriteFocus?'当前音频 · '+esc(favoriteFocus.t.id):'勾选多条声音可以一起导出'}</div>
-      <button class="btn btn-primary" data-action="export-favorites" ${count || favoriteFocus?'':'disabled'}>${count?'导出所选 '+count+' 条':'导出当前音频'}…</button>`;
-    return;
-  }
-  const count = chosen.size;
-  const t = focused()?.t;
-  $('actions').innerHTML = count ? `
-    <button class="export-scope review" data-action="review">已勾选 ${count} 条 · 查看清单 ›</button>
-    <button class="btn btn-primary" data-action="export">导出所选 ${count} 条…</button>` : `
-    <div class="export-scope">${t ? '当前音频 · '+esc(t.title || 'ID '+t.id) : '未选择音频'}</div>
-    <button class="btn btn-primary" data-action="export" ${t?'':'disabled'}>导出当前音频…</button>`;
+  const library = !$('favorites').hidden;
+  const count = library ? favoriteSelection().length : chosen.size;
+  const t = library ? favoriteFocus?.t : model?.review && !count ? null : selected?.t;
+  const scope = count
+    ? library ? '已选 '+count+' 条' : model.review ? '已选清单 · '+count+' 条'
+      : `<button class="export-scope review" data-action="review">已勾选 ${count} 条 · 查看清单 ›</button>`
+    : t ? '当前音频 · '+esc(t.title || 'ID '+t.id) : library ? '勾选多条声音可以一起导出' : '未选择音频';
+  $('actions').innerHTML = `<div class="export-scope">${scope}</div>
+    <button class="btn btn-primary" data-action="${library?'export-favorites':'export'}" data-export-count="${count || (t?1:0)}" ${count || t?'':'disabled'}>
+      ${count?'导出所选 '+count+' 条':'导出当前音频'}…</button>`;
+  ctx.syncExport?.();
 }
 
 function renderSelection() {
-  const pool = model.available;
-  const count = pool.filter(({t})=>chosen.has(t.choice ?? t.key)).length;
+  const {available:pool,review,scope,stamp} = model;
+  const count = pool.filter(({t})=>chosen.has(choice(t))).length;
   const box = $('select-results');
   box.checked = count>0 && count===pool.length;
   box.indeterminate = count>0 && count<pool.length;
   box.disabled = !pool.length;
-  $('select-label').textContent = `${box.checked?'取消':'全选'}结果`;
+  box.parentElement.hidden = !!review;
+  $('select-label').textContent = (box.checked?'取消':'全选')+'结果'+(count?' · 已选 '+count:'');
   const bar = $('selection-bar');
-  $('chosen-only').setAttribute('aria-pressed',String(model.onlyChosen));
-  $('chosen-only').textContent = (model.onlyChosen?'显示全部':'仅看已选')+' '+chosen.size;
+  const toggle = $('chosen-only');
+  toggle.setAttribute('aria-pressed',String(!!review));
+  toggle.textContent = review?'← 返回查找':'仅看已选 '+chosen.size;
+  toggle.title = review?'返回上一次的查找结果':'查看跨英雄、皮肤和地图的完整已选清单';
   box.title='当前筛选结果中已选 '+count+' / '+pool.length+' 条';
-  $('chosen-only').disabled = !chosen.size;
+  toggle.disabled = !chosen.size && !review;
+  reload.hidden = !!review;
   bar.querySelector('[data-action=clear]').disabled = !chosen.size;
   bar.querySelector('[data-action=undo]').disabled = !history.length;
+  const changed = stamp && [...chosen.values()].some(t =>
+    t.scope.client===scope.client && t.scope.locale===scope.locale && t.scope.champion===scope.champion &&
+    t.scope.map===scope.map && t.stamp!==stamp);
+  const warning = [!review && model.warning, !review && model.lobbyWarning,
+    changed && '部分已选声音的来源已变化，请在清单中移除并重新勾选。'].filter(Boolean).join(' · ');
+  $('warning').hidden = !warning;
+  $('warning').textContent = warning;
 }
 
+const scrollPosition = () => $('results').querySelector('.sound-scroll')?.scrollTop || 0;
+
 function selectionChanged() {
-  if (model.onlyChosen) {
-    if (!chosen.size) model.onlyChosen = false;
-    return refresh();
+  if (model.review) return refresh({offset:scrollPosition()});
+  if (model.mixed) {
+    syncFamilyChoices(model.tracks,chosen);
+    model.available = available(rows);
   }
   renderSelection();
   renderExport();
   drawResults();
 }
 
+// 清单只替换中栏，查找范围、筛选和已有播放流都留在原处。
 function review() {
-  const tracks = [...chosen.values()];
-  const groups = new Map();
-  const languages = new Set(tracks.map(t=>t.scope.locale));
-  for (const [i,t] of tracks.entries()) {
-    // 完整来源只用于区分同名文件，清单中每组显示一次短文件名。
-    const key=JSON.stringify([t.scope.client,t.scope.locale,t.lobby?t.scope.champion:t.source]);
-    if (!groups.has(key)) groups.set(key,{owners:new Set(),file:t.lobby?'':basename(t.source),items:[]});
-    const group=groups.get(key);
-    group.owners.add(languages.size>1 ? t.owner+' · '+t.scope.locale : t.owner);
-    group.items.push(i);
+  const restore = model.review;
+  model.review = restore ? null : {selected,offset:scrollPosition()};
+  refresh({restore,offset:restore?.offset});
+}
+
+function toggleGroup(tracks,e) {
+  const live = available(tracks.map(t=>({t,e})));
+  if (!live.length) return;
+  checkpoint();
+  const removing = live.every(({t})=>chosen.has(choice(t)));
+  for (const {t} of live) {
+    if (removing) chosen.delete(choice(t));
+    else remember(t,e);
   }
-  const dialog = modal('已勾选的音频 · '+tracks.length+' 条',`<div class="selection-list">${[...groups.values()].map(({owners,file,items})=>
-    `<section><header class="line space"><b>${esc([...owners].join('、'))}</b><small>${items.length} 条</small></header>
-      ${file?`<div class="mono">${esc(file)}</div>`:''}
-      ${items.map(i=>`<div class="line selection-item">
-        <span>${esc(tracks[i].label)}</span>${tracks[i].lobby?'':`<small class="mono">ID ${esc(tracks[i].id)}</small>`}
-        <button class="btn btn-ghost btn-xs" data-remove="${i}" aria-label="移除 ${esc(tracks[i].label)} ${tracks[i].id}">移除</button></div>`).join('')}
-    </section>`).join('')}</div>`,
-    '<button class="btn btn-sec" id="return-list">返回列表</button>');
-  $('return-list').onclick = () => dialog.close();
-  const list=dialog.querySelector('.selection-list');
-  list.onclick=({target})=>{
-    const b=target.closest('[data-remove]');
-    if (!b) return;
-    const top=list.scrollTop;
-    checkpoint();
-    chosen.delete(tracks[b.dataset.remove].key);
-    selectionChanged();
-    if (!chosen.size) return dialog.close();
-    review();
-    dialog.querySelector('.selection-list').scrollTop=top;
-  };
+  selectionChanged();
 }
 
 $('roster-search').oninput = () => { roster(); $('roster').scrollTop = 0; };
@@ -892,9 +911,9 @@ $('roster-search').addEventListener('keydown', e => {
 $('search').oninput = e => {
   model.q = e.target.value;
   const term = model.q.trim();
-  if (!model.lobby && (/^id[:：]/i.test(term) || (/^\d+$/.test(term) &&
+  if (/^id[:：]/i.test(term) || (/^\d+$/.test(term) &&
       model.tracks.some(t=>String(t.id)===term && !t.events.length) &&
-      !model.events.some(e=>e.words.includes(term))))) model.view = 'media';
+      !model.events.some(e=>e.words.includes(term)))) model.view = 'media';
   refresh();
 };
 function exportOne({t,e}) {
@@ -910,7 +929,7 @@ $('find').addEventListener('contextmenu', event => {
   const row = (library ? favoriteRows : rows)[index];
   if (!row) return;
   const {t,e} = row;
-  const current = audio?.key === t.key;
+  const current = audio?.key === t.key || (!library && selected?.index===row.index && audio?.key===selected.t.key);
   // 虚拟行和库内分页都可能复用同一行号。操作时仍须指向打开菜单的那一条。
   const guarded = action => () => {
     if (!target.isConnected || (library ? favoriteRows : rows)[index] !== row) return;
@@ -918,6 +937,7 @@ $('find').addEventListener('contextmenu', event => {
   };
   openTrackMenu({
     x:event.clientX, y:event.clientY, target, id:t.id, lobby:!!t.lobby,
+    canExport:ctx.allowed(1), singleSave:ctx.blocked(),
     names:e ? [e.name] : t.preferred ? [t.preferred] : [...new Set(t.events?.map(ev=>ev.name))],
     checked:box.checked, favorite:isFavorite(t), playable:!t.issue,
     playing:current && audio.playing, loading:current && audio.loading,
@@ -936,9 +956,9 @@ $('find').onclick = event => {
     const r = rows[row.dataset.sound];
     if (!r || r.t.issue) return;
     if (d.action==='favorite') return toggleFavorite(favoriteTrack(r));
-    if (event.target.tagName === 'INPUT') {
+    if (d.action==='remove-choice' || event.target.tagName === 'INPUT') {
       checkpoint();
-      const key = r.t.choice ?? r.t.key;
+      const key = choice(r.t);
       if (chosen.has(key)) chosen.delete(key); else remember(r.t,r.e);
       selectionChanged();
     }
@@ -950,33 +970,34 @@ $('find').onclick = event => {
   } else if (d.entry || d.cat) {
     const revealEntry = d.entry && ($('roster-search').value || el.closest('#recent'));
     $('roster-search').value = '';
-    if (d.cat===category) return roster();
+    if (d.cat===category) {
+      if (model.review) review();
+      return roster();
+    }
     if (d.cat==='item') showHints = false;
     const next=entries.find(e=>d.cat ? section(e)===d.cat : e.id===d.entry);
-    if (next===model.entry && !model.warning && !model.lobby && !favoriteFocus) roster();
+    if (next===model.entry && !model.warning && !favoriteFocus) {
+      if (model.review) review();
+      roster();
+    }
     else enter(next);
     if (revealEntry) $('roster').querySelector('.roster-item.active')?.scrollIntoView({block:'nearest'});
   } else if (d.letter) jumpLetter(d.letter);
   else if ('view' in d || 'type' in d) {
     const key = 'view' in d ? 'view' : 'type';
-    if (model[key] === d[key]) return;
+    if (d.type==='MUS') Object.assign(model,{group:'',tag:'',raw:'',subject:''});
+    else if (model[key] === d[key]) return;
     model[key] = d[key];
     refresh();
   } else if ('event' in d) {
-    const tracks = list[Number(d.event)].list.filter(t=>!t.issue);
-    checkpoint();
-    if (tracks.every(t=>chosen.has(t.choice ?? t.key))) for (const t of tracks) chosen.delete(t.choice ?? t.key);
-    else tracks.forEach(t=>remember(t,list[Number(d.event)].e));
-    selectionChanged();
+    const group = list[Number(d.event)];
+    toggleGroup(group.list,group.e);
   } else if (d.action==='export-favorites') {
     const items = favoriteSelection();
     deliverFavorites(items.length ? items : favoriteFocus ? [favoriteFocus.t] : []);
   } else if (d.action==='export') {
     if (chosen.size) ctx.deliver([...chosen.values()],ctx.settings.format,true);
     else if (focused()) exportOne(focused());
-  } else if (d.action==='all-music') {
-    Object.assign(model,musicView);
-    refresh();
   } else if (d.action==='reveal') {
     model.hideShared = false;
     refresh();
@@ -985,7 +1006,7 @@ $('find').onclick = event => {
   else if (d.action === 'reload') checkSource();
   else if (d.action==='undo' && history.length) {
     chosen.clear();
-    for (const t of history.pop()) chosen.set(t.key,t);
+    for (const t of history.pop()) chosen.set(choice(t),t);
     selectionChanged();
   }
   else if (d.action === 'clear' && chosen.size) {
@@ -995,14 +1016,11 @@ $('find').onclick = event => {
   }
 };
 
-$('chosen-only').onclick = () => {
-  model.onlyChosen = !model.onlyChosen;
-  refresh();
-};
+$('chosen-only').onclick = review;
 $('select-results').onchange = event => {
   checkpoint();
   for (const {t,e} of model.available) {
-    const key = t.choice ?? t.key;
+    const key = choice(t);
     if (event.target.checked) { if (!chosen.has(key)) remember(t,e); }
     else chosen.delete(key);
   }

@@ -1,13 +1,16 @@
 """直接批量导出，沿用单条播放候选、完整解码和独占写入规则。"""
 
 from copy import copy
+from functools import partial
+from hashlib import sha256
 
-from ..lookup.resources import identity
+from . import diagnostics
 from .automatic import Originals
 from .collection import selected
 from .delivery import deliver
-from .layout import destinations, media_kind, original_format
-from .library import directory, fingerprint, store
+from .layout import destinations, media_kind, original_format, version_folder
+from .library import directory, store
+from .products import checked_path
 from .report import ticker
 
 __all__ = ["export_files", "media_kind"]
@@ -41,7 +44,7 @@ def export_files(
     pairs=None,
     relations=None,
     retry_files=None,
-    merged=None,
+    products=None,
     prime=None,
 ):
     # 精确勾选一个同号位置时仍按完整目录命名，避免与同号的其他来源冲突。
@@ -61,9 +64,8 @@ def export_files(
         if options.offline
         else Originals(options, client, result, pairs, relations or ())
     )
-    root_ready = merged is None
-    if root_ready:
-        directory(root, create=True)
+    directory(root, create=True)
+    version = version_folder(options, result)
     stats = result["batch"] = {
         "total": len(paths),
         "completed": 0,
@@ -73,8 +75,8 @@ def export_files(
         "bytes": 0,
         "written_bytes": 0,
     }
-    if merged is not None:
-        stats["merged"] = 0
+    if products is not None:
+        stats.update(merged=0, renamed=0, decoded=0)
     result["export"] = root
     if not options.summary:
         result["files"] = []
@@ -91,92 +93,89 @@ def export_files(
         }
         if event is not None:
             row["event"] = event
-        path = root / relative
         try:
-            # 即使合并独立文件，也要先登记每个原始位置、皮肤及事件。
-            if merged is not None:
-                if clip is not previous:
-                    data = originals.read(number, clip)
-                    digest = fingerprint(data)
-                    previous = clip
-                key = digest, fmt
-                if key in merged:
-                    # 失败重试可能与上轮已完成的目标共享文件，不能仅凭旧摘要认定已交付。
-                    if merged[key]:
-                        existing, stamp = merged[key]
-                        if existing.is_symlink() or identity(existing.stat()) != stamp:
-                            raise ValueError(
-                                f"已合并的文件发生变化，请重新核对 {existing}"
-                            )
-                    stats["merged"] += 1
-                    stats["total"] -= 1
-                    if not merged[key]:
-                        stats["merged_failed"] = stats.get("merged_failed", 0) + 1
-                    if update:
-                        update()
-                    continue
-                # 首个路径是唯一交付目标。失败仍由该路径重试，不另写第二份。
-                merged[key] = None
-                if not root_ready:
-                    directory(root, create=True)
-                    root_ready = True
-            # 逐级拒绝符号链接和目录联接，不跟随已有链接写入所选目录之外。
-            folder = root
-            for part in relative.parts[:-1]:
-                folder = directory(folder / part, create=True)
-            if path.is_symlink() or path.is_junction():
-                raise FileExistsError(f"输出位置为链接，拒绝写入 {path}")
+            # 合并前仍登记每个位置及其事件。离线时只读取库里的原件。
             if clip is not previous:
                 data = originals.read(number, clip) if originals else clip.read()
+                digest = sha256(data).digest() if products or options.hardlink else None
                 previous = clip
+            raw_write = None
             if fmt != "wav" and options.hardlink:
+                row["hardlink"] = True
                 original = (
                     originals.objects.path(
-                        fingerprint(data), lobby=bool(clip.location.get("lobby"))
+                        digest.hex(), lobby=bool(clip.location.get("lobby"))
                     )
                     if originals
-                    else type(path)(clip.location["file"])
+                    else type(root)(clip.location["file"])
                 )
-                created = _link(path, original, client.check)
-                row["hardlink"] = True
+                raw_write = partial(_link, original=original, check=client.check)
             elif fmt != "wav":
-                created = store(path, data, client.check)
+                raw_write = partial(store, data=data, check=client.check)
+            single.select_ids = (number,)
+            single.input_ext = original_format(clip.location)
+            if products is not None:
+                actual, outcome, length = products.save(
+                    single,
+                    relative,
+                    version,
+                    data,
+                    digest,
+                    raw_write,
+                    elapsed,
+                    client.check,
+                    row,
+                )
+                if outcome == "merged":
+                    stats["merged"] += 1
+                    stats["total"] -= 1
+                    row["merged"] = True
+                elif actual != relative:
+                    stats["renamed"] += 1
+                    row["renamed"] = True
+                row["file"] = actual.as_posix()
             else:
-                single.select_ids, single.wav = (number,), path
-                single.input_ext = original_format(clip.location)
-                detail = {}
-                deliver(data, single, detail, elapsed, client.check, reuse=True)
-                created = not detail["reused"]
-                row["frames"] = detail["frames"]
-                row["sample_format"] = detail["pcm"]["format"]
-            stat = path.stat()
-            length = stat.st_size
+                path = checked_path(root, relative, create=True)
+                if fmt == "wav":
+                    single.wav = path
+                    detail = {}
+                    deliver(data, single, detail, elapsed, client.check, reuse=True)
+                    created = not detail["reused"]
+                    row.update(
+                        frames=detail["frames"], sample_format=detail["pcm"]["format"]
+                    )
+                else:
+                    created = raw_write(path)
+                length = path.stat().st_size
+                outcome = "written" if created else "reused"
         except Exception as exc:  # noqa: BLE001  逐项保留解码和交付失败，来源变化必须停止。
+            diagnostics.caught("export", exc)
             client.check()
             stats["unavailable"] += 1
             result.setdefault("export_errors", []).append(
                 dict(row, error=f"{type(exc).__name__}: {exc}")
             )
         else:
-            if merged is not None:
-                merged[key] = path, identity(stat)
-            stats["completed"] += 1
-            stats["written" if created else "reused"] += 1
-            stats["bytes"] += length
-            if created:
-                stats["written_bytes"] += length
+            if outcome != "merged":
+                stats["completed"] += 1
+                stats[outcome] += 1
+                stats["bytes"] += length
+                if outcome == "written":
+                    stats["written_bytes"] += length
+                row.update(bytes=length, reused=outcome == "reused")
             if not options.summary:
-                result["files"].append(dict(row, bytes=length, reused=not created))
+                result["files"].append(row)
+        if products is not None:
+            stats["decoded"] += row.get("decodes", 0)
         if update:
             update()
     if originals:
         originals.flush()
     client.check()
-    if not stats["completed"] and (merged is None or stats["total"]):
+    if not stats["completed"] and not stats.get("merged"):
         result["status"] = "failed"
     elif (
         stats["unavailable"]
-        or stats.get("merged_failed")
         or result.get("missing_media")
         or result.get("ownership_issues")
     ):

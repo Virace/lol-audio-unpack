@@ -1,0 +1,56 @@
+/* 批量页把进度放在右栏，离开时复用同一份任务状态。 */
+.live-task {
+  position: relative; flex: none; min-width: 0; padding: 11px 13px 10px;
+  display: grid; gap: 7px; grid-template-columns: minmax(0, 1fr);
+  background: var(--surface); border: 1px solid var(--border-strong); border-radius: 10px;
+  font-size: 12px; color: var(--text); font-variant-numeric: tabular-nums;
+}
+#batch-live, #record-progress, #batch-finished { margin: 0 12px 6px; }
+#batch-finished { color: var(--text-2); font-size: 12px; background: var(--surface); border-radius: 6px; padding: 9px 12px; }
+#batch-finished button { margin-left: 8px; color: var(--primary); }
+.live-task .run-main, .run-now { display: flex; align-items: center; gap: 7px; }
+.run-main strong { color: var(--primary); }
+.run-count { margin-right: auto; white-space: nowrap; }
+.run-main [data-stop] { position: relative; z-index: 1; padding: 2px 5px; height: auto; color: var(--text-2); }
+.run-main [data-stop]:hover { background: var(--err-bg); color: var(--err); }
+.live-task progress { accent-color: var(--primary); height: 6px; width: 100%; border: none; border-radius: 5px; overflow: hidden; }
+.live-task progress::-webkit-progress-bar { background: var(--surface-2); }
+.live-task progress::-webkit-progress-value { background: var(--primary); border-radius: 5px; }
+.live-task .run-now { color: var(--text-2); justify-content: space-between; font-size: 11.5px; }
+.run-now span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.run-details { position: absolute; inset: 0; background: transparent; border: 0; border-radius: inherit; cursor: pointer; }
+.run-details:hover { box-shadow: inset 0 0 0 1px var(--primary); }
+dialog.confirm-action { width: min(396px, 94vw); }
+.confirm-action .modal-body { line-height: 1.7; font-size: 13px; }
+.copy-hint { color: var(--warn); font-size: 12px; line-height: 1.6; }
+/* 浮层脱离三栏，缩小时只留任务名、总进度和进度条。 */
+#global-task {
+  position: fixed;
+  z-index: 20;
+  inset: 98px 12px auto auto;
+  width: fit-content;
+  max-width: calc(100vw - 46px);
+  min-width: 157px;
+  padding: 7px 11px;
+  gap: 5px;
+  opacity: .78;
+  background: color-mix(in srgb, var(--surface) 90%, transparent);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 3px 14px rgb(0 0 0 / .14);
+  transition: opacity .15s;
+}
+#global-task .run-main { justify-content: space-between; }
+#global-task .run-count { margin-right: 0; }
+#global-task progress { height: 4px; }
+#global-task:not(:hover):not(:focus-within) :is([data-stop], .run-now) { display: none; }
+#global-task:is(:hover,:focus-within) {
+  width: min(283px, calc(100vw - 46px));
+  opacity: 1;
+  padding: 10px 12px;
+  background: var(--surface);
+}
+#global-task .run-details { z-index: 0; }
+#global-task .run-details:focus-visible { outline: 2px solid var(--primary); }
+@media (max-width: 679px) {
+  #global-task { top: 56px; right: 10px; }
+}

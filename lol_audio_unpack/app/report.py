@@ -5,9 +5,11 @@ from time import monotonic
 
 from ..lookup.events import incomplete
 from ..lookup.resources import ChoiceRequired
+from . import diagnostics
 
 
 def failure(result, exc):
+    diagnostics.caught("target", exc)
     written = (
         "wem" in result or "wav" in result or result.get("batch", {}).get("written")
     )
