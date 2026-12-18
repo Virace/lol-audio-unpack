@@ -1,7 +1,7 @@
 import { useLayoutEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Icon, type IconName } from '../shared/Icon';
-import { toast } from '../shared/common';
+import { copyText } from '../shared/dialog';
 
 type Options = {
   x: number;
@@ -33,15 +33,6 @@ const close = () => {
 menu.ontoggle = () => {
   if (!menu.matches(':popover-open')) root.render(null);
 };
-
-async function copy(value: string) {
-  try {
-    await navigator.clipboard.writeText(value);
-    toast('已复制到剪贴板');
-  } catch {
-    toast('无法复制，请检查浏览器的剪贴板权限');
-  }
-}
 
 function TrackMenu({ options }: { options: Options }) {
   const { id, lobby, names, checked, favorite, playable, playing, loading } = options;
@@ -142,9 +133,9 @@ function TrackMenu({ options }: { options: Options }) {
           <hr />
         </>
       )}
-      {item('copy', '复制' + label, () => copy(String(id)))}
+      {item('copy', '复制' + label, () => copyText(String(id)))}
       {!!names.length &&
-        item('music', names.length === 1 ? '复制原始事件名' : '复制关联事件名', () => copy(names.join('\n')))}
+        item('copy', names.length === 1 ? '复制原始事件名' : '复制关联事件名', () => copyText(names.join('\n')))}
     </>
   );
 }

@@ -12,6 +12,15 @@ const Footer = createContext<HTMLElement | null>(null);
 let timer: number;
 let sequence = 0;
 
+export async function copyText(value: string) {
+  try {
+    await navigator.clipboard.writeText(value);
+    toast('已复制到剪贴板');
+  } catch {
+    toast('无法复制，请检查浏览器的剪贴板权限');
+  }
+}
+
 export function CopyNumber({ number }: { number: string }) {
   const [label, setLabel] = useState('复制编号');
   return (

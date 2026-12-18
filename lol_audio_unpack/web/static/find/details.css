@@ -171,10 +171,11 @@ body:not(.theme-light) #cover {
     gap: 5px;
   }
   .sound-row .media-number {
-    min-width: 0;
+    flex: none;
     font-size: 10px;
   }
   .sound-row [data-duration] {
+    flex: none;
     width: 50px;
     font-size: 11px;
   }
@@ -187,6 +188,24 @@ body:not(.theme-light) #cover {
   .sound-row .error {
     max-width: 35%;
   }
+}
+/* 三栏或窄窗把中栏压到单行放不下时，让编号独占标题下方，保留完整原始 ID。 */
+@container (max-width: 310px) {
+  .sound-row {
+    display: grid;
+    grid-template-columns: 15px 25px 18px minmax(0,1fr) auto;
+    row-gap: 0;
+  }
+  .sound-row :is(input, .play-btn, .quick-favorite) { grid-row: 1 / 3; }
+  .sound-row b { grid-area: 1 / 4; min-width: 0; max-width: none; }
+  .sound-row .media-number { grid-area: 2 / 4 / 3 / -1; text-align: left; }
+  .sound-row [data-duration] { grid-area: 1 / 5; width: auto; white-space: nowrap; }
+  .sound-row .row-source { grid-area: 3 / 4 / 4 / -1; }
+  .sound-row [data-action='remove-choice'] { grid-area: 3 / 1 / 4 / 4; }
+  .sound-row .error { grid-column: 1 / -1; max-width: none; }
+  .event-head:has(.event-name) { flex-wrap: wrap; row-gap: 1px; }
+  .event-head .event-name { min-width: 50px; }
+  .event-head .event-select { margin-left: auto; }
 }
 @media (prefers-reduced-motion: reduce) {
   *,

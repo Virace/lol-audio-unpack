@@ -50,6 +50,26 @@
   font-size: 11px;
   flex: 1;
 }
+.event-name {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 24px;
+  gap: 3px;
+}
+.event-name .mono {
+  flex: 0 1 auto;
+}
+.event-copy {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+}
+.event-copy:is(:hover, :focus-visible) {
+  color: var(--primary);
+  background: var(--bg-main);
+}
 .event-head small {
   flex-shrink: 0;
 }
