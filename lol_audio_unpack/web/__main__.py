@@ -250,7 +250,14 @@ class Handler(BaseHTTPRequestHandler):
             data = json.loads(self.rfile.read(size))
             route = self.path[5:]
             if route == "portrait":
-                self._send(sources.portrait(data), "image/png")
+                try:
+                    image = sources.portrait(data)
+                except FileNotFoundError:
+                    if data.get("map") is None:
+                        raise
+                    self._send(b"", "image/png", 204)
+                else:
+                    self._send(image, "image/png")
             elif route == "cover":
                 from .artwork import cover
 
@@ -259,7 +266,8 @@ class Handler(BaseHTTPRequestHandler):
                 except FileNotFoundError:
                     self._send(b"", "image/jpeg", 204)
                 else:
-                    self._send(image, "image/jpeg")
+                    mime = "image/png" if image.startswith(b"\x89PNG") else "image/jpeg"
+                    self._send(image, mime)
             elif route == "item-icon":
                 from .items import icon
 

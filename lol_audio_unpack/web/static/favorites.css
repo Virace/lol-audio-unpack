@@ -209,6 +209,8 @@ body:not(.collapsed) #favorite-export {
   font-size: 15px;
 }
 @container (max-width: 610px) {
+  #favorites > header { padding: 10px 12px; }
+  #favorites #favorite-search { flex: 1 1 135px; width: auto; }
   #favorites .favorite-play {
     grid-template-columns: auto minmax(0,1fr) minmax(0,1fr);
     gap: 4px 10px;

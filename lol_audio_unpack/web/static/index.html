@@ -65,10 +65,12 @@
       <div id="selection-bar" class="line">
         <label class="line"><input type="checkbox" id="select-results"><span id="select-label">全选</span></label>
         <span id="result-summary"></span>
-        <button class="btn btn-ghost btn-xs" id="chosen-only" aria-pressed="false" disabled>仅看已选</button>
-        <button class="btn btn-ghost btn-xs" data-action="clear" disabled>清空全部</button>
-        <button class="toolbar-icon" data-action="undo" aria-label="撤销选择" data-tip="撤销选择" disabled></button>
-        <button class="toolbar-icon" data-action="reload" aria-label="刷新" data-tip="检查当前来源是否变化，有变化时重新加载"></button>
+        <div class="selection-tools">
+          <button class="btn btn-ghost btn-xs" id="chosen-only" aria-pressed="false" disabled>仅看已选</button>
+          <button class="btn btn-ghost btn-xs" data-action="clear" disabled>清空全部</button>
+          <button class="toolbar-icon" data-action="undo" aria-label="撤销选择" data-tip="撤销选择" disabled></button>
+          <button class="toolbar-icon" data-action="reload" aria-label="刷新" data-tip="检查当前来源是否变化，有变化时重新加载"></button>
+        </div>
       </div>
       <div id="results"></div>
       <div class="resize" id="resize-left"></div>

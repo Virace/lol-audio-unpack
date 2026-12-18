@@ -144,7 +144,7 @@ async function preferences(page='general') {
     <section id="pref-general">
     <div class="line space"><label for="theme">外观</label>
       <select id="theme" class="input"><option value="dark">海克斯</option><option value="light">清爽</option><option value="auto">跟随系统</option></select></div>
-    ${option('adaptive-color','自适应配色','清爽主题下，「找声音」随英雄头像或所选皮肤原画变色。',settings.adaptive_color)}
+    ${option('adaptive-color','自适应配色','清爽主题下，「找声音」随英雄头像、皮肤原画或地图组队背景变色。',settings.adaptive_color)}
     ${option('show-recent','显示最近访问','在左栏保留本次访问的最近 4 个对象。关闭后清空记录。',settings.recent)}
     ${option('hide-default','默认隐藏原皮共用的声音','查看其他皮肤时，优先显示独立声音。',settings.hide_base)}
     </section>

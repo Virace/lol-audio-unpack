@@ -19,7 +19,7 @@ from ..lookup.labels import classify
 from ..lookup.resources import identity
 from .cache import Recent
 from .interactions import _CHAMPION_GROUPS, _MAP_GROUPS
-from .sources import _build, _edition, _hero, _map
+from .sources import _build, _edition, _hero, map_label
 
 PAGE = 100
 _HERO_WORDS = json.loads(Path(__file__).with_name("hero_keywords.json").read_bytes())
@@ -115,9 +115,7 @@ class _Edition:
             scope = json.loads(raw)
             hero = scope.get("hero")
             if scope["map"] is not None:
-                label = _map(scope["map"], {scope["map"]: scope.get("map_name")})[
-                    "name"
-                ]
+                label = map_label(scope["map"], scope.get("map_name"))
             else:
                 label = _hero(hero, builds)["name"] if hero else scope["champion"]
             self.labels[name] = label

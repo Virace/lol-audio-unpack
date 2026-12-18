@@ -59,7 +59,7 @@
   .batch-tile label:not(:hover) input:not(:checked,:focus-visible) { opacity: 0; }
   .batch-tile label input[type="checkbox"] { transition: opacity .13s, background-color .13s; }
 }
-.batch-tile.map .av { font: 600 16px var(--mono); background: var(--active-bg); color: var(--primary); }
+.batch-tile.map .av { font: 600 16px var(--mono); background: transparent; box-shadow: none; }
 .batch-tile .av {
   border-radius: 19%;
   box-shadow: 0 0 0 1px var(--border);

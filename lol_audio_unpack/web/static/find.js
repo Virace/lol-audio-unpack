@@ -158,6 +158,12 @@ function equipmentList() {
   return note.nextElementSibling;
 }
 
+function entrySubtitle(entry) {
+  if (entry.group === 'map') return ['Map '+entry.number, entry.title].filter(Boolean).join(' · ');
+  if (entry.group === 'item') return entry.title;
+  return entry.name === entry.id ? '' : entry.id;
+}
+
 function roster() {
   const q = $('roster-search').value.toLowerCase().trim();
   if (rosterState && rosterState.entries===entries && rosterState.category===category &&
@@ -182,7 +188,7 @@ function roster() {
   if (heroes) pool.sort(compare);
   const item = e => `<button class="roster-item ${e === model.entry?'active':''}" data-entry="${esc(e.id)}">
       <span class="roster-main">${avatar(e)}<span class="entry-name">${esc(e.name)}
-        <small>${esc(e.group === 'map' ? 'Map '+e.number : e.group === 'item' ? e.title : e.name===e.id ? '' : e.id)}</small></span></span>
+        <small>${esc(entrySubtitle(e))}</small></span></span>
       <span class="muted">${esc(e.group==='champion' ? e.title : e.positions ? e.positions+' 条' : '')}</span></button>`;
   const letters = new Map();
   if (heroes && !q) for (const entry of pool) {
@@ -275,7 +281,7 @@ function hero() {
       skin ? skin.skin+' · '+(skin.skin===0?'原皮肤':skin.name) : '';
   const mode = !selection ? '' : model.mixed ? '普通 + 经典' : selection.has(entry.id) ? '普通' : '经典';
   $('hero').innerHTML = `${avatar(entry,36)}<div class="object-title"><b>${esc(entry.name)}</b>
-    <small>${esc(entry.group==='item' ? entry.title : entry.id===entry.name?'':entry.id)}</small></div>
+    <small>${esc(entrySubtitle(entry))}</small></div>
     ${(skin || classic) && !lobby ? `<button class="skin-inline-btn" id="skin" data-tip="选择皮肤">
       <span>${esc(text || '选择皮肤')}</span><small>${mode || (classic ? '含经典' : '('+skins.length+')')} ▾</small></button>` : entry.group==='champion' && !lobby && model.busy?'<span class="skin-loading"></span>':''}
     ${entry.group==='champion' ? `<button class="fchip ${lobby?'active':''}" id="lobby">${lobby?'返回对局':'大厅音频'}</button>` : ''}
@@ -304,6 +310,12 @@ function entryScope(entry) {
   if (entry.group === 'item') scope.map = 0;
   if (entry.group === 'item') scope.category = 'ITEMS_Global';
   return scope;
+}
+
+function showObjectCover({scope, lobby, numbers, signal, stamp}) {
+  // 地图的音频凭据不含资料包，背景交给服务端按资料包身份复用。
+  if (scope?.map > 0) return showCover(scope, signal);
+  return showCover(scope?.champion && !lobby && numbers.length === 1 ? scope : null, signal, stamp);
 }
 
 async function checkSource() {
@@ -398,7 +410,7 @@ async function enter(entry, number, keep=false, mediaId='', lobby=false, reloadi
       '搜装备名称、装备 ID、事件或媒体 ID' : scope.champion?'搜技能、动作、关联对象或媒体 ID':'搜分类、事件或媒体 ID';
     hero();
     refresh();
-    if ($('favorites').hidden) showCover(current.scope.champion && !lobby && current.numbers.length===1 ? current.scope:null,signal,current.stamp);
+    if ($('favorites').hidden) showObjectCover(current);
     finishTransition();
     reload.disabled=current.busy;
   }
@@ -702,8 +714,7 @@ export function showFavorites(open) {
     } else {
       favoriteParameters?.reset();
       favoriteParameters = favoriteFocus = null;
-      const scope = model.scope;
-      showCover(scope?.champion && !model.lobby && model.numbers.length===1 ? scope : null,model.signal,model.stamp);
+      showObjectCover(model);
     }
     inspect();
   }

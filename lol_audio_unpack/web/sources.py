@@ -12,7 +12,8 @@ from ..app import Request
 from ..app.tasks import targets
 from ..lookup.catalog import Catalog
 from ..lookup.query import game_versions
-from ..lookup.resources import Client, identity
+from ..lookup.resources import Client
+from .artwork import asset_stamps, map_icons, map_modes
 
 
 def discover():
@@ -56,11 +57,18 @@ def _build(builds):
     return version.split("+")[0] if version else "本地资源"
 
 
-def _map(number, names):
-    label = (
-        "公共资源 (Common)" if number == 0 else names.get(number) or f"地图 {number}"
-    )
-    return {"id": f"map:{number}", "name": label, "number": number, "group": "map"}
+def map_label(number, name):
+    """本机名单与离线库各用自己的地图名，模式资料只补充本机检索。"""
+    return "公共资源 (Common)" if number == 0 else name or f"地图 {number}"
+
+
+def _map(number, names, modes):
+    label = map_label(number, names.get(number))
+    entry = {"id": f"map:{number}", "name": label, "number": number, "group": "map"}
+    title = modes.get(number, {}).get("gameModeName")
+    if number and isinstance(title, str) and title and title != label:
+        entry["title"] = title
+    return entry
 
 
 def _hero(row, builds):
@@ -181,6 +189,7 @@ def open_source(path, locale=None):
         builds = game_versions(game, client)
         entries = []
         names = {}
+        modes = {}
         metadata_locale = None
         if champions.is_dir():
             catalog = _catalog(client, root, locale)
@@ -199,9 +208,10 @@ def open_source(path, locale=None):
                     names = {m["id"]: m["name"] for m in catalog.read("maps")}
                 except FileNotFoundError:
                     pass
+                modes = map_modes(catalog)
         if maps.is_dir() and any(maps.glob("*.wad.client")):
             groups = targets(Request(client=root, all_maps=True), None)
-            entries.extend(_map(n, names) for n in sorted(int(x[4:]) for x in groups))
+            entries.extend(_map(n, names, modes) for n in sorted(int(x[4:]) for x in groups))
         client.check()
     if not entries:
         raise ValueError("没有可用的英雄或地图资源，请选择包含 Game 的客户端根目录")
@@ -260,18 +270,21 @@ def _portraits(root, stamps):
 
 
 def portrait(scope):
-    if scope.get("offline") or not scope.get("champion"):
-        raise FileNotFoundError("没有对应的英雄头像")
+    if scope.get("offline") or not scope.get("client"):
+        raise FileNotFoundError("没有对应的本机图标")
     root = Path(scope["client"])
     with _portrait_lock:
-        stamps = tuple(
-            (p, identity(p.stat()))
-            for base in (root, root / "LeagueClient")
-            for p in sorted(
-                (base / "Plugins/rcp-be-lol-game-data").glob("default-assets*.wad")
-            )
-        )
-        image = _portraits(root, stamps).get(scope["champion"].casefold())
+        stamps = asset_stamps(root)
+        if scope.get("map") is not None:
+            number = scope["map"]
+            state = scope.get("state", "default")
+            if type(number) is not int or number <= 0 or state not in ("default", "active"):
+                raise FileNotFoundError("没有对应的地图图标")
+            image = map_icons(root, stamps).get((number, state))
+        elif scope.get("champion"):
+            image = _portraits(root, stamps).get(scope["champion"].casefold())
+        else:
+            raise FileNotFoundError("没有对应的英雄头像")
     if not image:
-        raise FileNotFoundError("没有对应的英雄头像")
+        raise FileNotFoundError("没有对应的本机图标")
     return image

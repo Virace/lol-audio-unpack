@@ -73,23 +73,41 @@ export function setPortraitSource(source) {
   currentScope = source.scope;
 }
 
+function portraitContent(key, fallback) {
+  const url = decoded.get(key);
+  return url ? `<img alt="" src="${url}">` : esc(fallback);
+}
+
 export function avatar(entry, size=28) {
-  const photo = ((entry.group === 'champion' && entry.number) || entry.icon);
-  const symbol = entry.group === 'map' ? entry.number : entry.name?.[0];
-  const portrait = entry.group==='item' ? 'item:'+entry.number : entry.id;
-  const url = photo && decoded.get(portrait);
-  return `<span class="av" style="width:${size}px;height:${size}px" ${photo ? `data-portrait="${esc(portrait)}"` : ''}>${url ? `<img alt="" src="${url}">` : esc(symbol)}</span>`;
+  const style = `width:${size}px;height:${size}px`;
+  if (entry.group === 'map') {
+    if (!entry.number) return `<span class="av common-icon" style="${style}">
+      <svg viewBox="0 0 24 24" width="92%" height="92%" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 2 22 7 12 12 2 7Z" fill="currentColor" fill-opacity=".18"/>
+        <path d="m2 11 10 5 10-5M2 15l10 5 10-5" stroke-linecap="round"/>
+      </svg></span>`;
+    const key = entry.id;
+    return `<span class="av mode-icon" style="${style}">
+      <span data-portrait="${esc(key)}">${portraitContent(key, entry.number)}</span>
+      <span data-portrait="${esc(key)}:active">${portraitContent(key+':active', '')}</span>
+    </span>`;
+  }
+  const photo = (entry.group === 'champion' && entry.number) || entry.icon;
+  const key = entry.group==='item' ? 'item:'+entry.number : entry.id;
+  return `<span class="av" style="${style}" ${photo ? `data-portrait="${esc(key)}"` : ''}>${portraitContent(photo ? key : null, entry.name?.[0])}</span>`;
 }
 
 // 名单、中栏和原皮配色共用同一份请求，切换客户端时统一释放。
-export function portraitUrl(champion) {
-  if (!images.has(champion)) {
-    const item = champion.startsWith('item:');
-    images.set(champion, (item ? api('item-icon',{...currentScope,id:Number(champion.slice(5))}) :
-      api('portrait', {...currentScope,champion}))
-      .then(blob => URL.createObjectURL(blob)).catch(() => null));
+export function portraitUrl(key) {
+  if (!images.has(key)) {
+    const [kind, id, state='default'] = key.split(':');
+    let request;
+    if (kind === 'map') request = api('portrait', {...currentScope,map:Number(id),state});
+    else if (kind === 'item') request = api('item-icon', {...currentScope,id:Number(id)});
+    else request = api('portrait', {...currentScope,champion:key});
+    images.set(key, request.then(blob => blob.size ? URL.createObjectURL(blob) : null).catch(() => null));
   }
-  return images.get(champion);
+  return images.get(key);
 }
 
 // 仅请求进入视口的头像。离线库不借其他客户端的资料。
@@ -97,16 +115,16 @@ const portraits = new IntersectionObserver(entries => {
   for (const {target, isIntersecting} of entries) {
     if (!isIntersecting) continue;
     portraits.unobserve(target);
-    const champion = target.dataset.portrait;
-    const pending = portraitUrl(champion);
+    const key = target.dataset.portrait;
+    const pending = portraitUrl(key);
     pending.then(async url => {
-      if (!url || !target.isConnected || images.get(champion)!==pending) return;
+      if (!url || !target.isConnected || images.get(key)!==pending) return;
       const img = new Image();
       img.alt = '';
       img.src = url;
       try { await img.decode(); } catch { return; }
-      if (!target.isConnected || images.get(champion)!==pending) return;
-      decoded.set(champion,url);
+      if (!target.isConnected || images.get(key)!==pending) return;
+      decoded.set(key,url);
       target.replaceChildren(img);
     });
   }

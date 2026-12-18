@@ -10,8 +10,29 @@
   align-items: center;
   gap: 4px;
   overflow-x: auto;
-  scrollbar-width: thin;
   white-space: nowrap;
+}
+/* 保留可拖动的范围，滑块只占中间三像素。 */
+@media (forced-colors: none) {
+  .facet-strip::-webkit-scrollbar { height: 7px; }
+  .facet-strip::-webkit-scrollbar-thumb {
+    background: color-mix(in srgb, var(--text-3) 24%, transparent);
+    border-block: 2px solid transparent;
+    background-clip: padding-box;
+  }
+  .facet-strip:is(:hover, :focus-within)::-webkit-scrollbar-thumb {
+    background-color: color-mix(in srgb, var(--text-3) 55%, transparent);
+  }
+  .facet-strip::-webkit-scrollbar-thumb:hover {
+    border-block-width: 1px;
+    background-color: var(--text-3);
+  }
+  @supports not selector(::-webkit-scrollbar) {
+    .facet-strip {
+      scrollbar-width: thin;
+      scrollbar-color: var(--border-strong) transparent;
+    }
+  }
 }
 .facet-strip > * {
   flex-shrink: 0;

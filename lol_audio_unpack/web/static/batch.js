@@ -245,7 +245,7 @@ function updateScan() {
 function objectTile(entry) {
   const id = esc(entry.id)
   const [, classic] = state.groups.get(entry.id)
-  const info = [entry.name, entry.special, entry.id !== entry.name && entry.id, classic && `含经典模式 ${classic.id}`,
+  const info = [entry.name, entry.group === 'map' && entry.title, entry.special, entry.id !== entry.name && entry.id, classic && `含经典模式 ${classic.id}`,
     entry.number != null && '#' + entry.number].filter(Boolean).join(' · ')
   const name = entry.group === 'map' && entry.number === 0 ? '公共资源' : entry.name
   return `<div class="batch-tile${entry.group === 'map' ? ' map' : ''}">

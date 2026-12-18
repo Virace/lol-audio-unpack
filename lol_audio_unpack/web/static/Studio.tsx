@@ -1,3 +1,4 @@
+import { useLayoutEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Button } from 'react-aria-components';
 import { motion, useReducedMotion } from 'motion/react';
@@ -8,8 +9,24 @@ import { settings as local, persist } from './preferences.js';
 
 type Settings = { theme: string; adaptive_color: boolean; dense: boolean; collapsed: boolean };
 const toolbar = createRoot(document.getElementById('appearance')!);
+const narrow = matchMedia('(max-width: 679px)');
 function Tools({ light, settings, save }: { light: boolean; settings: Settings; save: () => void }) {
   const reduce = useReducedMotion();
+  // 极窄窗口临时收起试听栏。恢复三栏时继续沿用用户保存的偏好。
+  const [compact, setCompact] = useState(narrow.matches);
+  const [expanded, expand] = useState(false);
+  const collapsed = compact ? !expanded : settings.collapsed;
+  useLayoutEffect(() => {
+    const change = () => {
+      setCompact(narrow.matches);
+      expand(false);
+    };
+    narrow.addEventListener('change', change);
+    return () => narrow.removeEventListener('change', change);
+  }, []);
+  useLayoutEffect(() => {
+    document.body.classList.toggle('collapsed', collapsed);
+  }, [collapsed]);
   return (
     <>
       <div className="theme-switch" role="group" aria-label="外观">
@@ -50,14 +67,16 @@ function Tools({ light, settings, save }: { light: boolean; settings: Settings; 
       <button
         className="toolbar-icon"
         aria-label="显示试听栏"
-        aria-pressed={!settings.collapsed}
-        data-tip={settings.collapsed ? '展开试听栏' : '收起试听栏'}
+        aria-pressed={!collapsed}
+        aria-controls="inspector"
+        data-tip={collapsed ? '展开试听栏' : '收起试听栏'}
         onClick={() => {
+          if (compact) return expand(!expanded);
           settings.collapsed = !settings.collapsed;
           save();
         }}
       >
-        {settings.collapsed ? <PanelRightOpen size={17} /> : <PanelRightClose size={17} />}
+        {collapsed ? <PanelRightOpen size={17} /> : <PanelRightClose size={17} />}
       </button>
     </>
   );
@@ -78,7 +97,6 @@ export function appearance(settings: Settings, save: () => void) {
     updateAccent();
   }
   document.body.classList.toggle('dense', settings.dense);
-  document.body.classList.toggle('collapsed', settings.collapsed);
   toolbar.render(<Tools light={light} settings={settings} save={save} />);
 }
 createRoot(document.querySelector('[data-action="undo"]')!).render(<Undo2 size={16} />);
@@ -113,7 +131,7 @@ for (const side of ['left', 'right'] as const) {
 }
 
 const cover = document.getElementById('cover')!;
-type CoverScope = { champion: string; skin_ids?: number[] };
+type CoverScope = { champion: string; skin_ids?: number[] } | { map: number };
 type Artwork = {
   key: string;
   signal: AbortSignal;
@@ -160,6 +178,7 @@ async function loadCover(scope: CoverScope, key: string, signal: AbortSignal, st
     url = URL.createObjectURL(blob);
     image.src = url;
     image.alt = '';
+    if ('map' in scope) image.className = 'map-cover';
     await image.decode();
     if (signal.aborted) return null;
     if (stamp && blob.size <= 4 * 1024 * 1024) {
@@ -180,7 +199,7 @@ export async function showCover(scope: CoverScope | null, signal?: AbortSignal, 
   if (currentArt?.key === key && currentArt.signal === signal) return;
   const art = scope && signal ? {
     key, signal,
-    portrait: scope.skin_ids?.[0] === 0 ? scope.champion : undefined,
+    portrait: 'champion' in scope && scope.skin_ids?.[0] === 0 ? scope.champion : undefined,
     image: loadCover(scope, key, signal, stamp),
   } : null;
   currentArt = art;

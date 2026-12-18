@@ -52,6 +52,22 @@ const sources: Option[] = [
 ];
 const roots = new WeakMap<HTMLElement, Root>();
 
+// 普通滚轮也能浏览被挤出中栏的分类，触控板横滑和浏览器缩放沿用原生行为。
+function scrollCategories(event: WheelEvent) {
+  const strip = event.currentTarget as HTMLElement;
+  if (event.ctrlKey || event.shiftKey || event.deltaX || !event.deltaY || strip.scrollWidth <= strip.clientWidth) return;
+  const before = strip.scrollLeft;
+  const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? strip.clientWidth : 1;
+  strip.scrollLeft += event.deltaY * unit;
+  if (strip.scrollLeft !== before) event.preventDefault();
+}
+
+function attachStrip(strip: HTMLDivElement | null) {
+  if (!strip) return;
+  strip.addEventListener('wheel', scrollCategories, { passive: false });
+  return () => strip.removeEventListener('wheel', scrollCategories);
+}
+
 // 在列表构建前处理随来源、类型和共享范围改变而失效的筛选。关键字无结果时仍保留用户选择。
 export function renderFilters(element: HTMLElement, model: Model, refresh: () => void, ctx: Context) {
   const raw = [...new Set(model.events.filter((e) => visibleEvent(model, e)).map((e) => e.category))].sort();
@@ -284,7 +300,7 @@ function Filters({ m, raw, families, branches, apply }: Props) {
         if (['ArrowUp', 'ArrowDown', ' '].includes(e.key)) e.stopPropagation();
       }}
     >
-      <div className="facet-strip">
+      <div className="facet-strip" ref={attachStrip}>
         {families.map(([group, title]) => {
           const selected = group === m.group;
           const items = branches.get(group) ?? [];
