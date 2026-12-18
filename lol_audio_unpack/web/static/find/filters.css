@@ -121,12 +121,12 @@
   color: var(--primary-fg);
   background-color: var(--primary);
 }
-body:not(.theme-light) .facet-pair,
-body:not(.theme-light) .facets button {
+body[data-theme='hextech'] .facet-pair,
+body[data-theme='hextech'] .facets button {
   border-radius: 2px;
 }
-body:not(.theme-light) .facet-pair[data-active='true'],
-body:not(.theme-light) .facet-options button[aria-pressed='true'] {
+body[data-theme='hextech'] .facet-pair[data-active='true'],
+body[data-theme='hextech'] .facet-options button[aria-pressed='true'] {
   color: #f8e4b3;
   background: linear-gradient(#453822, #1d2329);
   box-shadow: inset 0 0 0 1px #b49760;
@@ -150,7 +150,7 @@ body:not(.theme-light) .facet-options button[aria-pressed='true'] {
   box-shadow: var(--shadow);
   padding: 10px 12px;
 }
-body:not(.theme-light) .facet-panel {
+body[data-theme='hextech'] .facet-panel {
   border-radius: 2px;
   border-color: #80683b;
 }

@@ -1,4 +1,4 @@
-// 固定色相和饱和度，按相对亮度调深。让白色图标和浅色选中行上的小字都看得清。
+// 按相对亮度确定浅底上的强调色。深色主题沿用取样色相，在样式中统一明度和彩度。
 function accent(hue: number) {
   const channels = [0, 120, 240].map((primary) => {
     const distance = Math.abs(hue - primary);
@@ -8,7 +8,7 @@ function accent(hue: number) {
   const linear = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
   let low = 0,
     high = 0.92;
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < 9; i++) {
     const scale = (low + high) / 2;
     const [r, g, b] = channels.map((c) => linear(c * scale));
     const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;

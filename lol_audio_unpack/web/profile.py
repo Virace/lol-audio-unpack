@@ -33,7 +33,8 @@ _OPTIONS = {
     "last_source": ("game", "library"),
     "format": EXPORT_FORMATS,
     "sample_format": SAMPLE_FORMATS,
-    "theme": ("light", "dark", "auto"),
+    "theme": ("clean", "hextech"),
+    "color_mode": ("light", "dark", "auto"),
     "mode": ("once", "continuous", "list", "loop", "random"),
 }
 _TRACK_TEXT = {
@@ -133,22 +134,37 @@ def _profile_file():
     return file
 
 
-def startup_setting(name, default):
-    """启动时只读一项偏好，不建库、不加载收藏。配置错误留给正常初始化流程报告。"""
+def _appearance(settings):
+    # 旧版将海克斯记作 dark。旧 auto 跟随系统，但始终留在清爽主题内。
+    theme = settings.get("theme")
+    mode = settings.get("color_mode", "auto" if theme == "auto" else "light")
+    return {
+        "theme": "hextech" if theme in ("dark", "hextech") else "clean",
+        "color_mode": mode if mode in _OPTIONS["color_mode"] else "light",
+    }
+
+
+def startup_settings(*names):
+    """只读启动所需的偏好，不建库、不加载收藏。配置错误留给正常初始化流程报告。"""
     try:
         file = _profile_file()
         if file.is_file():
             with closing(
                 sqlite3.connect(file.as_uri() + "?mode=ro", uri=True, timeout=0.1)
             ) as db:
-                row = db.execute(
-                    "SELECT value FROM settings WHERE name=?", (name,)
-                ).fetchone()
-            if row and _valid_setting(name, value := json.loads(row[0])):
-                return value
+                rows = db.execute(
+                    f"SELECT name, value FROM settings WHERE name IN ({','.join('?' for _ in names)})",
+                    names,
+                )
+                return {k: json.loads(v) for k, v in rows}
     except OSError, sqlite3.Error, ValueError:
         pass
-    return default
+    return {}
+
+
+def startup_theme():
+    options = _appearance(startup_settings("theme", "color_mode"))
+    return "hextech" if options["theme"] == "hextech" else options["color_mode"]
 
 
 @contextmanager
@@ -183,6 +199,7 @@ def read():
             json.loads(track)
             for (track,) in db.execute("SELECT track FROM favorites ORDER BY seq DESC")
         ]
+    settings.update(_appearance(settings))
     # 旧收藏可能把英雄的 MUS 容器记成音效。按原始来源修正展示，不改收藏身份和记录。
     for track in favorites:
         if (

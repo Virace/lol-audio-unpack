@@ -1,5 +1,5 @@
 /* 两套外观保持同一组栏宽、列表密度与交互热区。 */
-body:not(.theme-light) {
+body[data-theme='hextech'] {
   --bg-rail: #04111c;
   --bg-main: #06131f;
   --bg-inspect: #05101b;
@@ -20,7 +20,7 @@ body:not(.theme-light) {
   --wave-lit: #34d8e6;
   --wave-bg: #06131f;
 }
-body.theme-light {
+body[data-theme='light'] {
   --bg-rail: #f6f8fd;
   --bg-inspect: #f6f8fd;
   --surface-2: #f1f4fa;
@@ -28,14 +28,34 @@ body.theme-light {
   --text-2: #55637c;
   --text-3: #687892;
   --primary: #525fd0;
-  --play-accent: var(--primary);
   --active-bg: #e9edff;
-  --wave-lit: var(--primary);
   --wave-idle: #99a9cb;
+}
+body[data-theme='dark'] {
+  --bg-rail: #101421;
+  --bg-main: #141928;
+  --bg-inspect: #101421;
+  --surface: #20273b;
+  --surface-2: #1b2235;
+  --hover: #b3c2ff12;
+  --active-bg: #283254;
+  --border: #2b3349;
+  --border-strong: #414e6a;
+  --text: #edf1ff;
+  --text-2: #b2bed7;
+  --text-3: #909eba;
+  --primary: #acb8ff;
+  --primary-fg: #101428;
+  --play-fg: var(--primary-fg);
+  --wave-idle: #536289;
+}
+body:not([data-theme='hextech']) {
+  --play-accent: var(--primary);
+  --wave-lit: var(--primary);
   --wave-bg: transparent;
 }
 /* 顶栏与三栏共享强调色。批量处理会隐藏音频检索并保留原选择，离开时不沿用其颜色。 */
-body.theme-light.has-art-color:has(#find:not([hidden], .show-favorites)) {
+body[data-theme='light'].has-art-color:has(#find:not([hidden], .show-favorites)) {
   --primary: var(--art-color);
   --bg-rail: color-mix(in srgb, var(--primary) 4%, white);
   --bg-inspect: var(--bg-rail);
@@ -43,7 +63,29 @@ body.theme-light.has-art-color:has(#find:not([hidden], .show-favorites)) {
   --active-bg: color-mix(in srgb, var(--primary) 10%, white);
   --wave-idle: color-mix(in srgb, var(--primary) 40%, white);
 }
-.theme-light .input:focus {
+/* 取色时用稳定的炭灰底，避免蓝底与暖色、绿色冲突，也避免切换英雄时整页变色。 */
+body[data-theme='dark'].has-art-color:has(#find:not([hidden], .show-favorites)) {
+  --primary: color-mix(in srgb, var(--art-color) 40%, white);
+  @supports (color: oklch(from red 82% 0.095 h)) {
+    --primary: oklch(from var(--art-color) 82% 0.095 h);
+  }
+  --primary-fg: #101518;
+  --bg-rail: #111318;
+  --bg-main: #191c22;
+  --bg-inspect: var(--bg-rail);
+  --surface: #252932;
+  --surface-2: color-mix(in srgb, var(--primary) 4%, var(--bg-main));
+  --border: #2e333c;
+  --border-strong: #474e5c;
+  --text: #f0f2f7;
+  --text-2: #bfc5d2;
+  --text-3: #989fac;
+  --hover: #ffffff0e;
+  --idle-play-color: var(--text-2);
+  --active-bg: color-mix(in srgb, var(--primary) 14%, var(--bg-main));
+  --wave-idle: color-mix(in srgb, var(--primary) 40%, var(--bg-main));
+}
+body:not([data-theme='hextech']) .input:focus {
   box-shadow: 0 0 0 2px var(--active-bg);
 }
 #find, .tri-layout.batch {
@@ -116,38 +158,37 @@ body:has(#find[hidden]):has(#batch[hidden]) #restore-layout {
   font-size: 16px;
   letter-spacing: -0.5px;
 }
-.topbar .tb-group > svg {
-  background: var(--primary);
-  color: white;
-  stroke: white;
-  stroke-width: 2.4;
-  border-radius: 8px;
+.brand-logo {
+  flex: none;
   width: 30px;
   height: 30px;
-  padding: 3px;
+  background: center / contain no-repeat;
+  background-image: image-set(url('/orbit-light-small.svg') 1x, url('/orbit-light.svg') 2x);
 }
-body:not(.theme-light) .topbar {
+body[data-theme='dark'] .brand-logo {
+  background-image: image-set(url('/orbit-dark-small.svg') 1x, url('/orbit-dark.svg') 2x);
+}
+body[data-theme='hextech'] .brand-logo {
+  background-image: image-set(url('/orbit-hextech-small.svg') 1x, url('/orbit-hextech.svg') 2x);
+}
+body[data-theme='hextech'] .topbar {
   box-shadow: inset 0 2px #987440;
   border-bottom-color: #514630;
   background: linear-gradient(#091a2a, #06121d);
 }
-body:not(.theme-light) .brand {
+body[data-theme='hextech'] .brand {
   font-family: Georgia, serif;
   color: #f1dbaf;
 }
-body:not(.theme-light) .tb-group > svg {
-  stroke: var(--play-accent);
-  background: #092636;
-  border: 1px solid #ac8b4a;
-  border-radius: 50%;
-}
-body:not(.theme-light)
+body[data-theme='hextech']
   :is(
     .btn,
     .input,
     .seg,
     .seg button,
+    .src-btn,
     .skin-inline-btn,
+    .skin-pill-btn,
     .fchip,
     .badge,
     .cat-tab,
@@ -155,20 +196,20 @@ body:not(.theme-light)
   ) {
   border-radius: 2px;
 }
-body:not(.theme-light) .seg:not(.has-choice) button.active {
+body[data-theme='hextech'] .seg:not(.has-choice) button.active {
   box-shadow: inset 0 0 0 1px #947644;
   background: linear-gradient(#322c20, #112232);
   color: var(--primary);
 }
-body:not(.theme-light) .btn-primary {
+body[data-theme='hextech'] .btn-primary {
   color: #98ebf1;
   border: 1px solid #15bac7;
   background: linear-gradient(#144259, #082433);
 }
-body:not(.theme-light) .btn-primary:hover {
+body[data-theme='hextech'] .btn-primary:hover {
   box-shadow: inset 0 0 13px #2acddd52;
 }
-body:not(.theme-light) .mid-hero-hd {
+body[data-theme='hextech'] .mid-hero-hd {
   background: radial-gradient(ellipse at 20% -35%, #15415988, transparent 75%);
 }
 #find .av { border-radius: 19%; }

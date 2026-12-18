@@ -162,7 +162,7 @@ class Setup:
         if onboarding and (error or not migration.has_content(layout["library"])):
             raise ValueError("请刷新页面并先确认存储位置")
         if error:
-            raise ValueError("请在工作台设置中确认存储位置")
+            raise ValueError("请在设置中确认存储位置")
         paths.save(
             {**config, "client": source["scope"]["client"], "locale": source["locale"]}
         )

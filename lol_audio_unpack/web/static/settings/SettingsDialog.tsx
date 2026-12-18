@@ -1,9 +1,10 @@
-import { useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { api, clearLibraryPortraits } from '../shared/common';
 import { closeDialog, DialogFooter, PathField, problem, showDialog } from '../shared/dialog';
 import { DeliveryFields, deliveryPreferences } from '../delivery/DeliveryFields';
 import { OutputDevices } from '../player/OutputDevices';
-import { settings } from './preferences';
+import { commitPreferences, settings } from './preferences';
+import { appearance } from '../shell/Studio';
 import { Segments } from '../shared/Segments';
 import { migrationView, OutputField, outputState, type Boot } from './setup';
 import type { TaskContext } from '../tasks/task-types';
@@ -11,7 +12,6 @@ import type { TaskContext } from '../tasks/task-types';
 type LibraryContext = Pick<TaskContext, 'blocked'>;
 type SettingsContext = LibraryContext &
   Pick<TaskContext, 'openFolder'> & {
-    save: (changes: Partial<typeof settings>) => Promise<unknown>;
     refresh: (page: Page) => void;
   };
 
@@ -64,7 +64,8 @@ const pages = [
   ['player', '播放器'],
   ['delivery', '存储与导出'],
 ] as const;
-const themes = { light: '清爽', dark: '海克斯', auto: '跟随系统' };
+const themes = { clean: '清爽', hextech: '海克斯' };
+const colorModes = { light: '浅色', dark: '深色', auto: '跟随系统' };
 const sources = { game: '游戏目录', library: '媒体库', last: '上次使用' };
 const levels = { error: '错误', warning: '警告', info: '信息', debug: '调试' };
 const logNotes = {
@@ -100,6 +101,7 @@ function Choice<K extends string>({ id, label, labels, value, onChange }: Choice
 function editablePreferences() {
   const {
     theme,
+    color_mode,
     startup_source,
     adaptive_color,
     recent,
@@ -113,6 +115,7 @@ function editablePreferences() {
   } = settings;
   return {
     theme,
+    color_mode,
     startup_source,
     adaptive_color,
     recent,
@@ -147,6 +150,12 @@ function SettingsDialog({ ctx, boot, logs, profileDirectory, initialPage, onSave
   const [level, setLevel] = useState(logs.level);
   const [pending, setPending] = useState(false);
   const submit = useRef<HTMLButtonElement>(null);
+  const { theme, color_mode, adaptive_color } = draft;
+  useLayoutEffect(() => {
+    appearance({ theme, color_mode, adaptive_color });
+  }, [theme, color_mode, adaptive_color]);
+  // 取消、Esc、关闭或被其他弹窗替换时都恢复到最后一次保存的外观。
+  useLayoutEffect(() => () => appearance(settings), []);
   const saving = draft.save_visible
     ? draft.save_preview
       ? 'both'
@@ -155,9 +164,9 @@ function SettingsDialog({ ctx, boot, logs, profileDirectory, initialPage, onSave
       ? 'listen'
       : 'off';
 
-  function toggle(key: Toggle, id: string, label: string, hidden = false) {
+  function toggle(key: Toggle, id: string, label: string) {
     return (
-      <label className="pref-option" hidden={hidden}>
+      <label className="pref-option">
         <span>{label}</span>
         <input
           type="checkbox"
@@ -184,7 +193,8 @@ function SettingsDialog({ ctx, boot, logs, profileDirectory, initialPage, onSave
     setPending(true);
     try {
       if (level !== logs.level) await api('diagnostics', { level });
-      await ctx.save({ ...draft, ...delivery });
+      await commitPreferences({ ...draft, ...delivery });
+      if (!submit.current) appearance(settings);
       if (value !== boot.custom || boot.outputError) {
         const result = await api('setup', { action: 'output', root: value });
         if (result.moving) return migrationView(() => ctx.refresh('delivery'));
@@ -218,6 +228,18 @@ function SettingsDialog({ ctx, boot, logs, profileDirectory, initialPage, onSave
           value={draft.theme}
           onChange={(theme) => setDraft({ ...draft, theme })}
         />
+        {theme === 'clean' && (
+          <>
+            <Choice
+              id="color-mode"
+              label="颜色模式"
+              labels={colorModes}
+              value={color_mode}
+              onChange={(color_mode) => setDraft({ ...draft, color_mode })}
+            />
+            {toggle('adaptive_color', 'adaptive-color', '跟随英雄和地图配色')}
+          </>
+        )}
         <Choice
           id="startup-source"
           label="启动时加载"
@@ -225,7 +247,6 @@ function SettingsDialog({ ctx, boot, logs, profileDirectory, initialPage, onSave
           value={draft.startup_source}
           onChange={(startup_source) => setDraft({ ...draft, startup_source })}
         />
-        {toggle('adaptive_color', 'adaptive-color', '跟随英雄和地图配色', draft.theme === 'dark')}
         {toggle('recent', 'show-recent', '显示最近访问的 4 个对象')}
         {toggle('hide_base', 'hide-default', '默认隐藏与原皮共用的声音')}
         {toggle('ignore_revision', 'ignore-revision', '忽略游戏版本修订号')}
@@ -297,7 +318,7 @@ export function openSettings(
   onSaved: () => void,
 ) {
   showDialog(
-    '工作台设置',
+    '设置',
     <SettingsDialog
       ctx={ctx}
       boot={boot}

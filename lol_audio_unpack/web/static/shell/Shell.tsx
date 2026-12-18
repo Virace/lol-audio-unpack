@@ -119,7 +119,7 @@ function Header({
   return (
     <>
       <div className="tb-group">
-        <Icon name="waveform" size={25} />
+        <span className="brand-logo" role="img" aria-label="LoL Audio Unpack" />
         <b className="brand">LoL Audio Unpack</b>
         <nav className="seg" aria-label="工作模式">
           <Segments

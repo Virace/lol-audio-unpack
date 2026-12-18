@@ -11,7 +11,8 @@ type Preferences = {
   format: ExportFormat;
   sample_format: SampleFormat;
   open_after_export: boolean;
-  theme: string;
+  theme: 'clean' | 'hextech';
+  color_mode: 'light' | 'dark' | 'auto';
   adaptive_color: boolean;
   dense: boolean;
   group_type: boolean;
@@ -40,7 +41,8 @@ const defaults: Preferences = {
   hardlink: false,
   format: 'wav',
   open_after_export: false,
-  theme: 'light',
+  theme: 'clean',
+  color_mode: 'light',
   adaptive_color: true,
   dense: false,
   sample_format: 'pcm16',
@@ -73,6 +75,31 @@ export function loadSettings(values: Partial<Preferences>) {
   saved = { ...defaults, ...values };
   ready = true;
 }
+function write(changes: Partial<Preferences>) {
+  return queue.then(async () => {
+    await api('profile-update', { settings: changes });
+  });
+}
+
+// 设置弹窗的草稿只在写入成功后合入。失败时不能被之后的音量、设备等即时保存顺带写入。
+export function commitPreferences(draft: Partial<Preferences> & Pick<Preferences, 'theme' | 'color_mode'>) {
+  const changes = Object.fromEntries(
+    Object.entries(draft).filter(([key, value]) => settings[key as keyof Preferences] !== value),
+  );
+  if (!Object.keys(changes).length) return queue;
+  // 旧版只用一个键，首次切到海克斯时也要记住清爽原先的跟随系统选择。
+  if ('theme' in changes || 'color_mode' in changes) {
+    changes.theme = draft.theme;
+    changes.color_mode = draft.color_mode;
+  }
+  const request = write(changes).then(() => {
+    Object.assign(settings, changes);
+    Object.assign(saved, changes);
+  });
+  queue = request.catch(() => {});
+  return request;
+}
+
 export function persist(patch: Partial<Preferences> = {}) {
   Object.assign(settings, patch);
   if (!ready) return Promise.resolve();
@@ -80,9 +107,7 @@ export function persist(patch: Partial<Preferences> = {}) {
   const changes = Object.fromEntries(changed.map((key) => [key, settings[key]]));
   if (!Object.keys(changes).length) return queue;
   Object.assign(saved, changes);
-  const request = queue.then(async () => {
-    await api('profile-update', { settings: changes });
-  });
+  const request = write(changes);
   queue = request.catch((error) => {
     for (const key of changed) if (saved[key] === changes[key]) delete saved[key];
     toast(errorText(error, '本地设置未能保存 · '));

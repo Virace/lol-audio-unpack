@@ -101,6 +101,9 @@
 .sound-row .play-btn {
   height: 25px;
   width: 25px;
+  color: var(--idle-play-color, var(--primary));
+}
+.sound-row:is(:hover, :focus-within) .play-btn {
   color: var(--primary);
 }
 .sound-row:hover {
@@ -152,10 +155,13 @@
   color: var(--play-accent);
 }
 /* 进度条会叠在选中底色上，给填充区内的小字留出对比度。 */
-.theme-light .sound-row.playing > b {
+body[data-theme='light'] .sound-row.playing > b {
   color: color-mix(in srgb, var(--play-accent) 88%, black);
 }
-.theme-light .sound-row.selected :is(small, [data-duration]) {
+body[data-theme='dark'] .sound-row.playing > b {
+  color: color-mix(in srgb, var(--play-accent) 82%, white);
+}
+body:not([data-theme='hextech']) .sound-row.selected :is(small, [data-duration]) {
   color: color-mix(in srgb, var(--text-2) 80%, var(--text));
 }
 .sound-row.selected,

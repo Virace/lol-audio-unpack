@@ -5,7 +5,7 @@
   border-bottom: 1px solid var(--border);
   margin-bottom: 10px;
 }
-.theme-light .web-player {
+body:not([data-theme='hextech']) .web-player {
   --control-radius: 7px;
 }
 .web-player :is(.player-title, .player-controls, .transport, .ab-controls, [data-ui='speed']) {
@@ -131,8 +131,8 @@
   border-radius: 50%;
   transition: background-color .15s, color .15s, box-shadow .15s;
 }
-.theme-light .web-player .transport [data-ui='play'] {
-  color: white;
+body:not([data-theme='hextech']) .web-player .transport [data-ui='play'] {
+  color: var(--play-fg);
   background: var(--tone);
 }
 .web-player .transport [data-ui='play']:hover {

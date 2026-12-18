@@ -57,7 +57,7 @@ input:is([type='checkbox'], [type='radio']):not([role='switch']) {
 .batch input[type='checkbox']:not([role='switch']) {
   margin: 0;
 }
-body:not(.theme-light) input[type='checkbox']:not([role='switch']) {
+body[data-theme='hextech'] input[type='checkbox']:not([role='switch']) {
   border-radius: 2px;
   border-color: var(--border-strong);
 }
@@ -119,7 +119,7 @@ body {
   --option-radius: 5px;
   --picker-edge: var(--border-strong);
 }
-body:not(.theme-light) {
+body[data-theme='hextech'] {
   --picker-radius: 3px;
   --option-radius: 2px;
 }

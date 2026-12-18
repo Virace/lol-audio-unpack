@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="LoL Audio Unpack · 清爽 · 浅色">
+  <title>星轨唱片 · 清爽 · 浅色</title>
+  <desc>蓝紫唱片上的播放键和斜向星环。</desc>
+  <defs>
+    <linearGradient id="disc" x1="0" y1="0" x2=".9" y2="1">
+      <stop offset="0" stop-color="#64d6ff"/>
+      <stop offset=".32" stop-color="#4776f4"/>
+      <stop offset=".70" stop-color="#5148dd"/>
+      <stop offset="1" stop-color="#3020a6"/>
+    </linearGradient>
+    <linearGradient id="sheen" x1="0" y1="0" x2=".9" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity=".65"/>
+      <stop offset=".57" stop-color="#80cbff" stop-opacity=".24"/>
+      <stop offset="1" stop-color="#83ecff" stop-opacity=".5"/>
+    </linearGradient>
+    <linearGradient id="trail" gradientUnits="userSpaceOnUse" x1="-276" y1="0" x2="276" y2="0">
+      <stop offset="0" stop-color="#253ba7"/>
+      <stop offset=".13" stop-color="#473bc0"/>
+      <stop offset=".35" stop-color="#7b5ee8"/>
+      <stop offset=".58" stop-color="#4969f3"/>
+      <stop offset=".87" stop-color="#17b6e5"/>
+      <stop offset="1" stop-color="#2651bf"/>
+    </linearGradient>
+    <linearGradient id="button" x1="0" y1="0" x2=".9" y2="1">
+      <stop offset="0.0000" stop-color="#4877f4"/>
+      <stop offset="1.0000" stop-color="#442bbe"/>
+    </linearGradient>
+    <clipPath id="orbitClip">
+      <path clip-rule="evenodd" d="M-308 -240H308V240H-308Z M213 0A213 213 0 0 0 -213 0Z"/>
+    </clipPath>
+  </defs>
+  <g transform="translate(256 256) scale(.958) translate(-256 -256)">
+    <g id="record">
+      <circle cx="256" cy="256" r="213" fill="#ffffff"/>
+      <circle cx="256" cy="256" r="202" fill="url(#disc)"/>
+      <g>
+        <g transform="rotate(13 256 256)">
+          <path d="M256 54A202 202 0 0 0 82 153Q114 222 178 243Q156 120 256 54Z" fill="url(#sheen)"/>
+        </g>
+        <g transform="rotate(133 256 256)">
+          <path d="M256 54A202 202 0 0 0 82 153Q114 222 178 243Q156 120 256 54Z" fill="url(#sheen)"/>
+        </g>
+        <g transform="rotate(253 256 256)">
+          <path d="M256 54A202 202 0 0 0 82 153Q114 222 178 243Q156 120 256 54Z" fill="url(#sheen)"/>
+        </g>
+      </g>
+      <circle cx="256" cy="256" r="127" fill="none" stroke="#c2e9ff" stroke-width="3.4" opacity=".58"/>
+      <circle cx="256" cy="256" r="152" fill="none" stroke="#c2e9ff" stroke-width="3.4" opacity=".45"/>
+      <circle cx="256" cy="256" r="177" fill="none" stroke="#c2e9ff" stroke-width="3.4" opacity=".58"/>
+      <circle cx="256" cy="256" r="92" fill="#ffffff"/>
+      <circle cx="256" cy="256" r="92" fill="none" stroke="#eef8ff" stroke-width="6"/>
+      <path d="M230 211Q230 203 238 208L306 251Q314 256 306 261L238 304Q230 309 230 301Z" fill="url(#button)" stroke-linejoin="round" stroke="url(#button)" stroke-width="5"/>
+    </g>
+    <g id="orbit">
+      <g transform="translate(256 256) rotate(-33)">
+        <g clip-path="url(#orbitClip)">
+          <ellipse rx="276" ry="116" fill="none" stroke="#ffffff" stroke-width="34"/>
+          <ellipse rx="276" ry="116" fill="none" stroke="url(#trail)" stroke-width="18"/>
+        </g>
+      </g>
+    </g>
+    <g id="lights" stroke="#383ebc" stroke-width="5.5" stroke-linejoin="round" paint-order="stroke fill">
+      <g transform="translate(199.04 413.96)">
+        <path d="M0 -34 Q1 -1 26.52 0 Q1 1 0 34 Q-1 1 -26.52 0 Q-1 -1 0 -34Z" fill="#ffffff"/>
+      </g>
+      <g transform="translate(423.48 268.21)">
+        <path d="M0 -32 Q1 -1 24.96 0 Q1 1 0 32 Q-1 1 -24.96 0 Q-1 -1 0 -32Z" fill="#ffffff"/>
+      </g>
+    </g>
+  </g>
+</svg>

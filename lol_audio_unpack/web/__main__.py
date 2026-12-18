@@ -14,7 +14,12 @@ from .routes import dispatch
 from .setup import PLAYBACK_SLOTS, Setup
 
 STATIC = Path(__file__).with_name("dist")
-TYPES = {".css": "text/css", ".js": "text/javascript", ".html": "text/html"}
+TYPES = {
+    ".css": "text/css",
+    ".js": "text/javascript",
+    ".html": "text/html",
+    ".svg": "image/svg+xml",
+}
 ASSETS = {"/" + f.name: f for f in STATIC.glob("*") if f.suffix in TYPES}
 
 
@@ -108,7 +113,7 @@ class Handler(BaseHTTPRequestHandler):
             diagnostics.http("static", 500, exc)
             return self.send_error(500, f"Failed to load workbench ({self.request_id})")
         if asset.name == "index.html":
-            theme = profile.startup_setting("theme", "light")
+            theme = profile.startup_theme()
             content = content.replace(
                 b'data-startup="light"', f'data-startup="{theme}"'.encode(), 1
             )
@@ -203,7 +208,7 @@ def main():
         server.previews = audio.Previews(server)
         url = f"http://{server.address}/"
         print(f"请在浏览器中打开 {url}  ·  Ctrl+C 停止", flush=True)
-        if profile.startup_setting("open_browser", False):
+        if profile.startup_settings("open_browser").get("open_browser") is True:
             try:
                 opened = webbrowser.open(url)
             except OSError, webbrowser.Error:

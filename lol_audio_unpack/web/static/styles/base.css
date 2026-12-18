@@ -38,7 +38,7 @@
 }
 
 /* 浅色现代桌面工具主题（温润浅灰侧栏 + 纯净白主画布 + 沉稳钴蓝） */
-body.theme-light {
+body[data-theme='light'] {
   --favorite: #df4968;
   --bg-rail: #F1F4F8;
   --bg-main: #FFFFFF;

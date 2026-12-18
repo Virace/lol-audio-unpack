@@ -3,7 +3,7 @@ import { api, portraitUrl, toast } from '../shared/common';
 import { artworkColor } from './palette';
 import { settings as local, persist } from '../settings/preferences';
 
-type Settings = { theme: string; adaptive_color: boolean; dense: boolean };
+type Appearance = Pick<typeof local, 'theme' | 'color_mode' | 'adaptive_color'>;
 export function Tools({ dense, save }: { dense: boolean; save: (patch: { dense: boolean }) => void }) {
   return (
     <>
@@ -32,22 +32,29 @@ export function Tools({ dense, save }: { dense: boolean; save: (patch: { dense: 
     </>
   );
 }
-function applyTheme(theme: string) {
-  const light = theme === 'light' || (theme === 'auto' && matchMedia('(prefers-color-scheme:light)').matches);
-  document.body.classList.toggle('theme-light', light);
-  return light;
-}
 // 迁移中或配置读取失败时也沿用首页带来的主题。
-applyTheme(document.documentElement.dataset.startup ?? local.theme);
+let mode = document.documentElement.dataset.startup ?? local.color_mode;
+const systemDark = matchMedia('(prefers-color-scheme: dark)');
+const favicon = document.querySelector<HTMLLinkElement>('link[rel="icon"]')!;
+function applyTheme() {
+  const theme = mode === 'auto' ? (systemDark.matches ? 'dark' : 'light') : mode;
+  if (document.body.dataset.theme === theme) return;
+  document.body.dataset.theme = theme;
+  favicon.href = './orbit-' + theme + '-small.svg';
+}
+applyTheme();
+systemDark.addEventListener('change', () => {
+  if (mode === 'auto') applyTheme();
+});
 
-export function appearance(settings: Settings) {
-  const light = applyTheme(settings.theme);
-  const adaptive = light && settings.adaptive_color;
+export function appearance(settings: Appearance) {
+  mode = settings.theme === 'hextech' ? 'hextech' : settings.color_mode;
+  applyTheme();
+  const adaptive = mode !== 'hextech' && settings.adaptive_color;
   if (adaptive !== useArtworkColor) {
     useArtworkColor = adaptive;
     updateAccent();
   }
-  document.body.classList.toggle('dense', settings.dense);
 }
 
 const layout = document.body;
@@ -98,32 +105,37 @@ type Artwork = {
   signal: AbortSignal;
   portrait?: string;
   image: Promise<HTMLImageElement | null>;
+  color?: Promise<ReturnType<typeof artworkColor>>;
 };
 let currentArt: Artwork | null = null;
 let useArtworkColor = false;
+
+async function sampleArtwork(art: Artwork) {
+  // 原皮头像更突出英雄本身。没有可用头像时才回到原画，其他款式只取自己的原画。
+  if (art.portrait) {
+    try {
+      const url = await portraitUrl(art.portrait);
+      if (url && art === currentArt && !art.signal.aborted) {
+        const icon = new Image();
+        icon.src = url;
+        await icon.decode();
+        const color = artworkColor(icon);
+        if (color) return color;
+      }
+    } catch {
+      /* 头像解码失败时仍可用原画。 */
+    }
+  }
+  const image = await art.image;
+  return image && art === currentArt && !art.signal.aborted ? artworkColor(image) : null;
+}
 
 async function updateAccent() {
   const art = currentArt;
   let color = null;
   if (art && useArtworkColor) {
-    // 原皮头像更突出英雄本身。没有可用头像时才回到原画，其他款式只取自己的原画。
-    if (art.portrait) {
-      try {
-        const url = await portraitUrl(art.portrait);
-        if (url && art === currentArt && !art.signal.aborted) {
-          const icon = new Image();
-          icon.src = url;
-          await icon.decode();
-          color = artworkColor(icon);
-        }
-      } catch {
-        /* 头像解码失败时仍可用原画。 */
-      }
-    }
-    if (!color) {
-      const image = await art.image;
-      if (image && art === currentArt && !art.signal.aborted) color = artworkColor(image);
-    }
+    // 同一张图的深浅色共用一次取样，切换预览不重复请求或解码。
+    color = await (art.color ??= sampleArtwork(art));
     if (art !== currentArt || art.signal.aborted || !useArtworkColor) return;
   }
   document.body.style.setProperty('--art-color', color);

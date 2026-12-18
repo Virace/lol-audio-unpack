@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="30" height="30" viewBox="0 0 512 512" role="img" aria-label="LoL Audio Unpack · 清爽 · 浅色 · 小尺寸">
+  <title>星轨唱片 · 清爽 · 浅色 · 小尺寸</title>
+  <desc>蓝紫唱片上的播放键和斜向星环。</desc>
+  <defs>
+    <linearGradient id="disc" x1="0" y1="0" x2=".9" y2="1">
+      <stop offset="0" stop-color="#64d6ff"/>
+      <stop offset=".32" stop-color="#4776f4"/>
+      <stop offset=".70" stop-color="#5148dd"/>
+      <stop offset="1" stop-color="#3020a6"/>
+    </linearGradient>
+    <clipPath id="orbitClip">
+      <path clip-rule="evenodd" d="M-308 -240H308V240H-308Z M213 0A213 213 0 0 0 -213 0Z"/>
+    </clipPath>
+  </defs>
+  <g transform="translate(256 256) scale(.952) translate(-256 -256)">
+    <g id="record">
+      <circle cx="256" cy="256" r="213" fill="#ffffff"/>
+      <circle cx="256" cy="256" r="202" fill="url(#disc)"/>
+      <g transform="rotate(12 256 256)">
+        <path d="M249 83A173 173 0 0 0 95 193L149 225Q169 116 249 83Z" fill="#ffffff" opacity="0.27"/>
+      </g>
+      <g transform="rotate(132 256 256)">
+        <path d="M249 83A173 173 0 0 0 95 193L149 225Q169 116 249 83Z" fill="#ffffff" opacity="0.27"/>
+      </g>
+      <g transform="rotate(252 256 256)">
+        <path d="M249 83A173 173 0 0 0 95 193L149 225Q169 116 249 83Z" fill="#ffffff" opacity="0.27"/>
+      </g>
+      <circle cx="256" cy="256" r="106" fill="#ffffff"/>
+      <path d="M219 186L325 256 219 326Z" fill="#414bd4" stroke="#414bd4" stroke-width="14" stroke-linejoin="round"/>
+    </g>
+    <g id="orbit">
+      <g transform="translate(256 256) rotate(-33)">
+        <g clip-path="url(#orbitClip)">
+          <ellipse rx="272" ry="132" fill="none" stroke="#ffffff" stroke-width="48"/>
+          <ellipse rx="272" ry="132" fill="none" stroke="#3b4adb" stroke-width="27"/>
+        </g>
+      </g>
+    </g>
+    <g id="lights" stroke="#383ebc" stroke-width="13" stroke-linejoin="round" paint-order="stroke fill">
+      <g transform="translate(233 416)">
+        <path d="M0 -37 Q4 -4 30 0 Q4 4 0 37 Q-4 4 -30 0 Q-4 -4 0 -37Z" fill="#ffffff"/>
+      </g>
+      <g transform="translate(408 303)">
+        <path d="M0 -35 Q4 -4 29 0 Q4 4 0 35 Q-4 4 -29 0 Q-4 -4 0 -35Z" fill="#ffffff"/>
+      </g>
+    </g>
+  </g>
+</svg>

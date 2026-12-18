@@ -69,7 +69,7 @@ function render() {
 
 function save(changes: Partial<typeof settings> = {}) {
   Object.assign(settings, changes);
-  appearance(settings);
+  document.body.classList.toggle('dense', settings.dense);
   render();
   return persist();
 }
@@ -245,6 +245,7 @@ async function init(): Promise<void> {
     const profile = await api('profile');
     profileDirectory = profile.directory;
     loadSettings(profile.settings);
+    appearance(settings);
     setFavorites(profile.favorites);
     save();
     window.dispatchEvent(new Event('profile-loaded'));
@@ -285,7 +286,4 @@ async function init(): Promise<void> {
   }
 }
 
-matchMedia('(prefers-color-scheme:light)').addEventListener('change', () => {
-  if (settings.theme === 'auto') save();
-});
 init();

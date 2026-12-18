@@ -18,12 +18,12 @@
   object-position: 64% 30%;
 }
 #cover img.map-cover { object-position: center 68%; }
-body:not(.theme-light) #cover {
+body[data-theme='hextech'] #cover {
   margin: 0 -16px 9px;
   border-radius: 0;
   mask-image: linear-gradient(black 76%, transparent);
 }
-.theme-light .right-scroll:has(#cover:not([hidden])) {
+body:not([data-theme='hextech']) .right-scroll:has(#cover:not([hidden])) {
   background: linear-gradient(to bottom, color-mix(in srgb, var(--primary) 12%, transparent), transparent 370px);
 }
 .right-hd {
@@ -104,7 +104,7 @@ body:not(.theme-light) #cover {
   #search { min-width: 102px; padding-inline: 6px; }
   #selection-bar { padding: 4px 9px; }
   #inspector .right-scroll { padding-inline: 9px; }
-  body:not(.theme-light) #cover { margin-inline: -9px; }
+  body[data-theme='hextech'] #cover { margin-inline: -9px; }
   .web-player [data-ui='speed'] button { padding-inline: 3px; min-width: 27px; }
   .web-player .player-controls { gap: 3px; }
   .batch .mid-hero-hd { padding-inline: 9px; }
@@ -217,11 +217,8 @@ body:not(.theme-light) #cover {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  body:not(.theme-light) .toolbar-icon:hover {
+  body[data-theme='hextech'] .toolbar-icon:hover {
     filter: drop-shadow(0 0 4px #e6bc6f99);
-  }
-  .theme-light .topbar .tb-group > svg {
-    transition: background-color .15s;
   }
   .right-scroll,
   .col-left,
