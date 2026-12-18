@@ -1,12 +1,16 @@
-"""为浏览器提供可跳转的 PCM16 WAV。只保留选择和波形，解码器随请求释放。"""
+"""为浏览器提供可跳转的 PCM16 WAV。分段请求共用已核验原件，解码器随请求释放。"""
 
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from dataclasses import replace
 from struct import Struct
 from threading import Lock
 from uuid import uuid4
 
 from ..app import Request, run
-from .browse import preview_request
+from ..app.delivery import deliver
+from .browse import listen, preview_request, retain
+from .cache import Recent
 
 HEADER = Struct("<4sI4s4sIHHIIHH4sI")
 
@@ -22,19 +26,30 @@ def probe(request: Request):
 class Previews:
     """同源 POST 创建不可猜测的地址。限制断开页面遗留的凭据数量。"""
 
-    def __init__(self):
+    def __init__(self, server=None):
+        self.setup = server.setup if server else None
         self.lock = Lock()
         self.clips = {}
+        self.buffers = Recent(
+            32, bytes_limit=128 * 1024 * 1024, weight=lambda v: len(v[0])
+        )
+        self.worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="preview")
+        self.saving = set()
+        self.queued_bytes = 0
+        self.completed = Recent(128)
+        self.closed = False
 
     def register(self, item):
         if not item.get("source"):
             raise ValueError("试听需要指定媒体的具体来源")
-        preview_request(item)
+        request = preview_request(item)
         key = uuid4().hex
         with self.lock:
+            if self.closed:
+                raise ValueError("工作台正在退出")
             if len(self.clips) >= 32:
-                self.clips.pop(next(iter(self.clips)))
-            self.clips[key] = Preview(item)
+                self._discard(next(iter(self.clips)))
+            self.clips[key] = Preview(self, key, item, request)
         return key
 
     def get(self, key):
@@ -43,7 +58,79 @@ class Previews:
 
     def release(self, key):
         with self.lock:
-            self.clips.pop(key, None)
+            self._discard(key)
+
+    def _discard(self, key):
+        self.clips.pop(key, None)
+        self.buffers.discard(key)
+
+    @property
+    def pending(self):
+        with self.lock:
+            return bool(self.saving)
+
+    def status(self, key):
+        with self.lock:
+            if key in self.saving:
+                return {"status": "saving"}
+            if result := self.completed.get(key):
+                return result
+            clip = self.clips.get(key)
+            return {"status": "waiting" if clip and clip.save else "skipped"}
+
+    def load(self, clip):
+        key = clip.key
+        with clip.loading:
+            previous = self.buffers.get(key)
+            loaded = listen(clip.item, previous)
+            with self.lock:
+                if key in self.clips and previous is None:
+                    self.buffers.put(key, loaded)
+            return loaded
+
+    def queue(self, clip, data):
+        # 设置更改和入队共用同一把锁。迁移开始后拒绝新保存，入队后阻止迁移。
+        with self.setup.lock if self.setup else nullcontext(), self.lock:
+            if clip.key not in self.clips or not clip.save:
+                return
+            clip.save = False
+            if self.closed or (
+                self.setup and self.setup.state.get("status") in {"running", "paused"}
+            ):
+                reason = "工作台正在退出或迁移媒体库"
+            elif (
+                len(self.saving) >= 16
+                or self.queued_bytes + len(data) > 192 * 1024 * 1024
+            ):
+                reason = "试听保存队列已满，请用收藏保存这条声音"
+            else:
+                try:
+                    self.worker.submit(self._retain, clip.key, clip.item, data)
+                except RuntimeError as exc:
+                    reason = f"无法启动试听保存任务。{exc}"
+                else:
+                    self.saving.add(clip.key)
+                    self.queued_bytes += len(data)
+                    return
+            self.completed.put(clip.key, {"status": "failed", "error": reason})
+
+    def _retain(self, key, item, data):
+        try:
+            retain(item, payload=data)
+            result = {"status": "saved"}
+        except Exception as exc:  # noqa: BLE001  入库失败不能中断已经开始的试听。
+            result = {"status": "failed", "error": str(exc)}
+        with self.lock:
+            self.queued_bytes -= len(data)
+            self.saving.remove(key)
+            self.completed.put(key, result)
+
+    def close(self):
+        with self.lock:
+            self.closed = True
+            for key in list(self.clips):
+                self._discard(key)
+        self.worker.shutdown(wait=True)
 
 
 def byte_range(value, size):
@@ -65,8 +152,13 @@ def byte_range(value, size):
 
 
 class Preview:
-    def __init__(self, item):
+    def __init__(self, owner, key, item, request):
+        self.owner = owner
+        self.key = key
+        self.loading = Lock()
+        self.save = not request.offline and item.get("save") is True
         self.item = item
+        self.request = request
         self.lock = Lock()
         self.info = {}
         self.peaks = []
@@ -78,6 +170,8 @@ class Preview:
     def failed(self, reason):
         with self.lock:
             self.info["error"] = reason
+        with self.owner.lock:
+            self.save = False
 
     def _sample(self, block, frame, frames, channels):
         # 每段只采样有限个帧，覆盖全部声道。跳转时只更新实际读取的区间。
@@ -99,16 +193,25 @@ class Preview:
             pos = stop
 
     def send(self, open_range, write):
-        # 每次 Range 请求重新核实来源。同号不同位置不能共用读取结果。
-        request = preview_request(self.item)
-        result = run(
-            replace(request, sample_format="pcm16"),
+        data, location, _ = self.owner.load(self)
+        ext = "ogg" if location.get("lobby") else "wem"
+
+        def begin(size):
+            bounds = open_range(size)
+            if bounds and self.save:
+                self.owner.queue(self, data)
+            return bounds
+
+        deliver(
+            data,
+            replace(self.request, pcm=True, input_ext=ext, sample_format="pcm16"),
+            {},
+            lambda: 0,
+            lambda: None,
             on_pcm=lambda stream, block, check: self._stream(
-                open_range, write, stream, block, check
+                begin, write, stream, block, check
             ),
         )
-        if result["status"] != "ok":
-            raise ValueError(result.get("error") or "试听已取消")
 
     def _stream(self, open_range, write, stream, block, check):
         frames, rate, channels = (

@@ -19,8 +19,8 @@ def _groups(items):
         if not isinstance(source, str) or not source or not stamp:
             raise ValueError("每条音频需要明确的来源和查询凭据")
         group = fingerprint(encode([scope, stamp]))
-        _, _, pairs = groups.setdefault(group, (scope, stamp, set()))
-        pairs.add((number, source))
+        _, _, selected = groups.setdefault(group, (scope, stamp, {}))
+        selected[number, source] = item.get("preferred")
     if not groups:
         raise ValueError("请先勾选要保存的音频")
     return groups
@@ -51,6 +51,7 @@ def preview(payload):
     """用交付时的命名规则预览一条音频，不读原件，不写磁盘。"""
     from contextlib import ExitStack
 
+    from ..app.collection import offline
     from ..app.layout import destinations
     from ..app.paths import layout
     from ..app.run import prepare
@@ -75,7 +76,10 @@ def preview(payload):
     with ExitStack() as stack:
         client = Client(stack)
         result = {}
-        locations, relations = query(args, client, result)
+        if args.offline:
+            locations, relations = offline(args, result), None
+        else:
+            locations, relations = query(args, client, result)
         pairs = [(number, select(locations, number, source))]
         paths = destinations(args, locations, pairs, relations, None, result)
         client.check()
@@ -89,7 +93,8 @@ def preview(payload):
         ]
 
 
-def _export(payload, request, root, pairs, retry, notify):
+def _export(payload, request, root, selected, retry, notify):
+    pairs = set(selected)
     files = None
     if retry and "export_errors" in retry:
         files = {
@@ -107,11 +112,7 @@ def _export(payload, request, root, pairs, retry, notify):
         hardlink=bool(payload.get("hardlink")),
         descriptive=True,
         organized=bool(payload.get("organized")),
-        preferred_events={
-            (i["id"], i["source"]): i.get("preferred")
-            for i in payload["items"]
-            if i.get("preferred")
-        },
+        preferred_events=selected,
         group_type=payload.get("group_type", False),
         group_event=payload.get("group_event", False),
         sample_format=payload.get("sample_format", "pcm16"),
@@ -146,14 +147,14 @@ def execute(payload: dict, on_progress=None):
 
     cancelled = False
     for key, retry in retries:
-        scope, stamp, pairs = groups[key]
+        scope, stamp, selected = groups[key]
         name = _label(scope)
         row = {"target": name, "group": key}
         rows.append(row)
         try:
             notify({"phase": "start", "total": planned})
             request = checked_request(scope, stamp)
-            row.update(_export(payload, request, root, pairs, retry, notify))
+            row.update(_export(payload, request, root, selected, retry, notify))
             compact(row)
             if row["status"] == "cancelled":
                 cancelled = True

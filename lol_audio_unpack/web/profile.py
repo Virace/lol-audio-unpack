@@ -1,0 +1,226 @@
+"""跨端口共享工作台偏好和声音收藏。收藏仅作定位线索，不替代试听与导出的来源复核。"""
+
+import json
+import math
+import sqlite3
+from contextlib import closing, contextmanager
+
+from ..app import paths
+from .browse import retain
+
+_FLAGS = {
+    "hardlink",
+    "dense",
+    "collapsed",
+    "group_type",
+    "group_event",
+    "hide_base",
+    "recent",
+    "region",
+    "muted",
+    "save_visible",
+    "save_preview",
+}
+_OPTIONS = {
+    "format": ("wav", "wem", "both"),
+    "sample_format": ("auto", "pcm16", "pcm24", "pcm32", "float"),
+    "theme": ("light", "dark", "auto"),
+    "mode": ("once", "continuous", "list", "loop", "random"),
+}
+_TRACK_TEXT = {
+    "origin",
+    "owner",
+    "context",
+    "type",
+    "title",
+    "lobby",
+    "preferred",
+    "version",
+    "category",
+    "object",
+    "event",
+    "group",
+    "tag",
+}
+
+
+def _valid_setting(name, value):
+    if name in _FLAGS:
+        return isinstance(value, bool)
+    if name in _OPTIONS:
+        return value in _OPTIONS[name]
+    if name == "device":
+        return isinstance(value, str)
+    if name in ("left", "right") and value is None:
+        return True
+    if type(value) not in (int, float):
+        return False
+    if name == "volume":
+        return 0 <= value <= 1
+    if name == "speed":
+        return value in (0.5, 0.75, 1, 1.5)
+    return name in ("left", "right") and value > 0 and math.isfinite(value)
+
+
+def _text(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _number(value):
+    return type(value) is int and 0 <= value <= 0xFFFFFFFF
+
+
+def _valid_scope(scope):
+    keys = {
+        "client",
+        "locale",
+        "champion",
+        "map",
+        "skin_ids",
+        "lobby",
+        "category",
+        "library",
+    }
+    if not isinstance(scope, dict) or scope.keys() - keys:
+        return False
+    if not _text(scope.get("client")) or not _text(scope.get("locale")):
+        return False
+    if "category" in scope and not _text(scope["category"]):
+        return False
+    if "map" in scope:
+        return _number(scope["map"]) and not (
+            scope.keys() & {"champion", "skin_ids", "lobby"}
+        )
+    skins = scope.get("skin_ids", [])
+    return (
+        _text(scope.get("champion"))
+        and isinstance(scope.get("lobby", False), bool)
+        and isinstance(skins, list)
+        and all(type(s) is int and 0 <= s < 1000 for s in skins)
+    )
+
+
+def _valid_track(track):
+    if not isinstance(track, dict):
+        return False
+    keys = {"key", "scope", "stamp", "source", "id", "asset_id", "bytes"}
+    return (
+        not track.keys() - keys - _TRACK_TEXT
+        and all(_text(track.get(k)) for k in ("key", "stamp", "source"))
+        and _valid_scope(track.get("scope"))
+        and _number(track.get("id"))
+        and ("asset_id" not in track or _number(track["asset_id"]))
+        and (
+            "bytes" not in track or type(track["bytes"]) is int and track["bytes"] >= 0
+        )
+        and all(isinstance(track[k], str) for k in _TRACK_TEXT & track.keys())
+    )
+
+
+def _profile_file():
+    file = paths.config_dir() / "profile.sqlite3"
+    if file.is_symlink():
+        raise ValueError("工作台配置文件不能是链接")
+    return file
+
+
+def startup_theme():
+    """首页只读主题，不建库、不加载收藏。配置错误留给正常初始化流程报告。"""
+    try:
+        file = _profile_file()
+        if file.is_file():
+            with closing(sqlite3.connect(file.as_uri() + "?mode=ro", uri=True, timeout=0.1)) as db:
+                row = db.execute("SELECT value FROM settings WHERE name='theme'").fetchone()
+            if row and (theme := json.loads(row[0])) in _OPTIONS["theme"]:
+                return theme
+    except (OSError, sqlite3.Error, ValueError):
+        pass
+    return "light"
+
+
+@contextmanager
+def _database():
+    file = _profile_file()
+    file.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(file, timeout=15, autocommit=True)) as db:
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL)"
+        )
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS favorites (seq INTEGER PRIMARY KEY, "
+            "key TEXT UNIQUE NOT NULL, track TEXT NOT NULL)"
+        )
+        # 每个请求独立连接。写入只涉及本次改动的键，读取共享一个快照。
+        db.execute("BEGIN")
+        yield db
+        db.execute("COMMIT")
+
+
+def read():
+    with _database() as db:
+        settings = {
+            k: json.loads(v) for k, v in db.execute("SELECT name, value FROM settings")
+        }
+        favorites = [
+            json.loads(track)
+            for (track,) in db.execute("SELECT track FROM favorites ORDER BY seq DESC")
+        ]
+    return {"settings": settings, "favorites": favorites}
+
+
+def _keep(track):
+    # 只记录相对版本名。迁移媒体库或移除客户端不改变收藏身份。
+    _, _, version = retain(track)
+    return {**track, "scope": {**track["scope"], "library": version}}
+
+
+def archive(key):
+    """补存旧收藏。读原件时不占用配置事务，不恢复期间已删除或变更的记录。"""
+    with _database() as db:
+        row = db.execute("SELECT track FROM favorites WHERE key=?", (key,)).fetchone()
+    if not row:
+        return None
+    track = json.loads(row[0])
+    if "library" in track["scope"]:
+        return track
+    saved = _keep(track)
+    with _database() as db:
+        changed = db.execute(
+            "UPDATE favorites SET track=? WHERE key=? AND track=?",
+            (json.dumps(saved, ensure_ascii=False), key, row[0]),
+        ).rowcount
+    return saved if changed else None
+
+
+def update(data):
+    if not isinstance(data, dict):
+        raise TypeError("工作台配置请求无效")
+    if data.keys() == {"settings"}:
+        changes = data["settings"]
+        if not isinstance(changes, dict) or not all(
+            _valid_setting(k, v) for k, v in changes.items()
+        ):
+            raise ValueError("工作台偏好无效")
+        with _database() as db:
+            db.executemany(
+                "INSERT OR REPLACE INTO settings(name, value) VALUES (?, ?)",
+                [(k, json.dumps(v)) for k, v in changes.items()],
+            )
+    elif data.keys() == {"favorite", "active"}:
+        track = data["favorite"]
+        if not _valid_track(track) or not isinstance(data["active"], bool):
+            raise ValueError("声音收藏无效")
+        if data["active"]:
+            track = _keep(track)
+        with _database() as db:
+            if data["active"]:
+                db.execute(
+                    "INSERT OR REPLACE INTO favorites(key, track) VALUES (?, ?)",
+                    (track["key"], json.dumps(track, ensure_ascii=False)),
+                )
+            else:
+                db.execute("DELETE FROM favorites WHERE key = ?", (track["key"],))
+        return {"ok": True, "favorite": track if data["active"] else None}
+    else:
+        raise ValueError("请只提交一组偏好或一条声音收藏")
+    return {"ok": True}

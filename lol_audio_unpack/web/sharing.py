@@ -4,11 +4,12 @@ import re
 from contextlib import ExitStack
 
 from ..app.layout import media_kind
+from ..lookup.exclusive import MediaIndex
 from ..lookup.ownership import read_units, signature, skin_path
 from ..lookup.resources import EVENT_BANK, media
 
 
-def _independent(client, skins, declarations):
+def _independent(client, skins, declarations, index=None):
     """查实际媒体目录，排除事件库、空 BNK 和重复声明。"""
     claims = {}
     for number, (banks, _) in declarations.items():
@@ -36,6 +37,10 @@ def _independent(client, skins, declarations):
                 continue
             owner = roots[0]
         try:
+            if index is not None:
+                if index.bank(path):
+                    kinds[owner].add(media_kind({"path": path}))
+                continue
             for entry in client.entries(path):
                 with ExitStack() as stack:
                     stream = stack.enter_context(entry.open())
@@ -67,15 +72,21 @@ def _declarations(units):
     return frozenset(banks), frozenset(events)
 
 
-def shared_skins(client, alias, skins):
-    """炫彩没有新增声明时收起。独立主款即使与其他主款相同也保留名称。"""
+def skin_declarations(client, alias, skins):
     declarations = {}
     for number in skins:
         units = _units(client, alias, number)
         if units:
             declarations[number] = _declarations(units)
+    return declarations
+
+
+def shared_skins(client, alias, skins, *, declarations=None, index=None):
+    """炫彩没有新增声明时收起。独立主款即使与其他主款相同也保留名称。"""
+    if declarations is None:
+        declarations = skin_declarations(client, alias, skins)
     shared, overlap = {}, {}
-    independent = _independent(client, skins, declarations)
+    independent = _independent(client, skins, declarations, index)
     for skin in sorted(skins.values(), key=lambda s: (s.depth, s.number)):
         if skin.parent is None or skin.number not in declarations:
             continue
@@ -105,22 +116,16 @@ def shared_skins(client, alias, skins):
     return {"shared": shared, "independent": independent, "overlap": overlap}
 
 
-def ordinary_paths(client, catalog, args, alias, locations):
-    """经典和普通英雄使用同一组 WAD。在这组包内按容器路径核对，不能只看 ID。"""
+def ordinary_matches(client, catalog, args, alias, locations):
+    """与批量仅独有使用相同的原件判断，按 ID 和来源标记本次共用位置。"""
     skins = catalog.skins(catalog.find(alias))
-    wanted = {
-        clip.location["path"].casefold()
-        for clips in locations.values()
+    index = MediaIndex(client)
+    selected = {
+        index.position(n, clip): (n, clip.location["source"])
+        for n, clips in locations.items()
         for clip in clips
     }
-    shared = set()
-    for number in dict.fromkeys([0, *args.skin_ids, *skins]):
-        if number not in skins:
-            continue
-        for unit in _units(client, alias, number):
-            shared.update(
-                p.casefold() for p in unit.bank_path if p.casefold() in wanted
-            )
-        if shared == wanted:
-            break
-    return shared
+    if len(set(selected.values())) != sum(map(len, locations.values())):
+        raise ValueError("同一容器含重复的媒体 ID，无法唯一标注共用位置")
+    unique = index.classic_difference(set(selected), alias, skins, args.skin_ids)
+    return {value for key, value in selected.items() if key not in unique}
