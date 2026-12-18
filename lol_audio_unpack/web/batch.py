@@ -8,6 +8,7 @@ from time import perf_counter
 from ..app import Request
 from ..app.layout import media_kind
 from ..app.library import directory
+from ..app.paths import local_path
 from ..app.products import Products
 from ..app.report import compact, failure, totals
 from ..app.run import execute as execute_target
@@ -24,7 +25,6 @@ from .delivery import (
     ExportLocation,
     deliver,
     export_options,
-    local_path,
     multiple_heroes,
     output_plan,
 )

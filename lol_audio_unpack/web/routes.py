@@ -1,10 +1,6 @@
 """工作台 JSON 操作。先处理迁移和任务互斥，再分发到对应业务模块。"""
 
-import os
-import subprocess
-import sys
 from contextlib import nullcontext
-from pathlib import Path
 
 from ..app import diagnostics, paths
 from . import (
@@ -15,6 +11,7 @@ from . import (
     family,
     items,
     library,
+    picker,
     profile,
     selection,
     sources,
@@ -69,7 +66,13 @@ def _submit(server, route, data):
 
 def _access(server, route, data):
     """库索引与原件的读写各自限流，切换或迁移媒体库时必须等两者都退出。"""
-    if route in {"init", "library", "library-usage", "export-preview"}:
+    if route in {
+        "init",
+        "storage-preview",
+        "library",
+        "library-usage",
+        "export-preview",
+    }:
         return server.setup.library_read
     if route in {"preview", "pcm"} and "library" in data.get("scope", {}):
         return server.setup.library_read
@@ -84,6 +87,7 @@ def _request(server, route, data):
     match route:
         case (
             "init"
+            | "storage-preview"
             | "inspect-client"
             | "open"
             | "profile"
@@ -110,9 +114,9 @@ def _request(server, route, data):
         case "pcm" | "preview" | "preview-save" | "waveform" | "parameters":
             return _audio(server.previews, route, data)
         case "pick":
-            return _pick_directory(data["kind"])
+            return picker.pick(data["kind"])
         case "folder":
-            return _show_folder(data)
+            return picker.show(data["path"], data.get("file"))
         case _:
             return _catalog(route, data)
 
@@ -129,6 +133,8 @@ def _settings(server, route, data):
             return server.setup.initial(
                 server, discover=data.get("discover") is not False
             )
+        case "storage-preview":
+            return server.setup.preview(data["root"])
         case "inspect-client":
             return sources.inspect_client(data["path"])
         case "open":
@@ -196,37 +202,3 @@ def _catalog(route, data):
             return browse.locate(data["scope"], data["id"])
         case _:
             raise ValueError("未识别的操作")
-
-
-def _pick_directory(kind):
-    if kind != "directory":
-        raise ValueError("选择类型无效")
-    proc = subprocess.run(
-        [sys.executable, "-B", "-m", "lol_audio_unpack.web.picker"],
-        check=False,
-        capture_output=True,
-    )
-    if proc.returncode:
-        raise RuntimeError("无法使用系统选择器，请直接粘贴本地路径")
-    return proc.stdout.decode("utf-8")
-
-
-def _show_folder(data):
-    path = Path(data["path"])
-    if not path.is_absolute() or not path.is_dir() or not hasattr(os, "startfile"):
-        raise ValueError("无法在资源管理器中打开目录")
-    path = path.resolve()
-    name = data.get("file")
-    if (
-        name
-        and Path(name).name == name
-        and Path(name).suffix.lower() in {".wav", ".wem", ".ogg"}
-        and (path / name).is_file()
-    ):
-        os.startfile(
-            Path(os.environ["SystemRoot"]) / "explorer.exe",
-            arguments=f'/select,"{path / name}"',
-        )
-    else:
-        os.startfile(path)
-    return True

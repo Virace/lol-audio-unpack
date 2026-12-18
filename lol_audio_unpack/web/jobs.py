@@ -13,7 +13,6 @@ from ..app import diagnostics, paths
 from ..app.library import encode, fingerprint
 from ..app.report import problem
 from . import batch, exports_history, selection
-from .delivery import local_path
 from .progress import Progress
 
 PAGE = 50
@@ -184,7 +183,7 @@ class Jobs:
                 raise ValueError(
                     "批量处理期间只支持单条独立另存，请关闭按事件分组和硬链接"
                 )
-            root = local_path(payload["output"])
+            root = paths.local_path(payload["output"])
             layout = paths.layout()
             if _overlaps(root, layout["library"]) or (
                 self.payload.get("output") and _overlaps(root, self.payload["output"])
@@ -231,7 +230,9 @@ class Jobs:
         accepted = batch.bind_source(payload) if payload["kind"] == "batch" else payload
         progress = Progress(accepted)
         if payload["action"] == "export":
-            paths.prepare_output(local_path(payload["output"]), needs_library=True)
+            paths.prepare_output(
+                paths.local_path(payload["output"]), needs_library=True
+            )
         self.progress = progress
         self.started = monotonic()
         self.payload = accepted

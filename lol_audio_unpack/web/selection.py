@@ -7,7 +7,7 @@ from pathlib import Path
 from ..app.collection import query_offline
 from ..app.layout import destinations
 from ..app.library import directory
-from ..app.paths import layout
+from ..app.paths import layout, local_path
 from ..app.report import compact, failure, totals
 from ..app.run import prepare
 from ..lookup.query import select
@@ -18,7 +18,6 @@ from .delivery import (
     export_options,
     export_selection,
     layout_options,
-    local_path,
     multiple_heroes,
     output_plan,
 )

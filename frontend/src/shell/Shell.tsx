@@ -2,6 +2,7 @@ import { Icon } from '../shared/Icon';
 import { createRoot } from 'react-dom/client';
 import { createPortal, flushSync } from 'react-dom';
 import { useOnline } from '../shared/http';
+import { directories } from '../shared/paths';
 import { useTaskBlocked } from '../tasks/ExportButton';
 import { Tools } from './Studio';
 import { settings, versionLabel } from '../settings/preferences';
@@ -63,9 +64,15 @@ function guide() {
         <b>导出</b>
         <p>
           右下角默认导出当前声音，有勾选时只导出清单内的声音。右键已勾选的声音可快速导出整份清单为
-          WAV。“导出此条…”只导出当前行。游戏目录和媒体库各自保留勾选。默认按音频类型分目录。可在“设置
-          <Icon name="chevronRight" size={13} />
-          存储与导出”开启导出后打开所在文件夹。另存只更改本次文件的去向，从游戏导出的原件仍保留在媒体库。到“批量处理
+          WAV。“导出此条…”只导出当前行。游戏目录和媒体库各自保留勾选。默认按音频类型分目录。
+          {directories.desktop && (
+            <>
+              可在“设置
+              <Icon name="chevronRight" size={13} />
+              存储与导出”开启导出后打开所在文件夹。
+            </>
+          )}
+          另存只更改本次文件的去向，从游戏导出的原件仍保留在媒体库。到“批量处理
           <Icon name="chevronRight" size={13} />
           任务记录”查看当时的选择、结果或重新执行。
         </p>

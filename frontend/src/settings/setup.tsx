@@ -1,13 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { api } from '../shared/http';
+import { api, errorText } from '../shared/http';
+import { cleanPath, directories } from '../shared/paths';
 import { clearProblem, closeDialog, DialogFooter, PathField, problem, showDialog } from '../shared/dialog';
 import { useTaskBlocked } from '../tasks/ExportButton';
 import { versionLabel } from './preferences';
 import type { Task } from '../tasks/task-types';
 export { migrationView } from './Migration';
 
-type Client = { path: string; edition: string; version: string; locales: string[] };
+type Client = { path: string; edition: string; version: string; locales: string[]; locale?: string };
 export type Boot = {
+  directories: typeof directories;
   clients: Client[];
   client: Client | null;
   gamePath: string | null;
@@ -32,35 +34,57 @@ const languages: Record<string, string> = {
   ko_KR: '韩语',
 };
 const lang = (code: string) => (languages[code] ? languages[code] + ' · ' + code : code);
-const clean = (path: string) => path.trim().replace(/^"|"$/g, '');
-const trimPath = (path: string) => path.replace(/[\\/]+$/, '');
-const same = (a: string, b: string) => trimPath(a).toLowerCase() === trimPath(b).toLowerCase();
+type Preview = { value: string; paths?: Boot['paths']; moving?: boolean; error?: string };
 
-// 用户选过的位置可能直接指向媒体库。只有实际换目录才按默认布局推导子目录。
-export function outputState(boot: Boot, input: string) {
-  const value = clean(input);
-  const invalid = !value && /^c:/i.test(boot.default);
-  const changed = !same(value || boot.default, boot.paths.root);
-  const root = trimPath(value || boot.default);
-  const moving = changed && boot.stored && !invalid;
-  const library = invalid ? '待选择' : changed ? root + '\\library' : boot.paths.library;
-  const output = invalid ? '待选择' : changed ? root + '\\exports' : boot.paths.output;
-  const note = invalid
-    ? '程序在 C 盘，请手动选择存储位置。'
-    : boot.outputError && same(value, boot.custom)
-      ? boot.outputError
-      : moving
+// 仅在输入改变后查询。旧请求返回时不能用旧库路径或迁移提示确认新选择。
+export function useOutput(boot: Boot, input: string) {
+  const value = cleanPath(input);
+  const [checked, setChecked] = useState<Preview>();
+  const original = value === boot.custom && !boot.outputError;
+  useEffect(() => {
+    if (original) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const timer = window.setTimeout(async () => {
+      try {
+        const result = await api('storage-preview', { root: value }, signal);
+        if (!signal.aborted) setChecked({ value, ...result });
+      } catch (error) {
+        if (!signal.aborted) setChecked({ value, error: errorText(error) });
+      }
+    }, 250);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [original, value]);
+
+  const preview: Preview | undefined = original
+    ? { value, paths: boot.paths }
+    : checked?.value === value
+      ? checked
+      : undefined;
+  const moving = !!preview?.moving;
+  const note = !preview
+    ? '正在检查存储位置…'
+    : preview.error ||
+      (value === boot.custom && boot.outputError) ||
+      (moving
         ? '保存时会自动迁移已保存的原件，期间暂停使用。已导出的文件留在原目录。'
         : boot.onboarding
           ? '收藏和导出会保留原件，游戏更新后仍可使用。'
-          : '';
-  return { value, invalid, moving, library, output, note };
+          : '');
+  return { value, invalid: !preview?.paths, moving, paths: preview?.paths, note };
 }
 
-type OutputProps = { boot: Boot; value: string; onChange: (root: string) => void };
+type OutputProps = {
+  boot: Boot;
+  value: string;
+  onChange: (root: string) => void;
+  output: ReturnType<typeof useOutput>;
+};
 
-export function OutputField({ boot, value, onChange }: OutputProps) {
-  const { library, output, note } = outputState(boot, value);
+export function OutputField({ boot, value, onChange, output }: OutputProps) {
   const blocked = useTaskBlocked();
   return (
     <div className="storage-paths">
@@ -72,12 +96,12 @@ export function OutputField({ boot, value, onChange }: OutputProps) {
         disabled={blocked}
         onChange={onChange}
       />
-      <small id="output-note">{note}</small>
+      <small id="output-note">{output.note}</small>
       <dl>
         <dt>本地媒体库</dt>
-        <dd id="library-path">{library}</dd>
+        <dd id="library-path">{output.paths?.library || '待选择'}</dd>
         <dt>默认导出目录</dt>
-        <dd id="exports-path">{output}</dd>
+        <dd id="exports-path">{output.paths?.output || '待选择'}</dd>
       </dl>
     </div>
   );
@@ -86,6 +110,7 @@ export function OutputField({ boot, value, onChange }: OutputProps) {
 type Selection = { active: Client | null; locale: string };
 
 function select(active: Client | null, code?: string | null): Selection {
+  code ??= active?.locale;
   const locale =
     code && active?.locales.includes(code) ? code : active?.locales.length === 1 ? active.locales[0] : '';
   return { active, locale };
@@ -102,7 +127,7 @@ type Inspection = 'idle' | 'checking' | 'failed';
 function clientNote({ active, locale }: Selection, usable: boolean, status: Inspection) {
   if (status === 'checking') return '正在检查客户端…';
   if (status === 'failed') return '';
-  if (!active) return usable ? '请选择一个客户端。' : '未检测到可用客户端，请选择游戏目录。';
+  if (!active) return usable ? '请选择一个客户端。' : '请输入游戏目录，确认后会记住此客户端。';
   if (!active.locales.length) return '请选择已安装音频语言包的客户端。';
   if (!locale) return '请从已安装的语言中选择一种试听语言。';
   return '';
@@ -117,7 +142,7 @@ function ClientOption({ client, index, active, locale, choose }: OptionProps) {
       <button
         className="client-path"
         data-client={index}
-        onClick={() => choose(select(client, current ? locale : ''))}
+        onClick={() => choose(select(client, current ? locale : undefined))}
       >
         <b>
           {client.edition} · {versionLabel(client.version)}
@@ -163,7 +188,7 @@ function ClientPicker({ boot, apply }: { boot: Boot; apply: Apply }) {
   const field = useRef<HTMLDivElement>(null);
   const focusPath = useRef(false);
   const blocked = useTaskBlocked();
-  const output = outputState(boot, root);
+  const output = useOutput(boot, root);
   const { active, locale } = selection;
   const disabled = blocked || !active || !locale || loading || (boot.onboarding && output.invalid);
 
@@ -181,12 +206,13 @@ function ClientPicker({ boot, apply }: { boot: Boot; apply: Apply }) {
     const { signal } = controller;
     const timer = window.setTimeout(async () => {
       try {
-        const client: Client = await api('inspect-client', { path: clean(path) }, signal);
+        const client: Client = await api('inspect-client', { path: cleanPath(path) }, signal);
         if (signal.aborted) return;
         setClients((previous) => {
-          const index = previous.findIndex((c) => same(c.path, client.path));
+          const index = previous.findIndex((c) => c.path === client.path);
           return index < 0 ? [...previous, client] : previous.map((c, i) => (i === index ? client : c));
         });
+        setPath(client.path);
         setSelection(select(client));
         setStatus('idle');
       } catch (error) {
@@ -205,7 +231,7 @@ function ClientPicker({ boot, apply }: { boot: Boot; apply: Apply }) {
     clearProblem();
     setPath(next);
     setSelection(select(null));
-    setStatus(clean(next) ? 'checking' : 'idle');
+    setStatus(cleanPath(next) ? 'checking' : 'idle');
   }
 
   function choose(next: Selection) {
@@ -240,7 +266,7 @@ function ClientPicker({ boot, apply }: { boot: Boot; apply: Apply }) {
       <div className="line space">
         <b>游戏客户端</b>
         <button className="btn btn-ghost btn-sm" id="manual" hidden={!usable && manual} onClick={expand}>
-          选择其他目录…
+          {directories.desktop ? '选择其他目录…' : '输入其他目录…'}
         </button>
       </div>
       <div id="clients">
@@ -254,13 +280,13 @@ function ClientPicker({ boot, apply }: { boot: Boot; apply: Apply }) {
           id="path"
           value={path}
           onChange={inspect}
-          hint="选择或粘贴包含 Game 的客户端目录"
+          hint="输入客户端根目录或 Game 目录的完整路径"
         />
       </div>
       <small id="client-note" role="status">
         {clientNote(selection, usable, status)}
       </small>
-      {boot.onboarding && <OutputField boot={boot} value={root} onChange={setRoot} />}
+      {boot.onboarding && <OutputField boot={boot} value={root} onChange={setRoot} output={output} />}
       <DialogFooter>
         <button id="cancel-client" className="btn btn-sec" onClick={closeDialog}>
           取消

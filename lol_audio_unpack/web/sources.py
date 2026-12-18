@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import sys
 from contextlib import ExitStack
 from pathlib import Path
 from threading import Thread
@@ -17,7 +18,10 @@ from .source_stamp import client_stamp
 
 
 def _registered_paths():
-    if os.name == "nt":
+    if sys.platform == "darwin":
+        for base in (Path("/Applications"), Path.home() / "Applications"):
+            yield str(base / "League of Legends.app")
+    elif os.name == "nt":
         import winreg
 
         try:
@@ -29,7 +33,7 @@ def _registered_paths():
             pass
         else:
             yield path
-    if program_data := os.environ.get("ProgramData"):
+    if os.name == "nt" and (program_data := os.environ.get("ProgramData")):
         index = Path(program_data) / "Riot Games/RiotClientInstalls.json"
         try:
             data = json.loads(index.read_bytes())
@@ -41,18 +45,16 @@ def _registered_paths():
 
 
 def discover():
-    """只查启动器已登记的安装位置，不扫描卷或读取玩家配置。"""
+    """只查启动器登记与 macOS 常规应用位置，不扫描磁盘。"""
     found = {}
     for raw in _registered_paths():
         if not isinstance(raw, str):
             continue
-        path = Path(os.path.normpath(raw))
-        if not path.is_absolute() or path.drive.startswith("\\\\"):
+        try:
+            path = paths.client_root(paths.local_path(os.path.normpath(raw)))
+        except OSError, ValueError:
             continue
-        if path.name.casefold() == "leagueclient":
-            path = path.parent
-        if (path / "Game/DATA/FINAL").is_dir():
-            found.setdefault(path, str(path))
+        found.setdefault(path, str(path))
     return list(found.values())
 
 
@@ -114,16 +116,9 @@ def _catalog(client, root, locale):
 
 
 def _root(path):
-    if not path or not str(path).strip():
-        raise ValueError("请选择游戏客户端目录")
-    root = Path(path).absolute()
-    candidates = [root]
-    if root.name.casefold() in {"game", "leagueclient"}:
-        candidates.append(root.parent)
-    matches = [p for p in candidates if (p / "Game/DATA/FINAL").is_dir()]
-    if len(matches) != 1:
-        raise ValueError("请选择包含 Game 的英雄联盟客户端目录")
-    return matches[0]
+    if not isinstance(path, str) or not path.strip():
+        raise ValueError("请输入游戏客户端目录")
+    return paths.client_root(paths.local_path(path))
 
 
 def edition_label(builds):

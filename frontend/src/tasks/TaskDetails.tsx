@@ -1,6 +1,7 @@
 import { errorText, ServiceDisconnected } from '../shared/http';
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { CopyNumber } from '../shared/dialog';
+import { directories } from '../shared/paths';
 import { active, statuses } from './task-view';
 import { date, optionsFor, scopeRows, text, type Names } from './task-history';
 import { resultInfo } from './task-report';
@@ -131,7 +132,7 @@ function Actions({ record, task, ctx, blocked }: Omit<Props, 'names'>) {
         {record.repeatable && button('repeat', '重新执行')}
         {task?.retryable && button('retryFailed', '仅重试失败项')}
         {retry && button('retry', '按原范围重试')}
-        {output && (
+        {directories.desktop && output && (
           <button className="btn btn-sec btn-sm" data-folder="" onClick={() => ctx.openFolder(folder || output)}>
             打开所在文件夹
           </button>

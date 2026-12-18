@@ -1,12 +1,13 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { api, clearLibraryPortraits } from '../shared/common';
+import { cleanPath, directories } from '../shared/paths';
 import { closeDialog, DialogFooter, PathField, problem, showDialog } from '../shared/dialog';
 import { DeliveryFields, deliveryPreferences } from '../delivery/DeliveryFields';
 import { OutputDevices } from '../player/OutputDevices';
 import { commitPreferences, settings } from './preferences';
 import { appearance } from '../shell/Studio';
 import { Segments } from '../shared/Segments';
-import { migrationView, OutputField, outputState, type Boot } from './setup';
+import { migrationView, OutputField, useOutput, type Boot } from './setup';
 import type { TaskContext } from '../tasks/task-types';
 
 type LibraryContext = Pick<TaskContext, 'blocked'>;
@@ -23,7 +24,7 @@ function LibraryDialog({ ctx }: { ctx: LibraryContext }) {
     if (ctx.blocked()) return problem(new Error('请等当前任务结束后再打开其他媒体库'));
     setPending(true);
     try {
-      await api('setup', { action: 'library', root });
+      await api('setup', { action: 'library', root: cleanPath(root) });
       // 跨库切换后旧的播放凭据和选择都应作废。仅本次刷新强制进入媒体库。
       history.replaceState({ openLibrary: true }, '');
       location.reload();
@@ -40,7 +41,7 @@ function LibraryDialog({ ctx }: { ctx: LibraryContext }) {
         id="existing-library"
         value={root}
         onChange={setRoot}
-        hint="选择含 library.json 的目录，或它的存储目录"
+        hint="含 library.json 的目录，或它的存储目录"
       />
       <p>以后将使用这里的媒体库和对应的默认导出目录。原目录中的文件会留在原处。收藏和设置仍由本机保存。</p>
       <DialogFooter>
@@ -77,7 +78,7 @@ const logNotes = {
 const savingModes = { off: '关闭', listen: '试听', browse: '浏览', both: '试听＋浏览' };
 
 type Page = (typeof pages)[number][0];
-type Diagnostics = { level: keyof typeof levels; issue?: string };
+type Diagnostics = { level: keyof typeof levels; issue?: string; folder: string };
 type ChoiceProps<K extends string> = {
   id: string;
   label: string;
@@ -143,7 +144,8 @@ type Props = {
 
 function SettingsDialog({ ctx, boot, logs, profileDirectory, initialPage, onSaved }: Props) {
   const [root, setRoot] = useState(boot.custom);
-  const { value, invalid, moving } = outputState(boot, root);
+  const output = useOutput(boot, root);
+  const { value, invalid, moving } = output;
   const [page, setPage] = useState<Page>(invalid || boot.outputError ? 'delivery' : initialPage);
   const [draft, setDraft] = useState(editablePreferences);
   const [delivery, setDelivery] = useState(deliveryPreferences);
@@ -257,9 +259,13 @@ function SettingsDialog({ ctx, boot, logs, profileDirectory, initialPage, onSave
             <small className="pref-note" id="log-note">
               {logNotes[level]}
             </small>
-            <button id="open-logs" className="btn btn-sec btn-xs" onClick={openLogs}>
-              打开日志目录
-            </button>
+            {directories.desktop ? (
+              <button id="open-logs" className="btn btn-sec btn-xs" onClick={openLogs}>
+                打开日志目录
+              </button>
+            ) : (
+              <small className="mono">{logs.folder}</small>
+            )}
           </div>
           {logs.issue && <div className="error">{logs.issue}</div>}
         </div>
@@ -269,7 +275,7 @@ function SettingsDialog({ ctx, boot, logs, profileDirectory, initialPage, onSave
         {toggle('region', 'enable-region', '显示 A/B 区间循环')}
       </section>
       <section id="pref-delivery" hidden={page !== 'delivery'}>
-        <OutputField boot={boot} value={root} onChange={setRoot} />
+        <OutputField boot={boot} value={root} onChange={setRoot} output={output} />
         <button className="btn btn-sec btn-xs" id="switch-library" onClick={() => openLibrary(ctx)}>
           打开已有媒体库…
         </button>
@@ -292,7 +298,7 @@ function SettingsDialog({ ctx, boot, logs, profileDirectory, initialPage, onSave
           </small>
         </div>
         <DeliveryFields values={delivery} onChange={setDelivery} />
-        {toggle('open_after_export', 'open-after-export', '导出完成后打开所在文件夹')}
+        {directories.desktop && toggle('open_after_export', 'open-after-export', '导出完成后打开所在文件夹')}
         <div className="config-location">
           配置与收藏<small className="mono">{profileDirectory}</small>
         </div>

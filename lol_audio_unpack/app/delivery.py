@@ -2,6 +2,8 @@
 
 import os
 import signal
+import subprocess
+import sys
 import tempfile
 import threading
 import wave
@@ -9,6 +11,7 @@ from contextlib import ExitStack, contextmanager, nullcontext
 from io import BytesIO
 
 from ..formats import SAMPLE_FORMATS
+from .publish import publish_exclusive
 
 
 @contextmanager
@@ -56,10 +59,7 @@ def publish(file, path, check):
     file.close()
     temp = type(path)(file.name)
     check()
-    if os.name == "nt":
-        temp.rename(path)
-    else:
-        os.link(temp, path)
+    publish_exclusive(temp, path)
 
 
 @contextmanager
@@ -167,16 +167,43 @@ def _write_wav(file, stream, block) -> int:
     return frames
 
 
-def _play(audio, result, elapsed, check):
-    if os.name != "nt":
-        raise RuntimeError("当前 --play 只支持 Windows，请用 --wav 导出")
-    import winsound
+def _system_player(command, audio=None):
+    # CLI 的标准输出只保留 JSON，播放器诊断不能混入进度流。
+    try:
+        subprocess.run(command, input=audio, capture_output=True, check=True)
+    except FileNotFoundError as exc:
+        raise RuntimeError(
+            f"未找到 {command[0]}，可改用 --wav 导出或在工作台试听"
+        ) from exc
+    except subprocess.CalledProcessError as exc:
+        reason = exc.stderr.decode(errors="replace").strip()
+        raise RuntimeError(
+            f"{command[0]} 播放失败，请检查默认音频设备 {reason}"
+        ) from exc
 
+
+def _play(audio, result, elapsed, check):
     check()
-    result["pcm"]["play_request_ms"] = elapsed()
-    winsound.PlaySound(
-        audio, winsound.SND_MEMORY | winsound.SND_NODEFAULT | winsound.SND_SYNC
-    )
+    if os.name == "nt":
+        import winsound
+
+        result["pcm"]["play_request_ms"] = elapsed()
+        winsound.PlaySound(
+            audio, winsound.SND_MEMORY | winsound.SND_NODEFAULT | winsound.SND_SYNC
+        )
+    elif sys.platform == "darwin":
+        # afplay 需要文件名。临时 WAV 仅供本次播放，不依赖导出文件的生命周期。
+        with tempfile.NamedTemporaryFile(suffix=".wav") as file:
+            file.write(audio)
+            file.flush()
+            check()
+            result["pcm"]["play_request_ms"] = elapsed()
+            _system_player(["/usr/bin/afplay", file.name])
+    elif sys.platform == "linux":
+        result["pcm"]["play_request_ms"] = elapsed()
+        _system_player(["aplay", "-q", "-t", "wav"], audio)
+    else:
+        raise RuntimeError("当前系统不支持 --play，请用 --wav 导出")
     result["pcm"]["played"] = True
 
 

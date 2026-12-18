@@ -10,6 +10,12 @@
 - [请求](lol_audio_unpack/app/request.py)定义和校验选择、范围、格式及冲突。[应用操作](lol_audio_unpack/app/run.py)选择本地查询或离线读取，组织审计、试听和交付。`tasks.py` 合并同一英雄的选择并逐目标执行，`report.py` 通知进度、汇总统计与诊断，统一判断是否部分完成。[媒体库](lol_audio_unpack/app/library.py)定位版本、管理共享原件和独占写入，增量记录和固定基线共用[范围与关系](lol_audio_unpack/app/manifest.py)，`collection.py` 生成目标清单、离线查询和核对变化，`layout.py` 规划独立文件名、类型与事件目录，`export.py` 负责写入与复用，`delivery.py` 负责单条保存、解码和试听。
 - [资源查找](lol_audio_unpack/lookup/query.py)根据范围确定候选并核实选择。`catalog.py` 读取本地名单并核实经典英雄与原英雄资源包的对应，`lobby.py` 按英雄编号和语言定位大厅原件，`ownership.py` 核实共享声明，`search.py` 筛选技能线索，`labels.py` 依照分类、主体与动作段为事件展示及文件命名提供线索，`events.py` 求解播放引用，`resources.py` 对接格式库并检查来源。查找模块不依赖应用入口或终端。
 
+### 本机目录
+
+[路径规则](lol_audio_unpack/app/paths.py)由 CLI、API 和工作台共用。游戏入口只在给定目录、已知子目录的上一级或应用包内核实布局。工作台另要求完整本机路径。`setup.py` 从 `v4-output.json` 读取当前的 `client`、`locale` 和切换前保存的 `previous_clients`。打开选择列表时合并安装记录和已确认目录，重新读取版本与语言。检查路径和取消不写配置。
+
+[桌面操作](lol_audio_unpack/web/picker.py)由服务所在系统决定。Windows 在请求线程用 [IFileOpenDialog](lol_audio_unpack/web/windows_dialog.py)，macOS 通过系统 osascript 调用“选择文件夹”。同一服务一次只打开一个选择器，取消返回空路径。Linux 仅手填。前端从初始化响应读取桌面能力与路径分隔符，[存储预览](lol_audio_unpack/web/setup.py)由服务只读计算，保存时复核目标和迁移条件。
+
 ### 工作台前端
 
 [入口](lol_audio_unpack/web/static/app.ts)连接应用状态、来源和任务。[页面状态](lol_audio_unpack/web/static/shared/navigation.ts)分别记录当前页和最近的检索来源。自动保存依据当前页，播放队列和右栏导出依据检索来源，进入批量页不会改变队列归属。Vite 从 [index.html](lol_audio_unpack/web/static/index.html) 构建到 `web/dist`，本机服务只提供构建产物。源码按功能分目录，构建产物的文件组织独立于源码。CLI 不导入工作台模块。
@@ -107,7 +113,9 @@ result = run(request)
 
 `versions/<版本目录>/targets.json` 保存构建信息与本次目标。自动目录名包含构建、语言和选择的线索，仍按完整计划核对。命名快照单独成目录。每个目标先写 `selection.json`，记录来源指纹和成员摘要。可恢复的媒体全部写入后才发布 `collection.json`，未决项仍保留。未发布的目标无法离线读取。重试可复核并利用已写对象。旧版 V4 平铺清单只读，不自动迁移。共享对象可能被其他版本引用，当前不会自动回收。
 
-工作台和 CLI 从 `app/paths.py` 读取同一存储位置，分别派生媒体库和默认导出目录。单条预览与实际交付通过 `layout.py` 共用目录和文件名规则。工作台默认保留目录结构并省略版本。另存默认平铺，版本和结构独立选择。单条预览可复用来源与位置仍有效的目录和命名依据，缺项时回到完整查询。CLI 沿用原有路径规则。切换根目录时 `app/migration.py` 先登记文件相对路径和摘要，逐文件迁移。同卷移动核实文件身份，跨卷回读校验临时文件后才发布并移除旧件。断点续传时复核已经到达目标的文件，最后切换设置，原有导出文件不动。
+工作台和 CLI 从 `app/paths.py` 读取同一存储位置，分别派生媒体库和默认导出目录。单条预览与实际交付通过 `layout.py` 共用目录和文件名规则。工作台默认保留目录结构并省略版本。另存默认平铺，版本和结构独立选择。单条预览可复用来源与位置仍有效的目录和命名依据，缺项时回到完整查询。CLI 沿用原有路径规则。
+
+切换根目录时 `app/migration.py` 先登记文件相对路径和摘要，逐文件迁移。同卷移动核实文件身份，跨卷回读校验临时文件后才发布并移除旧件。迁移与交付共用[独占发布](lol_audio_unpack/app/publish.py)，优先用系统提供的不覆盖改名，缺少该能力时用硬链接占用目标名。断点续传时复核已经到达目标的文件，最后切换设置，原有导出文件不动。
 
 工作台同次导出共用[成品记录](lol_audio_unpack/app/products.py)。先按原件摘要复用本次处理，再按格式合并完整成品，WAV 摘要包含文件头和全部样本。按事件或来源分别保存时保留副本，加入版本号时分版本处理。跨任务只核实本次路径及一个可推导的摘要后缀候选。已有 WAV 仍需解码核对，手填文件名冲突不自动改名。仅重试失败项时复核已交付文件身份和摘要。
 

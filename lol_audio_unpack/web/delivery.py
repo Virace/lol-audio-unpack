@@ -20,13 +20,6 @@ from .browse import selected_media
 from .positions import pack_selection
 
 
-def local_path(value):
-    path = Path(value)
-    if not path.is_absolute() or ".." in path.parts or path.drive.startswith("\\\\"):
-        raise ValueError("请使用完整的本机路径")
-    return path
-
-
 def layout_options(payload):
     """单条预览、清单与批量共享本次选择，平铺时不带入记住的分组偏好。"""
     organized = bool(payload.get("organized"))

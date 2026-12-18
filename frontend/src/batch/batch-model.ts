@@ -3,6 +3,7 @@ import type { settings } from '../settings/preferences';
 import type { Task, TaskContext } from '../tasks/task-types';
 import type { SkinSelection } from '../skins/skin-model';
 import { organizedOptions } from '../tasks/task-view';
+import { cleanPath } from '../shared/paths';
 
 export const actions = { archive: '保存到媒体库', export: '导出音频', audit: '检查事件' };
 export const modes = { archive: '批量入库', export: '音频导出', audit: '事件检查' };
@@ -137,7 +138,7 @@ export function buildPayload(
     label: actions[action] + ' · ' + selected.length + ' 个对象' + (isExport ? ' · ' + formats[format] : ''),
   };
   if (!isExport) return shared;
-  const output = state.output.trim();
+  const output = cleanPath(state.output);
   if (!output) throw new Error('请选择导出目录');
   const layout = organizedOptions(!state.saveAs || state.organized, state.saveAs && state.includeVersion, state);
   return {

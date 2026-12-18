@@ -1,4 +1,6 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
+import { PathField } from '../shared/dialog';
+import { cleanPath } from '../shared/paths';
 import { createRoot } from 'react-dom/client';
 import { versionLabel } from '../settings/preferences';
 import type { Task, TaskRecord } from './task-types';
@@ -33,7 +35,7 @@ export function confirmAction(title: string, body: ReactNode, accept: string, ba
         </header>
         <div className="modal-body">{body}</div>
         <footer className="modal-ft">
-          <button className="btn btn-sec" value="back" autoFocus>
+          <button className="btn btn-sec" value="back" autoFocus formNoValidate>
             {back}
           </button>
           <button className="btn btn-primary" value="yes">
@@ -58,7 +60,25 @@ export function confirmCancel(task: Task) {
   );
 }
 
-export function confirmRepeat(record: TaskRecord, output: string) {
+function RepeatPath({ change }: { change: (path: string) => void }) {
+  const [path, setPath] = useState('');
+  return (
+    <PathField
+      id="repeat-output"
+      label="本次另存到"
+      value={path}
+      required
+      hint="输入或粘贴完整的本机目录"
+      onChange={(value) => {
+        setPath(value);
+        change(cleanPath(value));
+      }}
+    />
+  );
+}
+
+export async function confirmRepeat(record: TaskRecord, output: string) {
+  let destination = record.save_as ? '' : output;
   const body = (
     <>
       <b>{record.label}</b>
@@ -67,8 +87,12 @@ export function confirmRepeat(record: TaskRecord, output: string) {
       <CopyWarning options={record} />
       {record.hardlink && <p>原件使用硬链接，原地编辑会改动媒体库原件。</p>}
       {!!record.omitted && <p>原任务另有 {record.omitted} 个来源未能取得，本次只处理已记录的部分。</p>}
-      <div className="mono">{output}</div>
+      {record.save_as ? (
+        <RepeatPath change={(value) => (destination = value)} />
+      ) : (
+        <div className="mono">{output}</div>
+      )}
     </>
   );
-  return confirmAction('重新执行导出？', body, '开始导出');
+  return (await confirmAction('重新执行导出？', body, '开始导出')) ? destination : '';
 }

@@ -7,7 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import BoundedSemaphore
 
-from ..app import diagnostics
+from ..app import diagnostics, paths
 from . import audio, profile, sources
 from .jobs import Jobs
 from .routes import dispatch
@@ -202,7 +202,14 @@ def main():
     diagnostics.configure()
     with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
         server.address = f"127.0.0.1:{server.server_port}"
-        server.path = str(args.path.resolve()) if args.path else None
+        server.path = None
+        if args.path:
+            path = args.path.resolve()
+            try:
+                server.path = str(paths.client_root(path))
+            except OSError, ValueError:
+                # 明确传入的目录失效时，仍允许用户在工作台重新选择。
+                server.path = str(path)
         server.locale = args.locale
         server.setup = Setup()
         server.jobs = Jobs()

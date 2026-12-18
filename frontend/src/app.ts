@@ -1,4 +1,5 @@
 import { ServiceDisconnected, errorText } from './shared/http';
+import { directories } from './shared/paths';
 import type { Task } from './tasks/task-types';
 import type { Source } from './shared/game-source';
 import type { SelectionItem } from './shared/track-types';
@@ -242,6 +243,7 @@ async function init(): Promise<void> {
   try {
     boot = await api('init', { discover: false });
     if (boot.moving) return migrationView(() => preferences('delivery'));
+    Object.assign(directories, boot.directories);
     const profile = await api('profile');
     profileDirectory = profile.directory;
     loadSettings(profile.settings);

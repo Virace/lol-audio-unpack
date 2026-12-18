@@ -11,6 +11,7 @@ from uuid import uuid4
 from . import paths, portraits
 from .delivery import output
 from .library import directory, encode, versions
+from .publish import publish_exclusive
 
 
 def has_content(root):
@@ -148,14 +149,11 @@ def _transfer(old, new, length, digest, same_volume):
     if same_volume:
         if _digest(old) != digest:
             raise ValueError(f"原件校验失败 {old}")
-        if os.name == "nt":
-            old.rename(new)
-        else:
-            new.hardlink_to(old)
+        moved = publish_exclusive(old, new)
         after = new.stat()
         if not os.path.samestat(before, after) or after.st_size != length:
             raise ValueError(f"移动后的文件身份不符 {new}")
-        if os.name == "nt":
+        if moved:
             return
     else:
         # 临时文件关闭后再读回校验，写坏的副本不占用正式文件名，重试可以直接继续。

@@ -3,6 +3,7 @@ import { createContext, useContext, useState, useLayoutEffect, useRef, type Reac
 import { createPortal, flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { api, ServiceDisconnected } from './http';
+import { directories } from './paths';
 
 const dialog = document.getElementById('dialog') as HTMLDialogElement;
 const dialogRoot = createRoot(dialog);
@@ -167,20 +168,27 @@ type PathProps = {
   label: string;
   value: string;
   hint?: string;
+  required?: boolean;
   onChange?: (value: string) => void;
   disabled?: boolean;
 };
-export function PathField({ id, label, value, hint = '', onChange, disabled }: PathProps) {
+export function PathField({ id, label, value, hint = '', onChange, disabled, required }: PathProps) {
   const input = useRef<HTMLInputElement>(null);
+  const [picking, setPicking] = useState(false);
   const title = disabled ? '请等待当前任务结束' : undefined;
   async function browse() {
+    const current = input.current;
+    const previous = current?.value;
+    setPicking(true);
     try {
       const path = await api('pick', { kind: 'directory' });
-      if (!input.current || input.current.disabled || !path) return;
+      if (!current || current !== input.current || current.disabled || current.value !== previous || !path) return;
       if (onChange) onChange(path);
-      else input.current.value = path;
+      else current.value = path;
     } catch (error) {
       if (input.current) problem(error);
+    } finally {
+      setPicking(false);
     }
   }
   return (
@@ -192,22 +200,26 @@ export function PathField({ id, label, value, hint = '', onChange, disabled }: P
           id={id}
           className="input"
           placeholder={hint}
+          required={required}
+          pattern={required ? '.*\\S.*' : undefined}
           title={title}
           disabled={disabled}
           {...(onChange
             ? { value, onChange: (event: React.ChangeEvent<HTMLInputElement>) => onChange(event.target.value) }
             : { defaultValue: value })}
         />
-        <button
-          type="button"
-          className="btn btn-sec"
-          data-pick={id}
-          disabled={disabled}
-          title={title}
-          onClick={browse}
-        >
-          浏览…
-        </button>
+        {directories.desktop && (
+          <button
+            type="button"
+            className="btn btn-sec"
+            data-pick={id}
+            disabled={disabled || picking}
+            title={title}
+            onClick={browse}
+          >
+            浏览…
+          </button>
+        )}
       </span>
     </label>
   );

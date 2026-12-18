@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../shared/common';
+import { cleanPath, displayFolder } from '../shared/paths';
 import { DeliveryFields, deliveryPreferences } from './DeliveryFields';
 import { clearProblem, closeDialog, DialogFooter, PathField, problem, showDialog, toast } from '../shared/dialog';
 import { useExportAvailability } from '../tasks/ExportButton';
@@ -81,7 +82,7 @@ function fileLabel(root: string, filename: string, files?: FileName[]) {
   if (!files.length) return '';
   const first = files[0];
   const name = filename.trim().replace(/\.(wem|ogg|wav)$/i, '') || first.stem;
-  const folder = [root.replace(/[\\/]$/, ''), first.folder].filter(Boolean).join('\\');
+  const folder = displayFolder(root, first.folder);
   const matching = files.filter((file) => file.folder === first.folder);
   const suffix = matching.map((file) => file.suffix).join(' / ');
   const more = files.length > matching.length ? '（共 ' + files.length + ' 个文件）' : '';
@@ -135,7 +136,7 @@ function DestinationFields({ alongside, values, onChange }: DestinationProps) {
           label="仅本次使用"
           id="destination"
           value={path}
-          hint="请选择或输入完整目录"
+          hint="输入或粘贴完整的本机目录"
           onChange={(path) => onChange({ ...values, path })}
         />
         <div className="line wrap save-choices">
@@ -181,7 +182,7 @@ function ExportDialog({ ctx, items, initialFormat, alongside }: Props) {
   const retainOriginals = useMemo(() => items.some((item) => !item.scope.library), [items]);
   const single = items.length === 1;
   const { alternate, keepFolders, withVersion, path } = destination;
-  const root = alternate ? path.trim() : settings.output;
+  const root = alternate ? cleanPath(path) : settings.output;
   const { format, group_type, group_event, sample_format } = preferences;
   const organized = !alternate || keepFolders;
   const includeVersion = alternate && withVersion;

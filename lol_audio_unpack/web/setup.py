@@ -1,11 +1,12 @@
 """首次确认客户端及存储位置，后续两项单独保存。迁移断点跨服务重启保留。"""
 
+import os
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from threading import Lock, Thread
 
 from ..app import diagnostics, migration, paths
-from . import sources
+from . import picker, sources
 
 PLAYBACK_SLOTS = 2
 
@@ -25,6 +26,32 @@ def _output(config):
     if (config.get("client") or root) and not Path(layout["root"]).is_dir():
         return layout, "上次使用的存储位置不存在，请确认或重新选择。"
     return layout, ""
+
+
+def _needs_move(config, target):
+    try:
+        previous = paths.layout(config.get("root", ""))
+    except ValueError:
+        return False
+    source = Path(previous["library"])
+    if paths.same_directory(source, Path(target["library"])):
+        return False
+    return migration.has_content(source)
+
+
+def _with_client(config, source):
+    """当前客户端沿用旧字段。切换时保留此前已确认的路径和语言，版本始终重新读取。"""
+    current = source["scope"]["client"]
+    previous = dict(config.get("previous_clients", {}))
+    if saved := config.get("client"):
+        previous[saved] = config.get("locale")
+    previous = {p: lang for p, lang in previous.items() if Path(p) != Path(current)}
+    return {
+        **config,
+        "client": current,
+        "locale": source["locale"],
+        "previous_clients": previous,
+    }
 
 
 class Setup:
@@ -53,7 +80,17 @@ class Setup:
         saved = config.get("client")
         current = str(server.path) if server.path else saved
         # 本地启动和工作台设置只读配置。仅打开客户端选择器时枚举安装目录。
-        clients = sources.candidates(current, saved) if discover else []
+        clients = []
+        if discover:
+            remembered = dict(config.get("previous_clients", {}))
+            if saved:
+                remembered[saved] = config.get("locale")
+            clients = sources.candidates(current, *remembered)
+            locales = {Path(path): code for path, code in remembered.items()}
+            for row in clients:
+                locale = locales.get(Path(row["path"]))
+                if locale in row["locales"]:
+                    row["locale"] = locale
         preferred = next(
             (c for c in clients if Path(c["path"]) == Path(current or "")), None
         )
@@ -67,6 +104,7 @@ class Setup:
             stored, error = False, str(exc)
         onboarding = not saved and not stored
         return {
+            "directories": {"desktop": picker.available(), "separator": os.sep},
             "clients": clients,
             "client": preferred,
             "gamePath": current,
@@ -84,6 +122,15 @@ class Setup:
             "stored": stored,
             "task": server.jobs.snapshot(),
         }
+
+    @staticmethod
+    def preview(root):
+        """预览与保存使用同一库布局和迁移条件。输入阶段只读，不创建目录。"""
+        target = paths.validate(root, writable=True)
+        moving = _needs_move(paths.settings(), target)
+        if moving and Path(target["library"], "library.json").exists():
+            raise ValueError("目标已有媒体库，请使用“打开已有媒体库”或另选空目录")
+        return {"paths": target, "moving": moving}
 
     def _check_idle(self, server):
         if self.state.get("status") == "running":
@@ -132,10 +179,12 @@ class Setup:
         folder = Path(target["library"])
         if not (folder / "library.json").is_file():
             raise ValueError("未找到媒体库，请选择含 library.json 的目录或它的存储目录")
-        if folder == Path(root) and folder.name.lower() == "library":
+        if folder == Path(root) and paths.same_directory(
+            folder, folder.parent / "library"
+        ):
             root = str(folder.parent)
             target = paths.validate(root)
-            if Path(target["library"]) != folder:
+            if not paths.same_directory(Path(target["library"]), folder):
                 raise ValueError("媒体库不能嵌套在其他媒体库中")
         if paths.settings() != config:
             raise ValueError("其他窗口已更改设置，请刷新页面")
@@ -163,9 +212,7 @@ class Setup:
             raise ValueError("请刷新页面并先确认存储位置")
         if error:
             raise ValueError("请在设置中确认存储位置")
-        paths.save(
-            {**config, "client": source["scope"]["client"], "locale": source["locale"]}
-        )
+        paths.save(_with_client(config, source))
         server.path = server.locale = None
         return {"source": source, "paths": layout, "custom": config.get("root", "")}
 
@@ -173,19 +220,11 @@ class Setup:
         if not isinstance(data.get("root"), str):
             raise TypeError("请确认存储位置")
         root = data["root"].strip().strip('"')
-        target = paths.validate(root)
+        target = paths.validate(root, writable=True)
         new = {**config, "root": root}
         if source:
-            new.update(client=source["scope"]["client"], locale=source["locale"])
-        try:
-            previous = paths.layout(config.get("root", ""))
-        except ValueError:
-            previous = None
-        if (
-            previous
-            and Path(previous["library"]) != Path(target["library"])
-            and migration.has_content(previous["library"])
-        ):
+            new = _with_client(new, source)
+        if _needs_move(config, target):
             return self.start(server, config, new, change_client=bool(source))
         paths.ensure_root(target)
         result = {"paths": target, "custom": root}

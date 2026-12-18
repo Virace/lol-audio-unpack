@@ -7,6 +7,7 @@ from pathlib import Path
 
 from ..formats import DEFAULT_SAMPLE_FORMAT, EXPORT_FORMATS, SAMPLE_FORMATS
 from ..lookup.catalog import is_special_alias
+from .paths import client_root
 
 
 @dataclass(kw_only=True)
@@ -297,6 +298,8 @@ def prepare(request: Request) -> Request:
         target=list(request.target) if request.target else None,
     )
     _check_modes(args)
+    if not args.offline:
+        args.client = client_root(args.client, require_layout=False)
     _check_format(args)
     _prepare_query(args)
     _prepare_task(args)

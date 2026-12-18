@@ -9,7 +9,7 @@ source = { directory = "tools/commands" }
 
 [[package]]
 name = "league-tools"
-version = "1.2.2"
+version = "2.0.1"
 source = { directory = "../league-tools" }
 dependencies = [
     { name = "xxhash" },
@@ -56,7 +56,7 @@ dev = [{ name = "lau-commands", directory = "tools/commands" }]
 
 [[package]]
 name = "pyvgmstream"
-version = "0.1.1"
+version = "0.1.2"
 source = { directory = "../pyvgmstream" }
 
 [package.metadata]

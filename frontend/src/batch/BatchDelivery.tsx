@@ -1,4 +1,5 @@
 import { Icon } from '../shared/Icon';
+import { directories } from '../shared/paths';
 import { useLayoutEffect, useRef } from 'react';
 import { batchFormats as formats, batchSamples as samples } from '../delivery/formats';
 import { Segments } from '../shared/Segments';
@@ -125,12 +126,15 @@ function ExportOptions({ state, range, patch, reset, browse }: Props) {
             className="input mono"
             data-field="output"
             id="batch-output"
+            placeholder="输入或粘贴完整的本机目录"
             value={state.output}
             onChange={(event) => patch({ output: event.currentTarget.value, saveAs: true })}
           />
-          <button className="btn btn-sec btn-sm" data-b="output" aria-label="另存到其他目录" onClick={browse}>
-            浏览…
-          </button>
+          {directories.desktop && (
+            <button className="btn btn-sec btn-sm" data-b="output" aria-label="另存到其他目录" onClick={browse}>
+              浏览…
+            </button>
+          )}
         </div>
         <div className="batch-line" id="batch-save-as" hidden={!state.saveAs}>
           <label className="batch-option">

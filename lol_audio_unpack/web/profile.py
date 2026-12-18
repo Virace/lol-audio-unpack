@@ -170,7 +170,7 @@ def startup_theme():
 @contextmanager
 def database():
     file = _profile_file()
-    file.parent.mkdir(parents=True, exist_ok=True)
+    paths.ensure_config(file.parent)
     with closing(sqlite3.connect(file, timeout=15, autocommit=True)) as db:
         db.execute(
             "CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL)"

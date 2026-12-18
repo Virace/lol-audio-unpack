@@ -1,4 +1,5 @@
 import { problem, toast } from '../shared/dialog';
+import { directories } from '../shared/paths';
 import { updateAvailability } from './ExportButton';
 import { globalProgress } from './TaskProgress';
 import { confirmCancel, confirmRepeat } from './TaskConfirmation';
@@ -12,7 +13,6 @@ type Host = {
   api: TaskContext['api'];
   history: () => void;
   settings: { open_after_export: boolean; output: string };
-  pick: (kind: 'directory') => Promise<string | null>;
   openFolder: (path: string, file?: string) => void;
 };
 
@@ -58,7 +58,8 @@ function openResult(ctx: Host, result: TaskResult) {
 }
 
 function revealExport(ctx: Host, result?: TaskResult) {
-  if (ctx.settings.open_after_export && result?.action === 'export' && result.folder) openResult(ctx, result);
+  if (directories.desktop && ctx.settings.open_after_export && result?.action === 'export' && result.folder)
+    openResult(ctx, result);
 }
 
 function announceResult(ctx: Host, task: Task, batch: boolean) {
@@ -75,7 +76,8 @@ function announceResult(ctx: Host, task: Task, batch: boolean) {
       : result?.output
         ? '导出完成'
         : task.label + ' · ' + statuses[task.status];
-  const open = result?.output && task.status === 'ok' ? () => openResult(ctx, result) : undefined;
+  const open =
+    directories.desktop && result?.output && task.status === 'ok' ? () => openResult(ctx, result) : undefined;
   if (batch) batchFinished(message, open);
   else toast(message, open);
 }
@@ -250,7 +252,10 @@ export function taskController(ctx: Host, inBatch: () => boolean) {
         );
       }
       revealExport(ctx, result);
-      toast(result.history_error || '单条另存完成', () => openResult(ctx, result));
+      toast(
+        result.history_error || '单条另存完成',
+        directories.desktop ? () => openResult(ctx, result) : undefined,
+      );
     } finally {
       saving = false;
       render();
@@ -264,8 +269,8 @@ export function taskController(ctx: Host, inBatch: () => boolean) {
   async function repeat(record: TaskRecord) {
     if (blocked() || !record.repeatable) return;
     if (!record.id) throw new Error('这条任务记录已不存在，请刷新列表');
-    const output = record.save_as ? await ctx.pick('directory') : ctx.settings.output;
-    if (!output || !(await confirmRepeat(record, output))) return;
+    const output = await confirmRepeat(record, ctx.settings.output);
+    if (!output || blocked()) return;
     return submit('repeat', { id: record.id, output, submission: crypto.randomUUID() });
   }
 

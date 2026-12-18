@@ -14,7 +14,7 @@ def argument_parser():
         description="从本地客户端查找英雄和地图音频",
     )
     parser.add_argument(
-        "client", type=Path, help="英雄联盟客户端目录，离线恢复时传入已保存的库目录"
+        "client", type=Path, help="英雄联盟客户端根目录或 Game 子目录，离线时传入库目录"
     )
     parser.add_argument("champion", nargs="?", help="英雄内部名")
     parser.add_argument("--map", type=int, help="地图编号，0 表示 Common")
@@ -83,7 +83,9 @@ def argument_parser():
     parser.add_argument("--wem", type=Path, help="保存原始 WEM，大厅原件使用 .ogg 路径")
     parser.add_argument("--pcm", action="store_true", help="解码首块 PCM，不播放")
     parser.add_argument(
-        "--play", action="store_true", help="通过 Windows 默认设备同步试听所选一条"
+        "--play",
+        action="store_true",
+        help="通过默认设备同步试听所选一条，Linux 需要 aplay",
     )
     parser.add_argument("--wav", type=Path, help="导出完整 WAV")
     parser.add_argument(
