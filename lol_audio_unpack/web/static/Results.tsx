@@ -209,6 +209,8 @@ function Results(view: Props) {
   const virtual = useVirtualizer({
     count: entries.length,
     getScrollElement: () => scroll.current,
+    // 切页时滚动区和可见行同时改变尺寸，避免在尺寸通知中同步重排列表。
+    useAnimationFrameWithResizeObserver: true,
     overscan: 6,
     estimateSize: (i) => ('head' in entries[i] ? 38 : view.dense ? 37 : 46),
   });

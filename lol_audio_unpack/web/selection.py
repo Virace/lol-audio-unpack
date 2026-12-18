@@ -5,7 +5,13 @@ from pathlib import Path
 
 from ..app.library import directory, encode, fingerprint
 from ..app.report import compact, failure, totals
-from .batch import export_selection, layout_options, multiple_heroes, output_plan
+from .batch import (
+    ExportLocation,
+    export_selection,
+    layout_options,
+    multiple_heroes,
+    output_plan,
+)
 from .browse import checked_request, selected_media
 from .exports_history import SavedSelection
 
@@ -163,7 +169,7 @@ def execute(payload: dict, on_progress=None, *, merge_history=None, capture=None
         raise ValueError("自定义文件名只能用于一个媒体位置")
     retries = _retries(groups, payload.get("retry"))
     rows = []
-    folders = set()
+    location = ExportLocation()
     planned = len(retries)
 
     def notify(event):
@@ -197,8 +203,7 @@ def execute(payload: dict, on_progress=None, *, merge_history=None, capture=None
                     primes.get(request.champion),
                 )
             )
-            if len(folders) < 2:
-                folders.update(Path(f["file"]).parent for f in row.get("files", ()))
+            location.collect(row)
             if capture:
                 capture(row)
             compact(row)
@@ -224,9 +229,8 @@ def execute(payload: dict, on_progress=None, *, merge_history=None, capture=None
         status = "cancelled"
     elif statuses == {"failed"}:
         status = "failed"
-    # 从单条或同目录导出直接定位到文件所在目录，避免用户再逐层寻找。
     return {
-        "folder": root / next(iter(folders)) if len(folders) == 1 else root,
+        **location.location(root),
         "status": status,
         "action": action,
         "output": root,

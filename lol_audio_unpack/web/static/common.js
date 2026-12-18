@@ -82,11 +82,16 @@ export async function api(route, data={}, signal) {
 }
 
 // 错误对象可能包含用户输入、文件名和路径，仅回传脚本位置，不上报原始堆栈。
-let lastReport = 0;
+let lastReport = 0, lastResize = 0;
 async function pageError(event) {
   const error = event.error || event.reason;
-  if (error?.name === 'AbortError' || Date.now() - lastReport < 1500) return;
-  lastReport = Date.now();
+  // 浏览器会把未能在本帧送达的尺寸通知作为无栈 ErrorEvent 派发，下一帧继续。
+  const resize = !error && (event.message === 'ResizeObserver loop completed with undelivered notifications.' ||
+    event.message === 'ResizeObserver loop limit exceeded');
+  const now = Date.now();
+  if (error?.name === 'AbortError' || now - (resize ? lastResize : lastReport) < 1500) return;
+  if (resize) lastResize = now;
+  else lastReport = now;
   if (error?.requestId || error?.status === 0) return problem(error);
   const message = '工作台页面发生错误，请刷新后核对任务状态';
   try {
@@ -95,11 +100,13 @@ async function pageError(event) {
       frames.push(event.filename.split('/').pop() + ':' + event.lineno + ':' + event.colno);
     }
     const result = await api('page-error', {
-      kind:event.type === 'error' ? 'error' : 'promise', name:error?.name || 'Error', frames
+      kind:event.type === 'error' ? 'error' : 'promise', frames,
+      page:$('batch').hidden ? ($('favorites').hidden ? 'find' : 'favorites') : 'batch',
+      name:resize ? 'ResizeObserverLoop' : error?.name || (error ? 'Error' : 'BrowserError')
     });
-    problem(failure(message, 0, result.request_id));
+    if (!resize) problem(failure(message, 0, result.request_id));
   } catch {
-    problem(new Error(message));
+    if (!resize) problem(new Error(message));
   }
 }
 window.addEventListener('error', pageError);
@@ -132,6 +139,15 @@ export function field(label, id, value, hint='') {
 let currentScope;
 const images = new Map();
 const decoded = new Map();
+export function clearLibraryPortraits() {
+  for (const [key, pending] of images) {
+    if (!key.startsWith('library:')) continue;
+    pending.then(url => { if (url) URL.revokeObjectURL(url); });
+    images.delete(key);
+    decoded.delete(key);
+  }
+}
+
 export function setPortraitSource(source) {
   images.forEach(p => p.then(url => { if (url) URL.revokeObjectURL(url); }));
   images.clear();
@@ -146,31 +162,36 @@ function portraitContent(key, fallback) {
 
 export function avatar(entry, size=28) {
   const style = `width:${size}px;height:${size}px`;
+  const prefix = entry.offline ? 'library:' : '';
   if (entry.group === 'map') {
     if (!entry.number) return `<span class="av common-icon" style="${style}">
       <svg viewBox="0 0 24 24" width="92%" height="92%" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true">
         <path d="M12 2 22 7 12 12 2 7Z" fill="currentColor" fill-opacity=".18"/>
         <path d="m2 11 10 5 10-5M2 15l10 5 10-5" stroke-linecap="round"/>
       </svg></span>`;
-    const key = entry.id;
+    const key = prefix+'map:'+entry.number;
     return `<span class="av mode-icon" style="${style}">
       <span data-portrait="${esc(key)}">${portraitContent(key, entry.number)}</span>
       <span data-portrait="${esc(key)}:active">${portraitContent(key+':active', '')}</span>
     </span>`;
   }
-  const photo = (entry.group === 'champion' && entry.number) || entry.icon;
-  const key = entry.group==='item' ? 'item:'+entry.number : entry.id;
+  const photo = entry.offline ? entry.group==='champion' && entry.id :
+    (entry.group==='champion' && entry.number) || entry.icon;
+  const key = prefix+(entry.group==='item' ? 'item:'+entry.number : entry.id);
   return `<span class="av" style="${style}" ${photo ? `data-portrait="${esc(key)}"` : ''}>${portraitContent(photo ? key : null, entry.name?.[0])}</span>`;
 }
 
 // 名单、中栏和原皮配色共用同一份请求，切换客户端时统一释放。
 export function portraitUrl(key) {
   if (!images.has(key)) {
-    const [kind, id, state='default'] = key.split(':');
+    const offline = key.startsWith('library:');
+    const scope = offline ? {offline:true} : currentScope;
+    const name = offline ? key.slice('library:'.length) : key;
+    const [kind, id, state='default'] = name.split(':');
     let request;
-    if (kind === 'map') request = api('portrait', {...currentScope,map:Number(id),state});
-    else if (kind === 'item') request = api('item-icon', {...currentScope,id:Number(id)});
-    else request = api('portrait', {...currentScope,champion:key});
+    if (kind === 'map') request = api('portrait', {...scope,map:Number(id),state});
+    else if (!offline && kind === 'item') request = api('item-icon', {...scope,id:Number(id)});
+    else request = api('portrait', {...scope,champion:name});
     images.set(key, request.then(blob => blob.size ? URL.createObjectURL(blob) : null).catch(() => null));
   }
   return images.get(key);

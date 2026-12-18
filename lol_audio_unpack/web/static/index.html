@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>LoL Audio Unpack · 声音工作台</title>
+  <title>LoL Audio Unpack</title>
   <link rel="stylesheet" href="./base.css">
   <link rel="stylesheet" href="./workbench.css">
   <link rel="stylesheet" href="./player.css">
@@ -20,13 +20,17 @@
       </svg>
       <b class="brand">LoL Audio Unpack</b>
       <nav class="seg" aria-label="工作模式">
-        <button id="find-tab" class="active">找声音</button>
-        <button id="favorites-tab">媒体库</button>
+        <button id="find-tab" class="active">音频检索</button>
         <button id="batch-tab">批量处理</button>
       </nav>
     </div>
     <div class="tb-group">
-      <button class="src-btn" id="source"><span class="dot"></span><span id="source-label">游戏客户端</span> ▾</button>
+      <div id="sources" class="seg" role="group" aria-label="音频来源" hidden>
+        <button id="game-source">游戏目录</button>
+        <button id="library-source">媒体库</button>
+      </div>
+      <div id="library-filters" hidden></div>
+      <button class="src-btn" id="source" hidden><span class="dot"></span><span id="source-label">选择客户端</span> ▾</button>
       <div id="appearance"></div>
       <button class="btn btn-ghost btn-sm" id="guide">帮助</button>
       <button class="btn btn-sec btn-sm" id="settings">
@@ -72,46 +76,55 @@
         </div>
       </div>
       <div id="results"></div>
-      <div class="resize" id="resize-left"></div>
-      <div class="resize" id="resize-right"></div>
     </section>
+    <div class="resize resize-left"></div>
+    <div class="resize resize-right"></div>
     <section id="favorites" class="col" hidden>
-      <header class="line">
-        <h2>本地媒体库</h2><span id="favorite-count" class="muted" role="status"></span>
-        <input class="input" id="favorite-search" type="search" placeholder="搜英雄、外号、皮肤、事件或媒体 ID" aria-label="搜索媒体库">
-        <button id="library-refresh" class="btn btn-sec btn-sm">刷新</button>
-      </header>
       <div class="favorite-layout">
-        <nav class="favorite-directory" aria-label="媒体库目录">
-          <div id="library-view">
-            <button data-view="all" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M3 4v16M8 4v16M13 4v16M17 5l4 14"/></svg>全部已保存</button>
-            <button data-view="starred" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M12 21 3.5 12C-2 5 7 0 12 6 17 0 26 5 20.5 12Z"/></svg>我的收藏<small id="starred-count"></small></button>
-            <button data-view="recent" aria-pressed="false"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l4 2"/></svg>最近保存</button>
+        <aside class="favorite-directory">
+          <div class="cat-tabs" id="library-mode" aria-label="媒体库目录"></div>
+          <div class="left-search-box">
+            <input class="input" id="library-roster-search" type="search" placeholder="搜名称、外号、拼音或编号" aria-label="搜索库内对象">
           </div>
-          <div class="library-filters">
-            <select id="library-language" class="input" aria-label="音频语言"><option value="">全部语言</option></select>
-            <select id="library-version" class="input" aria-label="游戏版本"><option value="">全部游戏版本</option></select>
-            <select id="library-mode" class="input" aria-label="英雄模式">
-              <option value="">全部模式与地图</option>
-              <option value="ordinary">英雄 · 普通模式</option>
-              <option value="classic">英雄 · 经典模式</option>
-            </select>
+          <div class="roster-wrap">
+            <nav class="az-rail" id="library-alphabet" aria-label="收藏和首字母定位"></nav>
+            <div class="roster-scroll" id="favorite-sections"></div>
           </div>
-          <div class="seg" id="favorite-order" role="group" aria-label="目录分组">
-            <button data-by="hero" aria-pressed="true" class="active">按英雄</button>
-            <button data-by="event" aria-pressed="false">按事件</button>
-          </div>
-          <div id="favorite-sections"></div>
           <button class="btn btn-ghost btn-sm" id="library-storage">存储位置与用量</button>
-        </nav>
+        </aside>
         <div class="favorite-content">
-          <div class="favorite-tools line">
-            <label class="line"><input id="favorite-all" type="checkbox"><span id="library-all-label">全选本页</span></label>
-            <span id="favorite-selected" class="muted" aria-live="polite"></span>
-            <button id="favorite-clear" class="btn btn-ghost btn-xs" disabled>清空选择</button>
-            <button id="favorite-export" class="btn btn-primary btn-sm" disabled>导出所选…</button>
+          <div class="mid-hero-hd">
+            <div class="hero-row">
+              <div class="hero-id">
+                <div class="line" id="library-object"></div>
+                <select id="library-skin" class="input" aria-label="库内皮肤" hidden></select>
+                <select id="favorite-order" class="input" aria-label="收藏分组" hidden>
+                  <option value="hero">按英雄</option>
+                  <option value="event">按事件</option>
+                </select>
+                <select id="favorite-group" class="input" aria-label="筛选收藏分组" hidden></select>
+              </div>
+              <select id="library-sort" class="input" aria-label="媒体库排序">
+                <option value="">默认排序</option>
+                <option value="recent">最近保存</option>
+              </select>
+            </div>
+            <div class="filter-bar">
+              <input class="input" id="favorite-search" type="search" placeholder="搜技能、皮肤、事件或媒体 ID" aria-label="搜索媒体库">
+              <div class="seg" id="library-types" aria-label="声音类型"></div>
+            </div>
+            <div class="filter-bar" id="library-tags" aria-label="技能和动作"></div>
           </div>
           <div id="library-warning" class="warning" role="status" hidden></div>
+          <div class="favorite-tools line">
+            <label class="line"><input id="favorite-all" type="checkbox"><span id="library-all-label">全选本页</span></label>
+            <button id="library-select-all" class="btn btn-ghost btn-xs" hidden>选择全部结果</button>
+            <span id="favorite-count" class="muted" role="status"></span>
+            <span id="favorite-selected" class="muted" aria-live="polite"></span>
+            <button id="favorite-clear" class="btn btn-ghost btn-xs" disabled>清空选择</button>
+            <button id="library-refresh" class="btn btn-ghost btn-xs">刷新</button>
+            <button id="favorite-export" class="btn btn-primary btn-sm" disabled>导出所选…</button>
+          </div>
           <div id="favorite-list"></div>
           <div id="library-pagination" class="line" hidden>
             <button id="library-prev" class="btn btn-sec btn-xs">上一页</button>
@@ -134,8 +147,9 @@
   </main>
   <main id="batch" class="app-area" hidden></main>
   <div id="welcome" class="onboard-wrap" hidden>
-    <div class="onboard-card"><h2>连接英雄联盟客户端</h2><p>确认客户端、音频语言和存储位置后即可开始。</p>
+    <div class="onboard-card"><h2>选择音频来源</h2><p>从游戏客户端读取声音，或直接打开已保存的本地媒体库。</p>
       <button class="btn btn-primary" id="choose">设置客户端</button>
+      <button class="btn btn-sec" id="open-library">打开已有媒体库</button>
     </div>
   </div>
   <dialog id="dialog"></dialog>

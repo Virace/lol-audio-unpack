@@ -26,6 +26,30 @@ function tokens(query, vocabulary) {
   return words;
 }
 
+function addTerms(dictionary, table, field, includeKey=false) {
+  for (const [key,names] of Object.entries(table)) {
+    for (const name of includeKey ? [key,...names] : names) {
+      if (name) dictionary.set(name.toLowerCase(), {[field]:key});
+    }
+  }
+}
+
+const libraryTerms = new Map();
+addTerms(libraryTerms, terms.media, 'type', true);
+addTerms(libraryTerms, terms.slots, 'slot', true);
+// “大招”也命中已保存的“移动 · 大招就绪”，明确输入 R 时才限定技能标签。
+libraryTerms.set('大招', {text:'大招'});
+
+// 已保存的事件按技能标签检索。单字母不能在英雄英文名或原始路径里任意命中。
+export function libraryQuery(query) {
+  const input = query.trim().toLowerCase().replace(/\bid[:：]\s*(?=\d)/g, 'id:');
+  return tokens(input, libraryTerms).map(word => {
+    if (word.slot) return word.slot.toLowerCase()+'技能';
+    if (word.type) return terms.media[word.type][0];
+    return word.text;
+  });
+}
+
 export function soundQuery(model) {
   const parts = model.q.trim().toLowerCase().split(/[:：]/,2);
   const prefix = parts.length===2 ? parts[0].trim() : '';
@@ -35,13 +59,7 @@ export function soundQuery(model) {
   const entry = model.entry;
   const hero = entry?.group==='champion';
   const items = entry?.group==='item';
-  function add(table, field, includeKey=false) {
-    for (const [key,names] of Object.entries(table)) {
-      for (const name of includeKey ? [key,...names] : names) {
-        if (name) dictionary.set(name.toLowerCase(), {[field]:key});
-      }
-    }
-  }
+  const add = (table, field, includeKey) => addTerms(dictionary, table, field, includeKey);
   let input = q;
   if (q && !numeric && prefix!=='id') {
     add(terms.tags,'text',true);

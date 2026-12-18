@@ -1,6 +1,6 @@
 import { useLayoutEffect } from 'react';
 import { createRoot } from 'react-dom/client';
-import { CheckSquare, Copy, Download, Heart, Music, Pause, Play, Square, X } from 'lucide-react';
+import { CheckSquare, Copy, Download, Heart, Music, Pause, Play, Square, X, Zap } from 'lucide-react';
 import { toast } from './common.js';
 
 type Options = {
@@ -17,6 +17,8 @@ type Options = {
   loading: boolean;
   canExport: boolean;
   singleSave: boolean;
+  quickCount: number;
+  quickWav: () => void;
   play: () => void;
   choose: () => void;
   collect: () => void;
@@ -127,6 +129,11 @@ function TrackMenu({ options }: { options: Options }) {
           )}
           {item(checked ? CheckSquare : Square, checked ? '取消勾选' : '勾选此条', options.choose)}
           {item(Heart, favorite ? '取消收藏' : '加入收藏', options.collect)}
+          {options.canExport && !options.singleSave && item(
+            Zap,
+            options.quickCount > 1 ? `快速导出 WAV（${options.quickCount} 条）` : '快速导出 WAV',
+            options.quickWav,
+          )}
           {item(
             Download,
             !options.canExport ? '导出此条（请稍候）' : options.singleSave ? '单条另存为…' : '导出此条…',

@@ -1,4 +1,5 @@
 import { $, api, copyNumber, esc, field, modal, problem, toast } from './common.js';
+import { versionLabel } from './preferences.js';
 import { stop } from './player.js';
 
 const languages = {zh_CN:'简体中文',zh_TW:'繁体中文',en_US:'英语',ja_JP:'日语',ko_KR:'韩语'};
@@ -47,7 +48,7 @@ export function chooseClient(boot,apply,message='') {
   let locale=preferred?.locales.includes(boot.locale)?boot.locale:'';
   if (active?.locales.length===1) locale=active.locales[0];
   let serial=0, loading=false;
-  const dialog=modal(onboarding?'设置声音工作台':'切换客户端与音频语言',
+  const dialog=modal(onboarding?'连接游戏目录':'选择客户端与音频语言',
     `<div class="line space"><b>游戏客户端</b><button class="btn btn-ghost btn-sm" id="manual" ${usable.length?'':'hidden'}>选择其他目录…</button></div>
      <div id="clients"></div>
      <div id="manual-path" ${usable.length?'hidden':''}>${field('游戏客户端目录','path','','选择或粘贴包含 Game 的客户端目录')}</div>
@@ -62,7 +63,7 @@ export function chooseClient(boot,apply,message='') {
   $('cancel-client').onclick=()=>dialog.close();
   function render() {
     area.innerHTML=clients.map((c,i)=>`<div class="client-option ${active===c?'current':''}">
-      <button class="client-path" data-client="${i}"><b>${esc(c.edition)} · ${esc(c.version)}</b>
+      <button class="client-path" data-client="${i}"><b>${esc(c.edition)} · ${esc(versionLabel(c.version))}</b>
         <small class="mono">${esc(c.path)}</small></button>
       <div class="line wrap"><span class="muted">音频语言</span>
         ${c.locales.map(code=>`<button type="button" class="fchip ${c===active && code===locale?'active':''}"

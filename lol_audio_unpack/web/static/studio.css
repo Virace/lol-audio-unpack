@@ -34,7 +34,7 @@ body.theme-light {
   --wave-idle: #99a9cb;
   --wave-bg: transparent;
 }
-/* 顶栏与三栏共享强调色。批量处理会隐藏找声音并保留原选择，离开时不沿用其颜色。 */
+/* 顶栏与三栏共享强调色。批量处理会隐藏音频检索并保留原选择，离开时不沿用其颜色。 */
 body.theme-light.has-art-color:has(#find:not([hidden], .show-favorites)) {
   --primary: var(--art-color);
   --bg-rail: color-mix(in srgb, var(--primary) 4%, white);
@@ -46,16 +46,17 @@ body.theme-light.has-art-color:has(#find:not([hidden], .show-favorites)) {
 .theme-light .input:focus {
   box-shadow: 0 0 0 2px var(--active-bg);
 }
-#find {
+#find, .tri-layout.batch {
+  position: relative;
   /* 只约束当前可用空间，不改写用户拖动后保存的栏宽。 */
-  --panel-width: min(var(--right, clamp(278px, 22vw, 300px)), 100vw - 634px);
-  --rail-width: min(var(--left, clamp(210px, 18vw, 252px)), 100vw - var(--panel-width) - 430px);
+  --panel-width: min(var(--right, var(--default-right, clamp(278px, 22vw, 300px))), 100vw - 634px);
+  --rail-width: min(var(--left, var(--default-left, clamp(210px, 18vw, 252px))), 100vw - var(--panel-width) - 430px);
   grid-template-columns: var(--rail-width) minmax(0, 1fr) var(--panel-width);
 }
 #find.show-favorites {
   grid-template-columns: minmax(0,1fr) var(--panel-width);
 }
-body:has(#find[hidden]) #restore-layout {
+body:has(#find[hidden]):has(#batch[hidden]) #restore-layout {
   display: none;
 }
 #find .col-mid {
@@ -75,11 +76,11 @@ body:has(#find[hidden]) #restore-layout {
 .resize:active {
   background: color-mix(in srgb, var(--primary) 30%, transparent);
 }
-#resize-left {
-  left: -3px;
+.resize-left {
+  left: calc(var(--rail-width) - 3px);
 }
-#resize-right {
-  right: -3px;
+.resize-right {
+  right: calc(var(--panel-width) - 3px);
 }
 #appearance,
 .toolbar-icon,
@@ -517,9 +518,9 @@ body:not(.theme-light) #cover {
   .topbar .brand {
     display: none;
   }
-  #find {
-    --left: 205px;
-    --right: 278px;
+  body {
+    --default-left: 205px;
+    --default-right: 278px;
   }
   .sound-row {
     gap: 7px;
@@ -532,11 +533,11 @@ body:not(.theme-light) #cover {
   }
 }
 @media (max-width: 912px) {
-  #find {
+  #find, .tri-layout.batch {
     --rail-width: clamp(170px, 24vw, 205px);
     --panel-width: clamp(220px, 31vw, 278px);
   }
-  #find .resize { display: none; }
+  .resize { display: none; }
   .topbar { gap: 5px; flex-wrap: wrap; height: auto; min-height: 50px; padding-block: 6px; }
   .topbar .tb-group { gap: 4px; min-width: 0; }
   .topbar .seg button, #find .mid-hero-hd .seg button { padding-inline: 6px; }
@@ -559,7 +560,6 @@ body:not(.theme-light) #cover {
   body:not(.theme-light) #cover { margin-inline: -9px; }
   .web-player [data-ui='speed'] button { padding-inline: 3px; min-width: 27px; }
   .web-player .player-controls { gap: 3px; }
-  .tri-layout.batch { grid-template-columns: 164px minmax(0, 1fr) 275px; }
   .batch .mid-hero-hd { padding-inline: 9px; }
   .batch .mid-hero-hd .batch-line, #batch-tabs { gap: 4px; }
   .batch .mid-hero-hd [data-field="search"] { min-width: 100px; }
@@ -604,7 +604,7 @@ body:not(.theme-light) #cover {
   #inspector .big-wave-wrap { height: 36px; margin-top: 5px; }
   #inspector .transport { margin: 3px 0; }
   .topbar .tb-group:last-child { flex-wrap: wrap; }
-  .tri-layout.batch { grid-template-columns: 145px minmax(170px, 1fr) 264px; overflow-x: auto; }
+  .tri-layout.batch { grid-template-columns: var(--rail-width) minmax(170px, 1fr) var(--panel-width); overflow-x: auto; }
 }
 @container (max-width:560px) {
   .file-size {
@@ -665,7 +665,7 @@ body:not(.theme-light) #cover {
       background-color 0.18s,
       color 0.14s;
   }
-  #find:not(.resizing) {
+  body:not(.resizing) #find, body:not(.resizing) .tri-layout.batch {
     transition: grid-template-columns .21s cubic-bezier(.2,.75,.25,1), min-width .21s ease-out;
   }
   #inspector {

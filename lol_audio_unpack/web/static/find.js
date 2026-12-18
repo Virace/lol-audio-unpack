@@ -1,3 +1,4 @@
+import { versionLabel } from './preferences.js';
 import { renderFilters } from './Filters.tsx';
 import { renderResults, reveal } from './Results.tsx';
 import { showCover } from './Studio.tsx';
@@ -13,7 +14,7 @@ import { basename, types, orderEvents, groups, attachEvents, describeEvent, size
 import { watchParameters } from './parameters.js';
 import { revealChange, updateSegments } from './interaction.js';
 import { mountPlayer, stop, toggle, setNavigation, refreshFavorite, skip } from './player.js';
-import { openFavorites, isFavorite, toggleFavorite, favoriteRows, highlightFavorite, favoriteSelection, revealFavorite, refreshLibrary, turnPage } from './favorites.js';
+import { openFavorites, isFavorite, toggleFavorite, favoriteRows, highlightFavorite, favoriteSelection, favoriteSelectionCount, revealFavorite, refreshLibrary, turnPage } from './favorites.js';
 
 const chosen = new Map();
 const history = [];
@@ -42,19 +43,19 @@ const reload = document.querySelector('[data-action="reload"]');
 const letter = e => (initials[e.prime_alias || e.id] || e.prime_alias || e.id)[0].toUpperCase();
 const compare = (a,b) => letter(a).localeCompare(letter(b)) || a.name.localeCompare(b.name,'zh-CN');
 
-export function mountFind(context) {
+export function mountFind(context,target=null) {
   ctx = context;
   recentSources.clear();
   rosterState = null;
   openFavorites(selectFavorite, () => {
     refreshFavorite();
-    drawResults();
+    if ($('favorites').hidden) drawResults();
     renderExport();
     if (favoriteFocus) {
       favoriteFocus.index = favoriteRows.findIndex(row=>row.t.key===favoriteFocus.t.key);
       position();
     }
-  },deliverFavorites);
+  },deliverFavorites,()=>ctx.refresh('delivery'));
   if (!ctx.source) {
     controller?.abort();
     controller=new AbortController();
@@ -71,8 +72,35 @@ export function mountFind(context) {
   }
   recent = [];
   $('roster-search').value = '';
-  const first = entries.find(e => e.id.toLowerCase() === 'yasuo') || entries[0];
-  enter(first);
+  resumeGame(target,true);
+}
+
+export function gameEntry() {
+  if (!model?.entry) return null;
+  const entry=model.entry.group==='item' ? entries.find(e=>e.id==='map:0') : model.entry;
+  return {...entry,numbers:model.numbers};
+}
+
+export function resumeGame(target,initial=false) {
+  $('roster-search').value='';
+  $('search').value='';
+  const previous=initial ? null : model?.entry;
+  const id=target?.id?.toLowerCase().replace(/^map-/, 'map:');
+  const match=id && entries.find(e=>e.id.toLowerCase()===id);
+  const entry=match || (id ? {...target,unavailable:true} : previous) ||
+    entries.find(e=>e.id.toLowerCase()==='yasuo') || entries[0];
+  const numbers=target?.numbers?.length ? target.numbers : undefined;
+  if (entry!==previous || model.busy || (numbers && numbers.join()!==model.numbers.join())) {
+    enter(entry,numbers);
+  } else {
+    const filters={q:'',group:'',tag:'',raw:'',subject:'',division:'',type:'ALL'};
+    const filtered=model.review || Object.keys(filters).some(key=>model[key]!==filters[key]);
+    Object.assign(model,filters,{review:null});
+    roster();
+    if (filtered) refresh();
+    else drawResults();
+  }
+  requestAnimationFrame(()=>$('roster').querySelector('.roster-item.active')?.scrollIntoView({block:'nearest'}));
 }
 
 function recentEntries() {
@@ -80,7 +108,7 @@ function recentEntries() {
   strip.hidden = !ctx.settings.recent;
   if (strip.hidden) { recent=[]; strip.replaceChildren(); return; }
   const entry = model.entry;
-  recent = [entry,...recent.filter(x=>x.id!==entry.id)].slice(0,4);
+  if (!entry.unavailable) recent = [entry,...recent.filter(x=>x.id!==entry.id)].slice(0,4);
   strip.innerHTML = '<span class="muted">最近</span>' + recent.map(e =>
     `<button class="recent-pill ${e === entry ? 'active':''}" data-entry="${esc(e.id)}">${avatar(e,16)} ${esc(e.name)}</button>`).join('');
   strip.scrollLeft=0;
@@ -314,6 +342,7 @@ function showObjectCover({scope, lobby, numbers, signal, stamp}) {
 
 function showCurrentCover() {
   if (!$('favorites').hidden) return;
+  if (model.entry?.unavailable) return showCover(null);
   const track = selected?.t;
   if (!track?.version) return showObjectCover(model);
   showObjectCover({scope:track.scope,lobby:track.lobby,numbers:track.scope.skin_ids || [],signal:model.signal,stamp:track.stamp});
@@ -420,6 +449,13 @@ async function enter(entry, number, keep=false, mediaId='', reloading=false) {
   }
   let lobbyReady;
   try {
+    if (entry.unavailable) {
+      current.busy=false;
+      current.view='media';
+      current.warning='当前游戏目录没有这个对象，请在左侧重新选择。';
+      present();
+      return;
+    }
     if (selection?.size===2) {
       lobbyReady = loadLobby(current,ctx.source);
       await Promise.all([readFamily(current,classic,ctx.source.label), lobbyReady]);
@@ -551,7 +587,7 @@ async function enter(entry, number, keep=false, mediaId='', reloading=false) {
   if (current.empty && current.view==='media' && list.length && !current.q && $('media-loading') && !current.warning) {
     $('media-loading').remove();
     renderFilters($('filters'),current,refresh,ctx);
-    inspect();
+    if ($('favorites').hidden) inspect();
   } else present();
 }
 
@@ -694,9 +730,9 @@ function inspect() {
     ${track.lobby?kv('大厅原件',track.title+' · 来源英雄 '+track.asset_id):''}
     <div class="kv"><div class="kv-k">音频参数</div><div class="mono" id="specs"></div></div>
     ${track.skins?.length && (track.scope.skin_ids?.length>1 || model.mixed)?kv('本次选择中的声明皮肤',track.skins.join('、')):''}
-    ${kv('取自',track.context)}
+    ${kv('取自',versionLabel(track.context))}
     ${track.saved_at?kv('保存时间',new Date(track.saved_at).toLocaleString('zh-CN',{hour12:false})):''}
-    <details><summary>查看来源</summary>${kv('文件',track.source,true)}
+    <details><summary>查看来源</summary>${versionLabel(track.context)!==track.context?kv('完整来源',track.context):''}${kv('文件',track.source,true)}
     ${track.scope.champion && !track.scope.library && !track.lobby?'<button class="btn btn-sec btn-xs" id="owner">核对皮肤归属</button>':''}</details>
     ${track.events?.length ? `<details><summary>关联事件（${track.events.length}）</summary>
       ${track.events.map(ev=>`<p class="mono">${esc(ev.name)}<br>${esc(ev.category)}</p>`).join('')}</details>`:''}
@@ -724,6 +760,7 @@ export function showFavorites(open) {
   if (switching && model) {
     if (open) {
       model.parameters.select(null);
+      $('inspector').inert=false;
       showCover(null);
     } else {
       favoriteParameters?.reset();
@@ -731,9 +768,10 @@ export function showFavorites(open) {
     }
     inspect();
   }
-  refreshLibrary();
+  const loaded=refreshLibrary(open && switching);
   if (open) highlightFavorite(focused()?.t.key,audio?.playing);
   renderExport();
+  return loaded;
 }
 
 function selectFavorite(row,play) {
@@ -789,11 +827,11 @@ async function step(delta,play,automatic=false,mode='once') {
 
 setNavigation({step, isFavorite, toggleFavorite, locate(){
   if (favoriteFocus) {
-    $('favorites-tab').click();
+    $('library-source').click();
     revealFavorite(favoriteFocus.index);
     return;
   }
-  if (!$('favorites').hidden) $('find-tab').click();
+  if (!$('favorites').hidden) $('game-source').click();
   if (!selected) return;
   if (selected.index<0 && model.review) {
     if (!chosen.has(choice(selected.t))) return toast('当前声音不在已选清单中');
@@ -831,7 +869,7 @@ function remember(t,e) {
 
 function renderExport() {
   const library = !$('favorites').hidden;
-  const count = library ? favoriteSelection().length : chosen.size;
+  const count = library ? favoriteSelectionCount() : chosen.size;
   const t = library ? favoriteFocus?.t : model?.review && !count ? null : selected?.t;
   const scope = count
     ? library ? '已选 '+count+' 条' : model.review ? '已选清单 · '+count+' 条'
@@ -916,8 +954,11 @@ $('search').oninput = e => {
       !model.events.some(e=>e.words.includes(term)))) model.view = 'media';
   refresh();
 };
-function exportOne({t,e}) {
-  ctx.deliver([{...t,preferred:e?.name || t.preferred || t.events?.[0]?.name}],ctx.settings.format);
+function exportTrack({t,e}) {
+  return {...t,preferred:e?.name || t.preferred || t.events?.[0]?.name};
+}
+function exportOne(row) {
+  ctx.deliver([exportTrack(row)],ctx.settings.format);
 }
 
 $('find').addEventListener('contextmenu', event => {
@@ -926,6 +967,7 @@ $('find').addEventListener('contextmenu', event => {
   const library = target.classList.contains('favorite-row');
   const box = target.querySelector('input[type=checkbox]');
   const index = library ? box.dataset.choose : target.dataset.sound;
+  if (library && box.disabled) return;
   const row = (library ? favoriteRows : rows)[index];
   if (!row) return;
   const {t,e} = row;
@@ -935,6 +977,7 @@ $('find').addEventListener('contextmenu', event => {
     if (!target.isConnected || (library ? favoriteRows : rows)[index] !== row) return;
     action();
   };
+  const quickCount = box.checked ? (library ? favoriteSelectionCount() : chosen.size) : 1;
   openTrackMenu({
     x:event.clientX, y:event.clientY, target, id:t.id, lobby:!!t.lobby,
     canExport:ctx.allowed(1), singleSave:ctx.blocked(),
@@ -944,6 +987,12 @@ $('find').addEventListener('contextmenu', event => {
     play:guarded(()=> (library ? selectFavorite : select)(row,true)),
     choose:guarded(()=>box.click()),
     collect:guarded(()=>toggleFavorite(library ? t : favoriteTrack(row))),
+    quickCount,
+    quickWav:guarded(()=>{
+      const tracks = quickCount > 1 ? (library ? favoriteSelection() : [...chosen.values()]) : [library ? t : exportTrack(row)];
+      if (tracks.length !== quickCount) return toast('勾选已变化，请重新选择');
+      ctx.quickWav(tracks);
+    }),
     deliver:guarded(()=>library ? deliverFavorites([t]) : exportOne(row)),
   });
 });
@@ -1028,6 +1077,7 @@ $('select-results').onchange = event => {
 };
 
 window.addEventListener('preferences', () => {
+  if (focused()?.t) inspect();
   if (!model?.empty) return;
   recentEntries();
   const value = model.ordinary || model.inherited ? model.hideShared : Boolean(ctx.settings.hide_base && !model.numbers.includes(0) && model.hasBase);

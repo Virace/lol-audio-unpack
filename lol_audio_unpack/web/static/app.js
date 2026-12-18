@@ -1,20 +1,21 @@
 import { appearance } from './Studio.tsx';
-import { $, api, esc, field, modal, observePortraits, problem, setPortraitSource, toast } from './common.js';
+import { $, api, clearLibraryPortraits, esc, field, modal, observePortraits, problem, setPortraitSource, toast } from './common.js';
 import { chooseClient, migrationView, outputField, watchOutput } from './setup.js';
 import { setupDevices } from './devices.js';
 import { taskController } from './task-controller.js';
 import { canSaveOne, copyWarning, organizedOptions } from './task-view.js';
 import { mountBatch, leaveBatch, showHistory } from './batch.js';
-import { mountFind, showFavorites } from './find.js';
-import { settings, loadSettings, persist } from './preferences.js';
-import { setFavorites, archiveFavorites, refreshLibrary } from './favorites.js';
+import { mountFind, showFavorites, gameEntry, resumeGame } from './find.js';
+import { playSourceDial } from './source-dial.js';
+import { settings, loadSettings, persist, versionLabel } from './preferences.js';
+import { setFavorites, archiveFavorites, refreshLibrary, prepareLibrary, libraryEntry } from './favorites.js';
 import { revealChange, selectChoice, updateSegments } from './interaction.js';
 import './controls.js';
 
-const ctx = {source:null, task:null, settings, api, toast, modal, pick, openFolder,
+const ctx = {source:null, task:null, settings, api, toast, modal, pick, openFolder, quickWav,
   save, history:()=>{ if (mode!=='batch') switchMode('batch'); showHistory(); },
-  showLibrary:()=>switchMode('favorites'), refresh:()=>preferences(), deliver};
-let boot, profileDirectory, mode = 'find';
+  showLibrary:()=>enterLibrary(), refresh:preferences, deliver};
+let boot, profileDirectory, mode='welcome', searchMode='find';
 const tasks=taskController(ctx,()=>mode==='batch');
 
 function save() {
@@ -27,8 +28,8 @@ async function pick(kind) {
   catch (error) { problem(error); return ''; }
 }
 
-async function openFolder(path) {
-  try { await api('folder', {path}); } catch (error) { problem(error); }
+async function openFolder(path, file) {
+  try { await api('folder', {path,file}); } catch (error) { problem(error); }
 }
 
 $('dialog').addEventListener('click', async e => {
@@ -44,35 +45,73 @@ $('dialog').addEventListener('click', async e => {
   }
 });
 
-function switchMode(next) {
-  if (!ctx.source && (next==='find' || !profileDirectory || boot.outputError)) return choose();
+function switchMode(next, manual=false) {
   const previous=mode;
-  mode = next;
+  mode=next;
   if (previous==='batch' && next!=='batch') leaveBatch();
-  $('source').hidden = mode === 'favorites';
-  $('welcome').hidden = true;
-  $('find').hidden = mode === 'batch';
-  $('batch').hidden = mode !== 'batch';
-  if (mode !== 'batch') showFavorites(mode === 'favorites');
-  if (previous !== mode && mode === 'find') window.dispatchEvent(new Event('resume-find'));
-  selectChoice($('find-tab').parentElement, $(mode+'-tab'));
-  if (mode === 'batch') {
+  const batch=next==='batch';
+  const local=next==='favorites';
+  $('source').hidden=local;
+  $('library-filters').hidden=!local;
+  $('sources').hidden=batch;
+  $('welcome').hidden=true;
+  $('find').hidden=batch;
+  $('batch').hidden=!batch;
+  selectChoice($('find-tab').parentElement, $(batch?'batch-tab':'find-tab'));
+  if (batch) {
     refreshLibrary();
-    mountBatch($('batch'), ctx);
+    mountBatch($('batch'),ctx);
+  } else {
+    searchMode=next;
+    selectChoice($('sources'),$(local?'library-source':'game-source'));
+    const loaded=showFavorites(local);
+    if (local) {
+      Promise.resolve(loaded).then(ok=>{
+        if (!ok || mode!==next) return;
+        if (manual) playSourceDial('library');
+        persist({last_source:'library'}).catch(()=>{});
+      });
+    } else {
+      window.dispatchEvent(new Event('resume-find'));
+      persist({last_source:'game'}).catch(()=>{});
+    }
   }
-  if (previous!==next) revealChange(next==='find' ? document.querySelector('#find .col-mid') : $(next));
+  if (previous!==next && (previous==='batch' || batch)) revealChange(batch?$('batch'):$('find'));
   tasks.render();
   observePortraits();
+}
+
+function enterLibrary(manual=false) {
+  if (mode==='favorites') return;
+  const changed=searchMode!=='favorites';
+  if (changed) prepareLibrary(manual && mode==='find' ? gameEntry() : null);
+  switchMode('favorites',manual && changed);
 }
 
 function attach(source) {
   $('dialog').close();
   ctx.source=source;
   setPortraitSource(source);
-  $('source-label').textContent=source.label;
+  $('source-label').textContent=versionLabel(source.label);
   $('source').title=source.label + ' · ' + source.scope.client;
-  mountFind(ctx);
+  archiveFavorites();
+  if (mode==='batch') {
+    switchMode('batch');
+    return;
+  }
+  enterGame();
+}
+
+let mountedGame;
+function enterGame() {
+  const changed=mode==='favorites';
+  const target=changed ? libraryEntry() : null;
+  if (mountedGame!==ctx.source) {
+    mountedGame=ctx.source;
+    mountFind(ctx,target);
+  } else if (changed) resumeGame(target);
   switchMode('find');
+  if (changed) playSourceDial('game');
 }
 
 async function applySetup(path,locale,root) {
@@ -82,16 +121,55 @@ async function applySetup(path,locale,root) {
   Object.assign(settings,result.paths);
   $('dialog').close();
   if (!same) attach(result.source);
-  else if (mode==='batch') switchMode(mode);
+  else if (mode==='favorites') enterGame();
 }
 
+let pendingSource=0;
 async function choose() {
+  const token=++pendingSource;
   try {
-    boot=await api('init');
+    const info=await api('init');
+    if (token!==pendingSource) return;
+    boot=info;
     if (boot.moving) return migrationView();
-    if (!boot.onboarding && boot.outputError) return preferences();
+    if (!boot.onboarding && boot.outputError) return preferences('delivery');
     chooseClient(boot,applySetup);
-  } catch(error) { problem(error); }
+  } catch(error) { if (token===pendingSource) problem(error); }
+}
+
+async function connectGame() {
+  if (mode==='find' || $('game-source').disabled) return;
+  if (ctx.source) return enterGame();
+  if (!boot.gamePath || !boot.locale) return choose();
+  const token=++pendingSource;
+  $('game-source').disabled=true;
+  try {
+    const source=await api('open',{path:boot.gamePath,locale:boot.locale});
+    if (token===pendingSource) attach(source);
+  } catch(error) {
+    if (token!==pendingSource) return;
+    toast('原客户端不可用，请重新选择。'+error.message);
+    await choose();
+  } finally { $('game-source').disabled=false; }
+}
+
+function openLibrary() {
+  const dialog=modal('打开已有媒体库',
+    field('媒体库或存储目录','existing-library','','选择含 library.json 的目录，或它的存储目录')+
+    '<p>以后将使用这里的媒体库和对应的默认导出目录。原目录中的文件会留在原处。收藏和设置仍由本机保存。</p>',
+    '<button class="btn btn-sec" id="cancel-library">取消</button><button class="btn btn-primary" id="use-library">打开媒体库</button>');
+  $('cancel-library').onclick=()=>dialog.close();
+  const button=$('use-library');
+  button.onclick=async()=>{
+    if (ctx.blocked()) return problem(new Error('请等当前任务结束后再打开其他媒体库'));
+    button.disabled=true;
+    try {
+      await api('setup',{action:'library',root:$('existing-library').value});
+      // 跨库切换后旧的播放凭据和选择都应作废。仅本次刷新强制进入媒体库。
+      history.replaceState({openLibrary:true},'');
+      location.reload();
+    } catch(error) { button.disabled=false; problem(error); }
+  };
 }
 
 const samples = {pcm16:'PCM 16 位', pcm24:'PCM 24 位', pcm32:'PCM 32 位', float:'32 位浮点', auto:'自动 · 解码器输出'};
@@ -133,10 +211,9 @@ function deliveryOptions(options) {
 async function preferences(page='general') {
   if (!ctx.source && !profileDirectory) return;
   let logs;
-  try { [boot,logs]=await Promise.all([api('init'),api('diagnostics')]); }
+  try { [boot,logs]=await Promise.all([api('init',{discover:false}),api('diagnostics')]); }
   catch(error) { return problem(error); }
   if (boot.moving) return migrationView();
-  if (boot.onboarding && mode!=='favorites') return chooseClient(boot,applySetup);
   const pages = [['general','工作台'],['player','播放器'],['delivery','存储与导出']];
   const option = (id, label, checked) => `<label class="pref-option">
     <span>${label}</span><input type="checkbox" role="switch" id="${id}" ${checked?'checked':''}></label>`;
@@ -146,9 +223,12 @@ async function preferences(page='general') {
     <nav aria-label="设置分类">${pages.map(([id,name])=>`<button data-page="${id}" aria-controls="pref-${id}">${name}</button>`).join('')}</nav>
     <section id="pref-general">
       ${segment('theme','外观')}
+      ${segment('startup-source','启动时加载')}
       ${option('adaptive-color','跟随英雄和地图配色',settings.adaptive_color)}
       ${option('show-recent','显示最近访问的 4 个对象',settings.recent)}
       ${option('hide-default','默认隐藏与原皮共用的声音',settings.hide_base)}
+      ${option('ignore-revision','忽略游戏版本修订号',settings.ignore_revision)}
+      ${option('open-browser','下次启动时自动打开浏览器',settings.open_browser)}
       <div class="log-options">
         ${segment('log-level','日志等级')}
         <div class="line space"><small class="pref-note" id="log-note"></small>
@@ -163,8 +243,10 @@ async function preferences(page='general') {
       ${option('enable-region','显示 A/B 区间循环',settings.region)}
     </section>
     <section id="pref-delivery" hidden>${outputField(boot)}
+      <button class="btn btn-sec btn-xs" id="switch-library">打开已有媒体库…</button>
       <div>${segment('auto-save','自动保存到媒体库')}<small class="pref-note" id="auto-note"></small></div>
       ${deliveryFields(settings.format)}
+      ${option('open-after-export','导出完成后打开所在文件夹',settings.open_after_export)}
       <div class="config-location">配置与收藏<small class="mono">${esc(profileDirectory)}</small></div>
     </section>
     </div>`,
@@ -185,6 +267,8 @@ async function preferences(page='general') {
   choice('theme',{light:'清爽',dark:'海克斯',auto:'跟随系统'},settings.theme,value=>{
     $('adaptive-color').closest('label').hidden = value==='dark';
   });
+  choice('startup-source',{game:'游戏目录',library:'媒体库',last:'上次使用'},settings.startup_source,()=>{});
+  $('switch-library').onclick=openLibrary;
   const logNotes={error:'仅记录失败和异常',warning:'包含任务冲突和部分完成',info:'记录任务起止和重要操作',debug:'额外记录请求耗时和处理阶段'};
   choice('log-level',{error:'错误',warning:'警告',info:'信息',debug:'调试'},logs.level,value=>{
     $('log-note').textContent=logNotes[value];
@@ -214,7 +298,11 @@ async function preferences(page='general') {
   button.onclick=async()=>{
     const changes={...exportOptions(),hide_base:$('hide-default').checked,theme:$('theme').dataset.value,recent:$('show-recent').checked};
     changes.adaptive_color=$('adaptive-color').checked;
+    changes.ignore_revision=$('ignore-revision').checked;
+    changes.startup_source=$('startup-source').dataset.value;
+    changes.open_browser=$('open-browser').checked;
     changes.region=$('enable-region').checked;
+    changes.open_after_export=$('open-after-export').checked;
     const automatic=$('auto-save').dataset.value;
     changes.save_preview=['listen','both'].includes(automatic);
     changes.save_visible=['browse','both'].includes(automatic);
@@ -229,16 +317,31 @@ async function preferences(page='general') {
       if (root!==boot.custom || boot.outputError) {
         const result=await api('setup',{action:'output',root});
         if (result.moving) return migrationView();
+        if (settings.library!==result.paths.library) clearLibraryPortraits();
         Object.assign(settings,result.paths);
       }
+      if (ctx.source) $('source-label').textContent=versionLabel(ctx.source.label);
       window.dispatchEvent(new Event('preferences'));
       if (!button.isConnected) return;
       dialog.close();
-      if (!ctx.source && mode!=='favorites') return init();
+      if (mode==='welcome') return init();
       if (mode==='batch') switchMode(mode);
       if (mode==='favorites') refreshLibrary();
     } catch(error) { sync(); problem(error); }
   };
+}
+
+const exportItems = tracks => tracks.map(({scope,stamp,id,source,preferred})=>({scope,stamp,id,source,preferred}));
+
+function selectionPayload(items,output,options) {
+  return {kind:'selection',action:'export',label:'导出 '+formats[options.format]+' · '+items.length+' 条',items,output,...options};
+}
+
+async function quickWav(tracks) {
+  if (!tracks.length) return;
+  const options={format:'wav',sample_format:settings.sample_format,...organizedOptions(true,false,settings)};
+  try { await ctx.start(selectionPayload(exportItems(tracks),settings.output,options)); }
+  catch (error) { problem(error); }
 }
 
 function deliver(tracks, format, picked=false, favorites=false) {
@@ -246,7 +349,7 @@ function deliver(tracks, format, picked=false, favorites=false) {
   const single = tracks.length===1;
   const alongside = canSaveOne(ctx.task) ? ctx.task.id : null;
   const label = alongside ? '单条另存为' : favorites ? '从媒体库导出 '+tracks.length+' 条' : picked ? '导出所选 '+tracks.length+' 条' : '导出当前音频';
-  const items = tracks.map(({scope,stamp,id,source,preferred})=>({scope,stamp,id,source,preferred}));
+  const items = exportItems(tracks);
   const dialog = modal(label, `
     <div class="line wrap" ${alongside?'hidden':''}><label><input name="destination-type" type="radio" ${alongside?'':'checked'} id="default-output"> 默认导出目录</label>
       <label><input name="destination-type" type="radio" ${alongside?'checked':''} id="other-output"> 另存到其他目录</label></div>
@@ -335,7 +438,7 @@ function deliver(tracks, format, picked=false, favorites=false) {
     if (button.disabled) return;
     const preferences = exportOptions();
     const options = {...optionsForSave(),filename:$('filename')?.value.trim()};
-    const payload={kind:'selection',action:'export',label:'导出 '+formats[options.format]+' · '+items.length+' 条',items,output:destination(),...options};
+    const payload=selectionPayload(items,destination(),options);
     submitting = button.disabled = true;
     try {
       if (alongside) await ctx.independent(payload,alongside);
@@ -348,69 +451,76 @@ function deliver(tracks, format, picked=false, favorites=false) {
 }
 
 $('choose').onclick = $('source').onclick = choose;
-$('guide').onclick = () => modal('找声音与导出',`
-  <div><b>找声音</b><p>滚动英雄名单或靠近名单右缘，点浮出的首字母跳转。悬停大类或点击旁边的箭头展开筛选，例如“互动 → 对话”。选中原皮时，“大厅”分组列出英雄的选用语音、禁用语音和选人音效。选“音乐”也能听到未关联事件的音乐。使用列表右侧的目录跳转。也能直接搜“初遇 亚索”“对话 基兰”“大招”或原始事件名。关联对象有多个时选任意一个即可。没识别的可在“其他”里找。用 id:238018645 可搜指定音频。</p></div>
+$('open-library').onclick=openLibrary;
+$('guide').onclick = () => modal('音频检索与导出',`
+  <div><b>音频检索</b><p>滚动英雄名单或靠近名单右缘，点浮出的首字母跳转。悬停大类或点击旁边的箭头展开筛选，例如“互动 → 对话”。选中原皮时，“大厅”分组列出英雄的选用语音、禁用语音和选人音效。选“音乐”也能听到未关联事件的音乐。使用列表右侧的目录跳转。也能直接搜“初遇 亚索”“对话 基兰”“大招”或原始事件名。关联对象有多个时选任意一个即可。没识别的可在“其他”里找。用 id:238018645 可搜指定音频。</p></div>
   <div><b>试听与收藏</b><p>点“仅看已选”查看跨英雄、皮肤和地图的完整清单，返回后保留原来的查找条件。拖动分栏后可点“恢复布局”。点声音试听，用 ↑ ↓ 切换，空格暂停或继续。播放器可切换播放顺序，在设置中可开启 A/B 区间循环。点爱心保存原件并加入“我的收藏”。取消收藏仍保留原件。</p></div>
-  <div><b>本地媒体库</b><p>按游戏版本和语言找回已保存的声音。游戏更新或卸载后仍可试听和导出。相同原件只存一份。默认浏览、试听不入库，可在“设置 → 存储与导出”选择自动保存范围。</p></div>
+  <div><b>切换来源</b><p>右上角选“游戏目录”读取客户端，选“媒体库”查看本地已保存的声音。切换时保留可用的对象并清空搜索。可在“设置 → 工作台”选择启动来源。本地使用无需安装游戏。</p></div>
+  <div><b>本地媒体库</b><p>左栏首项是“我的收藏”。选择“全部已保存”跨对象搜索，按版本和语言筛选。“选择全部结果”可一次勾选多页。相同原件只存一份。默认浏览、试听不入库，可在“设置 → 存储与导出”选择自动保存范围。</p></div>
   <div><b>普通与经典</b><p>同一款皮肤只列一次。点“展开模式”查看两种模式的不同声音，也可以切换模式或输入完整皮肤 ID 单独选择。版本中有经典模式时，批量勾选整位英雄会一并选上。只想取当前列表时，用“全选结果”。批量页可以直接选择对象与皮肤，选中普通和经典时按一位英雄计算进度。</p></div>
   <div><b>批量处理</b><p>选“音乐”后，中栏自动列出有音乐的英雄和皮肤，以及地图和公共资源。切换音频内容会保留原来的勾选。批量入库和音频导出默认包含相应的选人音频，可勾选“仅取独有音频”。相同成品默认只导出一份。任务运行时可继续试听和选声音，右键可单条另存到独立目录。点击取消后需要确认。事件检查只读。</p></div>
-  <div><b>导出</b><p>右下角默认导出当前声音，有勾选时只导出清单内的声音。也可右键选择“导出此条”，不影响已有勾选。媒体库和找声音各自保留选择。默认按音频类型分目录。批量高级设置自动保存，导出弹窗在提交后记住设置。另存只更改本次文件的去向，从游戏导出的原件仍保留在媒体库。默认目录不带版本号。另存时默认直接保存文件，可选择保留目录结构或加入版本号。到“批量处理 → 任务记录”查看当时的选择、结果或重新执行。</p></div>
+  <div><b>导出</b><p>右下角默认导出当前声音，有勾选时只导出清单内的声音。右键已勾选的声音可快速导出整份清单为 WAV。“导出此条…”只导出当前行。游戏目录和媒体库各自保留勾选。默认按音频类型分目录。可在“设置 → 存储与导出”开启导出后打开所在文件夹。另存只更改本次文件的去向，从游戏导出的原件仍保留在媒体库。到“批量处理 → 任务记录”查看当时的选择、结果或重新执行。</p></div>
   <div><b>节省空间</b><p>高级设置里的硬链接只适用于同一卷上的原始音频。两个文件名共用一份数据，删除导出文件不影响原件，原地修改会同时改动原件。用于剪辑时建议保持关闭。</p></div>`);
-$('settings').onclick = () => preferences(mode==='favorites' ? 'delivery' : 'general');
-$('find-tab').onclick = () => switchMode('find');
-$('favorites-tab').onclick = () => switchMode('favorites');
-$('batch-tab').onclick = () => switchMode('batch');
-$('reconnect').onclick = () => ctx.source ? tasks.poll() : init();
+$('settings').onclick=()=>preferences();
+$('game-source').onclick=connectGame;
+$('library-source').onclick=()=>{
+  ++pendingSource;
+  enterLibrary(true);
+};
+$('find-tab').onclick=()=>{
+  if (mode!=='batch') return;
+  ++pendingSource;
+  if (searchMode==='favorites' || !ctx.source) enterLibrary();
+  else enterGame();
+};
+$('batch-tab').onclick=()=>{
+  if (mode==='batch' || mode==='welcome') return;
+  ++pendingSource;
+  switchMode('batch');
+};
+$('reconnect').onclick=()=>mode==='welcome' ? init() : tasks.poll();
 
 async function init() {
   try {
-    boot=await api('init');
-    if (boot.moving) {
-      delete document.documentElement.dataset.startup;
-      return migrationView();
-    }
+    boot=await api('init',{discover:false});
+    if (boot.moving) return migrationView();
     const profile=await api('profile');
     profileDirectory=profile.directory;
     loadSettings(profile.settings);
     setFavorites(profile.favorites);
     save();
-    delete document.documentElement.dataset.startup;
     window.dispatchEvent(new Event('profile-loaded'));
     Object.assign(settings,boot.paths);
     tasks.showTask(boot.task,false);
-    if (!boot.onboarding && boot.outputError) {
+    const opened=history.state?.openLibrary;
+    if (opened) history.replaceState(null,'');
+    const preferred=settings.startup_source==='last' ? settings.last_source : settings.startup_source;
+    if (boot.outputError) {
       $('welcome').hidden=false;
       $('welcome').querySelector('p').textContent=boot.outputError;
-      $('choose').textContent='确认存储位置';
-      return preferences();
+      if (!boot.onboarding) return preferences('delivery');
+      return;
     }
-    if (!boot.onboarding) archiveFavorites();
-    if (boot.configured && boot.client.locales.includes(boot.locale)) {
+    if (!opened && boot.explicitGame && (!boot.locale || boot.onboarding)) {
+      $('welcome').hidden=false;
+      return choose();
+    }
+    if (!opened && (boot.explicitGame || preferred==='game') && boot.gamePath && boot.locale) {
       try {
-        const source=await api('open',{path:boot.client.path,locale:boot.locale});
+        const source=await api('open',{path:boot.gamePath,locale:boot.locale});
         return attach(source);
       } catch(error) {
-        if (ctx.source) throw error;
         toast('客户端打开失败，仍可使用媒体库。'+error.message);
       }
     }
     mountFind(ctx);
-    if (!boot.outputError && (boot.stored || profile.favorites.length)) return switchMode('favorites');
+    if (opened || preferred==='library' || boot.stored || profile.favorites.length) return enterLibrary();
     $('welcome').hidden=false;
-    if (!boot.onboarding) {
-      $('welcome').querySelector('p').textContent='请选择要读取的游戏客户端和音频语言。';
-      $('choose').textContent='选择客户端';
-    }
-    chooseClient(boot,applySetup);
   } catch(error) {
-    delete document.documentElement.dataset.startup;
     $('welcome').hidden=false;
-    if (boot?.clients && profileDirectory) {
-      if (!ctx.source) mountFind(ctx);
-      chooseClient(boot,applySetup,error.message);
-    }
-    else if (boot?.clients) modal('无法打开本地配置',`<p>${esc(error.message)}</p><p>如果程序刚更新，请重启 lau-web 服务。请确认配置目录可读写。</p>`);
-    else problem(error);
+    problem(error);
+  } finally {
+    delete document.documentElement.dataset.startup;
   }
 }
 

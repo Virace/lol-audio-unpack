@@ -28,7 +28,9 @@ export function selectChoice(group, current, labelsChanged = false) {
   const first = !group.classList.contains('choice-strip');
   if (first) {
     group.classList.add('choice-strip');
-    new ResizeObserver(() => placeChoice(group, false)).observe(group);
+    new ResizeObserver(() => {
+      if (group.offsetWidth) requestAnimationFrame(() => placeChoice(group, false));
+    }).observe(group);
   }
   if (!first && !labelsChanged && current?.classList.contains('active')) return;
   for (const button of group.children) {

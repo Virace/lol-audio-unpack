@@ -1,9 +1,12 @@
+import { versionLabel } from './preferences.js'
 import { $, api, esc, problem, toast } from './common.js'
 import { updateTask, batchFinished, refreshHistory } from './batch.js'
 import { active, canSaveOne, confirmAction, copyWarning, globalProgress, statuses } from './task-view.js'
 
 export function taskController(ctx, inBatch) {
   let timer, menuAction, generation = 0, pending = false, saving = false, checking = false
+  // 只在发起页响应本次提交。其他页会收到进度，刷新后的页面也会恢复任务。
+  let ownTask, ownSubmission
   const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('lau-tasks') : null
   const blocked = () => pending || checking || saving || active(ctx.task) || !!ctx.task?.side_busy || !!ctx.task?.disconnected
   const allowed = count => !blocked() || (count === 1 && !pending && !checking && !saving && canSaveOne(ctx.task))
@@ -42,12 +45,24 @@ export function taskController(ctx, inBatch) {
     syncExport()
   }
 
+  function openResult(result) {
+    return ctx.openFolder(result.folder || result.output, result.reveal_file)
+  }
+
+  function revealExport(result) {
+    if (ctx.settings.open_after_export && result?.action === 'export' && result.folder) void openResult(result)
+  }
+
   function showTask(task, announce = true, submitted = false) {
     clearTimeout(timer)
     const old = ctx.task
     ctx.task = task
     render()
     if (active(task) || task?.side_busy) timer = setTimeout(poll,task.disconnected ? 2000 : 450)
+    if (task && !active(task) && (task.id === ownTask || (ownSubmission && task.submission === ownSubmission))) {
+      ownTask = ownSubmission = null
+      if (task.status === 'ok') revealExport(task.result)
+    }
     if (!announce || (!submitted && !active(old))) return
     if (!task) {
       toast('本机服务已重启，无法确认上次任务结果，请核对导出目录')
@@ -60,7 +75,7 @@ export function taskController(ctx, inBatch) {
       const message = historyError ? historyError + ' · 编号 ' + task.request_id :
         failed ? statuses[task.status] + '，请查看批量处理中的任务记录' :
         result?.output ? '导出完成' : task.label + ' · ' + statuses[task.status]
-      const open = result?.output && task.status === 'ok' ? ()=>ctx.openFolder(result.folder || result.output) : null
+      const open = result?.output && task.status === 'ok' ? ()=>openResult(result) : null
       if (inBatch()) batchFinished(message,open)
       else toast(message,open)
     }
@@ -86,6 +101,10 @@ export function taskController(ctx, inBatch) {
     if (pending || checking) throw new Error('正在确认上次提交，请稍候')
     if (route !== 'cancel' && blocked()) throw new Error('请等待当前任务结束')
     pending = true
+    if (route !== 'cancel') {
+      ownTask = null
+      ownSubmission = data.submission
+    }
     clearTimeout(timer)
     ++generation
     render()
@@ -105,6 +124,7 @@ export function taskController(ctx, inBatch) {
       throw error
     }
     pending = false
+    if (route !== 'cancel') ownTask = result.id
     showTask(result,true,route!=='cancel')
     channel?.postMessage('refresh')
     return result
@@ -121,6 +141,24 @@ export function taskController(ctx, inBatch) {
   }
 
   async function start(payload) {
+    // 大型离线选择只传一次重复的范围、文件路径和事件，避免重复文本撑满请求。
+    if (payload.kind==='selection' && payload.items?.length>1000 && payload.items.every(item=>item.scope.library)) {
+      const groups = new Map()
+      for (const {scope,source,stamp,id,preferred} of payload.items) {
+        const key = JSON.stringify([scope,source,stamp])
+        if (!groups.has(key)) groups.set(key,{scope,source,stamp,numbers:[],events:new Map()})
+        const {numbers,events} = groups.get(key)
+        if (!events.has(preferred)) events.set(preferred,events.size)
+        numbers.push([id,events.get(preferred)])
+      }
+      const library_groups = [...groups.values()].map(({scope,source,stamp,numbers,events})=>{
+        const group = [scope,source,numbers,[...events.keys()]]
+        // 由客户端直接收藏的记录保留入库前的查询凭据。
+        if (stamp!==scope.library) group.push(stamp)
+        return group
+      })
+      payload = {...payload,items:undefined,library_groups}
+    }
     return submit('start',{...payload, submission:crypto.randomUUID()})
   }
   async function retry(route,record) {
@@ -139,7 +177,8 @@ export function taskController(ctx, inBatch) {
         const reason = row?.error || row?.export_errors?.[0]?.error || '请查看导出目录'
         throw new Error((result.status === 'partial'?'部分完成，':'单条另存失败，') + reason + (result.request_id?' · 编号 '+result.request_id:''))
       }
-      toast(result.history_error || '单条另存完成',()=>ctx.openFolder(result.folder || result.output))
+      revealExport(result)
+      toast(result.history_error || '单条另存完成',()=>openResult(result))
     } finally {
       saving = false
       render()
@@ -154,7 +193,7 @@ export function taskController(ctx, inBatch) {
     if (blocked() || !r.repeatable) return
     const output = r.save_as ? await ctx.pick('directory') : ctx.settings.output
     if (!output) return
-    const body=`<b>${esc(r.label)}</b><p>${esc(r.sources)}</p>
+    const body=`<b>${esc(r.label)}</b><p>${esc(versionLabel(r.sources))}</p>
       <p>按记录的 ${r.count} 个声音位置重新导出。缺少的原件将单独报告。</p>
       ${copyWarning(r)}
       ${r.hardlink ? '<p>原件使用硬链接，原地编辑会改动媒体库原件。</p>' : ''}

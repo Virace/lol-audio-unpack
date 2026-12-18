@@ -12,6 +12,7 @@ from time import time_ns
 
 from ..lookup.catalog import Catalog
 from ..lookup.resources import Client, Clip
+from . import portraits
 from .collection import link_events, record_of, scope_of, target_name
 from .library import Objects, directory, encode, fingerprint, read_json, store, versions
 from .paths import ensure_root, layout
@@ -320,6 +321,8 @@ class Originals:
         root = Path(paths["library"])
         with _initialize:
             base = versions(root, create=True)
+        # 首次保存的图标工作放在原件提交、试听或交付之后，随本次任务一起收尾。
+        client.stack.callback(portraits.cache, root, options.client.resolve())
         self.objects = Objects(root / "objects", write=True)
         info, identity, names = _version(options, client, result)
         for version in names:

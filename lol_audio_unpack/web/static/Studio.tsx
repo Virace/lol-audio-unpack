@@ -26,7 +26,7 @@ function Tools({ settings, save }: { settings: Settings; save: () => void }) {
         id="restore-layout"
         className="toolbar-icon"
         aria-label="恢复布局"
-        aria-controls="find"
+        aria-controls="find batch"
         data-tip="恢复布局"
         onClick={restoreLayout}
       >
@@ -56,7 +56,7 @@ export function appearance(settings: Settings, save: () => void) {
 createRoot(document.querySelector('[data-action="undo"]')!).render(<Undo2 size={16} />);
 createRoot(document.querySelector('[data-action="reload"]')!).render(<RefreshCw size={16} />);
 
-const layout = document.getElementById('find')!;
+const layout = document.body;
 function restoreLayout() {
   layout.style.removeProperty('--left');
   layout.style.removeProperty('--right');
@@ -65,7 +65,6 @@ function restoreLayout() {
 }
 
 for (const side of ['left', 'right'] as const) {
-  const handle = document.getElementById('resize-' + side)!;
   const min = side === 'left' ? 204 : 278,
     max = side === 'left' ? 315 : 395;
   const apply = (w: number) => layout.style.setProperty('--' + side, Math.max(min, Math.min(max, w)) + 'px');
@@ -74,22 +73,28 @@ for (const side of ['left', 'right'] as const) {
     if (stored) apply(stored);
     else layout.style.removeProperty('--' + side);
   });
-  handle.onpointerdown = (e) => {
+  document.addEventListener('pointerdown', (e) => {
+    const handle = e.target;
+    if (!(handle instanceof HTMLElement) || !handle.matches('.resize-' + side)) return;
     if (e.button !== 0) return;
     handle.setPointerCapture(e.pointerId);
     layout.classList.add('resizing');
-    const width = layout.querySelector('.col-' + side)!.clientWidth;
-    handle.onpointermove = (move) => apply(width + (move.clientX - e.clientX) * (side === 'left' ? 1 : -1));
+    const grid = handle.parentElement!;
+    const width = handle.getBoundingClientRect().x - grid.getBoundingClientRect().x + handle.offsetWidth / 2;
+    const start = side === 'left' ? width : grid.clientWidth - width;
+    handle.onpointermove = (move) => apply(start + (move.clientX - e.clientX) * (side === 'left' ? 1 : -1));
     handle.onlostpointercapture = () => {
       handle.onpointermove = null;
       layout.classList.remove('resizing');
-      persist({ [side]: layout.querySelector<HTMLElement>('.col-' + side)!.offsetWidth });
+      const value = layout.style.getPropertyValue('--' + side);
+      if (value) persist({ [side]: parseFloat(value) });
     };
-  };
-  handle.ondblclick = () => {
+  });
+  document.addEventListener('dblclick', (e) => {
+    if (!(e.target instanceof HTMLElement) || !e.target.matches('.resize-' + side)) return;
     layout.style.removeProperty('--' + side);
     persist({ [side]: null });
-  };
+  });
 }
 
 const cover = document.getElementById('cover')!;

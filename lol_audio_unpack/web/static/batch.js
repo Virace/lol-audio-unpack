@@ -4,7 +4,7 @@ import {esc, avatar, observePortraits} from './common.js'
 import {chooseFamily, chooseMusic, chooseSkin} from './skins.js'
 import {entryMatcher} from './hero-search.js'
 import {batchMusic} from './batch-matches.js'
-import {persist} from './preferences.js'
+import {persist, versionLabel} from './preferences.js'
 import {revealChange, selectChoice, updateSegments} from './interaction.js'
 
 // 等待原生 dialog 的离场过渡，关闭的业务处理仍在 close 事件中立即执行。
@@ -14,6 +14,7 @@ function retire(dialog) {
 
 const actions = {archive: '保存到媒体库', export: '导出音频', audit: '检查事件'}
 const historyLink = '<button class="roster-item" id="batch-history-link" data-b="history" aria-label="任务记录">任务记录</button>'
+const dividers = '<div class="resize resize-left"></div><div class="resize resize-right"></div>'
 const modes = {archive: '批量入库', export: '音频导出', audit: '事件检查'}
 const types = {all: '全部', VO: '语音', SFX: '音效', MUS: '音乐', onlyLobby: '仅选人'}
 const lobbyLabels = {all: '选用语音、禁用语音和选人音效', VO: '选用语音和禁用语音', SFX: '选人音效'}
@@ -45,7 +46,7 @@ function mountBatch(root, context) {
   root.replaceChildren(view)
   if (!ctx.source) {
     view.innerHTML = `<aside class="col col-left"><div class="right-hd"><b>批量处理</b></div>
-      <div class="roster-scroll"><button class="roster-item" data-b="client">选择客户端</button>${historyLink}</div></aside>`
+      <div class="roster-scroll"><button class="roster-item" data-b="client">选择客户端</button>${historyLink}</div></aside>${dividers}`
     view.querySelector('[data-b="client"]').onclick = () => document.getElementById('source').click()
     return showHistory()
   }
@@ -79,6 +80,7 @@ function mountBatch(root, context) {
         <div class="history-nav">${historyLink}</div>
       </div>
     </aside>
+    ${dividers}
     <section class="col col-mid">
       <div class="mid-hero-hd">
         <div class="hero-row">
@@ -102,7 +104,7 @@ function mountBatch(root, context) {
       <div class="mid-scroll" id="batch-list"></div>
     </section>
     <aside class="col col-right">
-      <div class="right-hd"><b>批量任务</b><span class="batch-hint" data-tip="${esc(ctx.source.label)}">${esc(ctx.source.label)}</span></div>
+      <div class="right-hd"><b>批量任务</b><span class="batch-hint" data-tip="${esc(ctx.source.label)}">${esc(versionLabel(ctx.source.label))}</span></div>
       <div id="batch-live" hidden></div>
       <div id="batch-finished" role="status" hidden></div>
       <div class="right-scroll">
@@ -466,7 +468,7 @@ function confirmTask(payload, groups) {
   dialog.innerHTML = `<form method="dialog">
     <div class="modal-hd"><b>确认${actions[payload.action]}</b><button value="cancel" aria-label="关闭">✕</button></div>
     <div class="modal-body">
-      <div><b>${esc(ctx.source.label)}</b></div>
+      <div><b>${esc(versionLabel(ctx.source.label))}</b></div>
       ${payload.action === 'audit' ? '' : `<div>音频内容 · ${payload.category === 'Lobby'
         ? '仅英雄选人阶段的' + lobbyLabels.all
         : types[payload.filter] + (payload.lobby ? ' · 含' + lobbyLabels[payload.filter] : '')}</div>`}

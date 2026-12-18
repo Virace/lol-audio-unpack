@@ -244,10 +244,12 @@ def page_error(data):
     name = data.get("name")
     if not isinstance(frames, list) or not isinstance(name, str):
         raise TypeError("页面诊断信息无效")
+    page = data.get("page")
     number = request_id()
     _write(
         "page",
         number,
+        page=page if page in ("find", "favorites", "batch") else "unknown",
         kind="promise" if data.get("kind") == "promise" else "error",
         name=name if re.fullmatch("[A-Za-z]{1,32}", name) else "Error",
         stack=[

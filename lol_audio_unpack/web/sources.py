@@ -4,16 +4,15 @@ import json
 import os
 import re
 from contextlib import ExitStack
-from functools import lru_cache
 from pathlib import Path
-from threading import Lock
+from threading import Thread
 
-from ..app import Request
+from ..app import Request, diagnostics, paths, portraits
+from ..app.portraits import map_modes
 from ..app.tasks import targets
 from ..lookup.catalog import Catalog
 from ..lookup.query import game_versions
 from ..lookup.resources import Client
-from .artwork import asset_stamps, map_icons, map_modes
 
 
 def discover():
@@ -246,45 +245,42 @@ def details(scope):
         return {"skins": skins, "abilities": abilities}
 
 
-_portrait_lock = Lock()
+def cache_portraits(setup, source):
+    """只在客户端已成功打开后补图。与迁移共用锁，避免在搬移过程中重建旧库。"""
+    request = diagnostics.request_id()
 
+    def work():
+        try:
+            with setup.library_read:
+                if setup.state.get("status") not in {"paused", "running"}:
+                    root = Path(paths.layout()["library"])
+                    portraits.cache(root, Path(source["scope"]["client"]))
+        except (ValueError, OSError) as exc:
+            diagnostics.background("portrait-cache", request, exc)
 
-@lru_cache(maxsize=1)
-def _portraits(root, stamps):
-    """首次请求头像才按资料包批读。仅留一份 PNG 集合，切换来源或资料包变化即换代。"""
-    images = {}
-    with ExitStack() as stack:
-        client = Client(stack)
-        catalog = Catalog(client, root, None)
-        for hero in catalog.search(""):
-            path = f"plugins/rcp-be-lol-game-data/global/default/v1/champion-icons/{hero['id']}.png"
-            try:
-                with catalog.archives.unique(path).open() as stream:
-                    image = stream.read()
-            except FileNotFoundError:
-                continue
-            if image.startswith(b"\x89PNG\r\n\x1a\n"):
-                images[hero["alias"].casefold()] = image
-        client.check()
-    return images
+    try:
+        Thread(target=work, daemon=False).start()
+    except RuntimeError as exc:
+        diagnostics.background("portrait-cache", request, exc)
 
 
 def portrait(scope):
-    if scope.get("offline") or not scope.get("client"):
-        raise FileNotFoundError("没有对应的本机图标")
-    root = Path(scope["client"])
-    with _portrait_lock:
-        stamps = asset_stamps(root)
-        if scope.get("map") is not None:
-            number = scope["map"]
-            state = scope.get("state", "default")
-            if type(number) is not int or number <= 0 or state not in ("default", "active"):
-                raise FileNotFoundError("没有对应的地图图标")
-            image = map_icons(root, stamps).get((number, state))
-        elif scope.get("champion"):
-            image = _portraits(root, stamps).get(scope["champion"].casefold())
-        else:
-            raise FileNotFoundError("没有对应的英雄头像")
+    number = scope.get("map")
+    alias = scope.get("champion", "")
+    state = scope.get("state", "default")
+    if number is not None:
+        if type(number) is not int or number <= 0 or state not in ("default", "active"):
+            raise FileNotFoundError("没有对应的地图图标")
+        alias = ""
+    elif not isinstance(alias, str) or not alias:
+        raise FileNotFoundError("没有对应的英雄头像")
+    if scope.get("offline"):
+        root = Path(paths.layout()["library"])
+        image = portraits.saved(root, alias.casefold(), number, state)
+    elif scope.get("client"):
+        image = portraits.live(Path(scope["client"]), alias.casefold(), number, state)
+    else:
+        image = None
     if not image:
         raise FileNotFoundError("没有对应的本机图标")
     return image

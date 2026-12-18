@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import BoundedSemaphore
@@ -36,7 +37,10 @@ def dispatch(server, route, data):
                     raise diagnostics.Conflict("请等待单条另存结束后再更改设置")
                 if server.previews.pending:
                     raise ValueError("正在保存试听原件，请稍候再更改存储位置或客户端")
-                return setup.update(server, data)
+                result = setup.update(server, data)
+                if source := result.get("source"):
+                    sources.cache_portraits(setup, source)
+                return result
             if setup.state.get("status") == "paused":
                 raise ValueError("请继续迁移")
             if route in {"retry", "retry-failed"}:
@@ -46,6 +50,8 @@ def dispatch(server, route, data):
                 payload["submission"] = data.get("submission")
                 return server.jobs.start(payload)
             if route == "start":
+                if data.get("kind") == "selection" and "library_groups" in data:
+                    data["items"] = library.unpack_selection(data.pop("library_groups"))
                 return server.jobs.start(data)
             server.jobs.reserve_single(data)
         return server.jobs.save_single(data)
@@ -76,13 +82,15 @@ def dispatch(server, route, data):
         case "profile-update":
             return profile.update(data)
         case "init":
-            return setup.initial(server)
+            return setup.initial(server, discover=data.get("discover") is not False)
         case "inspect-client":
             return sources.inspect_client(data["path"])
         case "open":
             if not data.get("locale"):
                 raise ValueError("请选择音频语言")
-            return sources.open_source(data["path"], data["locale"])
+            source = sources.open_source(data["path"], data["locale"])
+            sources.cache_portraits(setup, source)
+            return source
         case "export-preview":
             from .selection import preview
 
@@ -162,7 +170,20 @@ def dispatch(server, route, data):
                 or not hasattr(os, "startfile")
             ):
                 raise ValueError("无法在资源管理器中打开目录")
-            os.startfile(path.resolve())
+            path = path.resolve()
+            name = data.get("file")
+            if (
+                name
+                and Path(name).name == name
+                and Path(name).suffix.lower() in {".wav", ".wem", ".ogg"}
+                and (path / name).is_file()
+            ):
+                os.startfile(
+                    Path(os.environ["SystemRoot"]) / "explorer.exe",
+                    arguments=f'/select,"{path / name}"',
+                )
+            else:
+                os.startfile(path)
             return True
         case _:
             raise ValueError("未识别的操作")
@@ -258,7 +279,7 @@ class Handler(BaseHTTPRequestHandler):
             diagnostics.http("static", 500, exc)
             return self.send_error(500, f"Failed to load workbench ({self.request_id})")
         if asset.name == "index.html":
-            theme = profile.startup_theme()
+            theme = profile.startup_setting("theme", "light")
             content = content.replace(
                 b'data-startup="light"', f'data-startup="{theme}"'.encode(), 1
             )
@@ -285,10 +306,15 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(diagnostics.page_error(data))
             elif route == "portrait":
                 try:
-                    image = sources.portrait(data)
+                    if data.get("offline"):
+                        setup = self.server.setup
+                        with setup.library_read:
+                            if setup.state.get("status") in {"running", "paused"}:
+                                raise FileNotFoundError("媒体库正在迁移")
+                            image = sources.portrait(data)
+                    else:
+                        image = sources.portrait(data)
                 except FileNotFoundError:
-                    if data.get("map") is None:
-                        raise
                     self._send(b"", "image/png", 204)
                 else:
                     self._send(image, "image/png")
@@ -344,7 +370,15 @@ def main():
         server.jobs = Jobs()
         server.playback = BoundedSemaphore(2)
         server.previews = audio.Previews(server)
-        print(f"声音工作台 http://{server.address}/  ·  Ctrl+C 停止", flush=True)
+        url = f"http://{server.address}/"
+        print(f"请在浏览器中打开 {url}  ·  Ctrl+C 停止", flush=True)
+        if profile.startup_setting("open_browser", False):
+            try:
+                opened = webbrowser.open(url)
+            except (OSError, webbrowser.Error):
+                opened = False
+            if not opened:
+                print("未能自动打开浏览器，请手动打开上方地址。", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:

@@ -1,6 +1,7 @@
 import {copyNumber, esc} from './common.js'
 import {active, statuses, confirmAction, renderProgress} from './task-view.js'
 import {mountReport, resultInfo} from './task-report.js'
+import { versionLabel } from './preferences.js';
 import './task-history.css'
 
 const content = {all:'全部', VO:'语音', SFX:'音效', MUS:'音乐', category:'仅选人'}
@@ -18,7 +19,7 @@ function optionsFor(record) {
     [formats[o.format], o.format!=='wem' && o.sample_format?.toUpperCase(), o.save_as ? '另存为' : '默认目录',
       o.organized ? '保留目录结构' : '平铺', o.include_version && '带版本号', o.group_type && '按类型',
       o.group_event && '按事件', o.separate && !o.group_event && '按来源', o.hardlink && '原件硬链接', o.filename] : []
-  return [text([o.version,o.locale,...audio]),text(layout)].filter(Boolean).map(line=>`<div>${line}</div>`).join('')
+  return [text([versionLabel(o.version),o.locale,...audio]),text(layout)].filter(Boolean).map(line=>`<div>${line}</div>`).join('')
 }
 
 function scopeRows(record, names) {
@@ -196,7 +197,7 @@ export function mountHistory(view,ctx,back) {
         btn.className='record-entry'
         btn.dataset.key=row.task_id
         btn.innerHTML=`<div class="record-line"><strong>${esc(row.label)}</strong>${badge(row.status)}</div>
-          ${row.sources ? `<span>${esc(row.sources)}</span>` : ''}
+          ${row.sources ? `<span>${esc(versionLabel(row.sources))}</span>` : ''}
           <time>${esc(date(row.at))}</time>`
         btn.onclick=()=>select(row)
         list.append(btn)

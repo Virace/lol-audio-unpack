@@ -1,7 +1,8 @@
-body { user-select: none; }
+body, #dialog:has(.preferences) { user-select: none; }
 input:not([type]), input:is([type=text],[type=search],[type=number]), textarea, [contenteditable=true],
 #details .kv > :last-child, #details .mono,
-.error, .warning, .modal-body :is(p, .mono), .config-location small { user-select: text; }
+.error, .warning, .modal-body:not(:has(.preferences)) :is(p, .mono), .config-location small,
+#library-path, #exports-path { user-select: text; }
 img { -webkit-user-drag: none; }
 .choice-strip { position: relative; isolation: isolate; }
 .choice-strip.has-choice::before {

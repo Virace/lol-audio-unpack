@@ -52,6 +52,7 @@ class Request:
     # None 沿用显式命令行目标的按对象子目录。False 表示本次明确要求平铺。
     organized: bool | None = None
     include_version: bool | None = None
+    ignore_revision: bool = False
     descriptive: bool = False
     preferred_events: dict | None = None
     layout_skin_ids: Sequence[int] = ()

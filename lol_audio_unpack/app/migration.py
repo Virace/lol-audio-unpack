@@ -8,7 +8,7 @@ import shutil
 from pathlib import Path
 from uuid import uuid4
 
-from . import paths
+from . import paths, portraits
 from .delivery import output
 from .library import directory, encode, versions
 
@@ -84,6 +84,8 @@ def _files(root):
                     else:
                         continue
                 yield rel
+    if icons := portraits.migration_file(root):
+        yield icons.relative_to(root)
     yield Path("library.json")
 
 

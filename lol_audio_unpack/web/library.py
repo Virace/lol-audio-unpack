@@ -12,7 +12,7 @@ from itertools import chain, islice
 from pathlib import Path
 
 from ..app import automatic
-from ..app.layout import media_kind
+from ..app.layout import media_kind, patch_version
 from ..app.library import encode, fingerprint, versions
 from ..app.paths import layout
 from ..lookup.labels import classify
@@ -23,6 +23,9 @@ from .sources import _build, _edition, _hero, map_label
 
 PAGE = 100
 _HERO_WORDS = json.loads(Path(__file__).with_name("hero_keywords.json").read_bytes())
+_HERO_ALIASES = json.loads(Path(__file__).with_name("search_terms.json").read_bytes())[
+    "heroes"
+]
 _TYPES = {"VO": "语音", "SFX": "音效", "MUS": "音乐", "other": "其他"}
 _ERRORS = (OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error)
 # 翻页和切换对象只复用关键词命中的行号。保留至多 8 MiB，索引或目标变化即失效。
@@ -31,6 +34,7 @@ _hits = Recent(
     bytes_limit=8 * 1024 * 1024,
     weight=lambda hits: sum(ids.itemsize * len(ids) for ids in hits.values()),
 )
+_saved_skins = Recent(256)
 
 
 def _folders():
@@ -100,7 +104,14 @@ class _Edition:
         build = _build(builds)
         self.order = tuple(map(int, re.findall(r"\d+", build)))
         self.label = " · ".join((_edition(builds), build, self.locale))
+        # 短版本仅用于筛选，同一地区和语言内的各次修订仍独立读取。
+        self.patch = None
+        if re.fullmatch(r"\d+\.\d+(?:\.\d+)*", build):
+            self.patch = " · ".join(
+                (_edition(builds), patch_version(build), self.locale)
+            )
         self.labels = {}
+        self.entries = {}
         self.scopes = {}
         self.aliases = {}
         self.primes = {}
@@ -116,8 +127,24 @@ class _Edition:
             hero = scope.get("hero")
             if scope["map"] is not None:
                 label = map_label(scope["map"], scope.get("map_name"))
+                entry = {
+                    "id": f"map:{scope['map']}",
+                    "group": "map",
+                    "number": scope["map"],
+                    "name": label,
+                }
             else:
-                label = _hero(hero, builds)["name"] if hero else scope["champion"]
+                entry = (
+                    _hero(hero, builds)
+                    if hero
+                    else {
+                        "id": scope["champion"],
+                        "name": scope["champion"],
+                        "group": "champion",
+                    }
+                )
+                label = entry["name"]
+            self.entries[name] = entry
             self.labels[name] = label
             self.scopes[name] = scope
             self.aliases[name] = prime or scope["champion"]
@@ -136,8 +163,33 @@ class _Edition:
                     (hero or {}).get("name", ""),
                     (hero or {}).get("description", ""),
                     _HERO_WORDS["keywords"].get(key, ""),
+                    *_HERO_ALIASES.get(key, ()),
                 ]
             ).casefold()
+
+    def saved_skins(self, name):
+        # 皮肤名表覆盖整个客户端，只列出至少有一份原件的款式。
+        key = (
+            self.path,
+            identity((self.path / "media.sqlite3").stat()),
+            name,
+            self.revisions[name],
+        )
+        numbers = _saved_skins.get(key)
+        if numbers is None:
+            numbers = sorted(
+                {
+                    n
+                    for (raw,) in self.db.execute(
+                        "SELECT item FROM media WHERE name=?", (name,)
+                    )
+                    for n in json.loads(raw).get("skins", ())
+                    if type(n) is int
+                }
+            )
+            _saved_skins.put(key, numbers)
+        names = self.scopes[name].get("skin_names", {})
+        return {n: names.get(str(n)) or f"皮肤 {n}" if n else "原皮肤" for n in numbers}
 
     def _events(self, name, number, source):
         seen = set()
@@ -153,10 +205,16 @@ class _Edition:
 
     def _matches(self, name, number, raw):
         terms = self.terms[name]
-        if not terms:
+        if not terms and not self.kind and not self.tag and not self.skins:
             return True
         item = json.loads(raw)
         kind = media_kind(item)
+        if self.kind and kind != self.kind:
+            return False
+        if self.skins and self.skins.isdisjoint(item.get("skins", ())):
+            return False
+        if not terms and not self.tag:
+            return True
         text = " ".join(
             [
                 str(number),
@@ -168,24 +226,34 @@ class _Edition:
             ]
         ).casefold()
         pending = [term for term in terms if term not in text]
-        if not pending:
+        if not pending and (not self.tag or (self.tag == "大厅" and item.get("lobby"))):
             return True
         for event, category in self._events(name, number, item["source"]):
-            words = _label(event, category, self.aliases[name])[3]
+            _, tag, _, words = _label(event, category, self.aliases[name])
+            if self.tag and tag != self.tag:
+                continue
             pending = [term for term in pending if term not in words]
             if not pending:
                 return True
         return False
 
-    def filter(self, search, names):
+    def filter(self, search, names, kind, tag, skins, members):
         self.hits = None
         self.terms = {}
-        if not search:
+        self.kind, self.tag, self.skins = kind, tag, set(skins)
+        if not (search or kind or tag or skins):
             return self.counts
+        # 单独的数字是精确编号。混合检索只识别显式 ID，避免误读皮肤编号。
+        media_id = re.fullmatch(r"(\d{1,10})", search) or re.search(
+            r"(?<!\S)id[:：]\s*(\d{1,10})(?!\S)", search
+        )
+        words = search.split()
+        if media_id:
+            words = (search[: media_id.start()] + search[media_id.end() :]).split()
         self.terms = {
             name: [
                 word
-                for word in search.split()
+                for word in words
                 if word not in self.label.casefold() and word not in names[name]
             ]
             for name in self.labels
@@ -195,22 +263,26 @@ class _Edition:
             identity((self.path / "media.sqlite3").stat()),
             tuple((k, rev, tuple(self.terms[k])) for k, rev in self.revisions.items()),
             search,
+            kind,
+            tag,
+            tuple(skins),
+            tuple(members),
         )
         self.hits = _hits.get(key)
         if self.hits is None:
             found = defaultdict(lambda: array("q"))
-            if match := re.fullmatch(r"(?:id[:：]\s*)?(\d{1,10})", search):
-                for name, row in self.db.execute(
-                    "SELECT name,rowid FROM media WHERE number=? ORDER BY rowid DESC",
-                    (int(match[1]),),
-                ):
+            sql = "SELECT name,number,item,rowid FROM media"
+            params = ()
+            if members:
+                sql += " WHERE name IN (" + ",".join("?" for _ in members) + ")"
+                params = tuple(members)
+            if media_id:
+                sql += (" AND" if members else " WHERE") + " number=?"
+                params += (int(media_id[1]),)
+            rows = self.db.execute(sql + " ORDER BY rowid DESC", params)
+            for name, number, raw, row in rows:
+                if self._matches(name, number, raw):
                     found[name].append(row)
-            else:
-                for name, number, raw, row in self.db.execute(
-                    "SELECT name,number,item,rowid FROM media ORDER BY rowid DESC"
-                ):
-                    if self._matches(name, number, raw):
-                        found[name].append(row)
             self.hits = dict(found)
             _hits.put(key, self.hits)
         return {name: len(ids) for name, ids in self.hits.items()}
@@ -251,26 +323,43 @@ class _Edition:
         except _ERRORS as exc:
             warnings.append(f"{self.label} 未能完整读取，{exc}")
 
-    def track(self, name, item):
+    def scope(self, name):
         meta = self.scopes[name]
         scope = {"library": self.id, "client": self.client, "locale": self.locale}
         if meta["map"] is not None:
             scope["map"] = meta["map"]
         else:
             scope["champion"] = meta.get("hero", {}).get("alias") or meta["champion"]
+        return scope
+
+    def events(self, name, number, source):
+        events = list(self._events(name, number, source))
+        # 同一位置可以对应多个事件。导出建议名和列表优先显示实际命中的那个。
+        terms = self.terms.get(name, ())
+        if (terms or self.tag) and len(events) > 1:
+
+            def score(event):
+                _, tag, _, words = _label(*event, self.aliases[name])
+                return tag == self.tag, sum(word in words for word in terms)
+
+            events.sort(key=score, reverse=True)
+        return events
+
+    def track(self, name, item):
+        meta = self.scopes[name]
         number, source = item["id"], item["source"]
         skins = _skins(meta, item)
         skin = "、".join(skins) if len(skins) < 3 else f"{skins[0]}等 {len(skins)} 款"
         owner = " · ".join(filter(None, [self.labels[name], skin]))
         events = [
             {"name": event, "category": category}
-            for event, category in self._events(name, number, source)
+            for event, category in self.events(name, number, source)
         ]
         kind = media_kind(item)
         track = {
             "key": fingerprint(encode([self.id, name, number, source])),
             "stamp": self.id,
-            "scope": scope,
+            "scope": self.scope(name),
             "target": name,
             "version": self.label,
             "object": self.labels[name],
@@ -285,17 +374,6 @@ class _Edition:
             "title": item.get("title") or _TYPES[kind],
         }
         if events:
-            # 同一位置可以对应多个事件。导出建议名和列表优先显示实际命中的那个。
-            terms = self.terms.get(name)
-            if terms and len(events) > 1:
-
-                def score(event):
-                    words = _label(
-                        event["name"], event["category"], self.aliases[name]
-                    )[3]
-                    return sum(word in words for word in terms)
-
-                events.sort(key=score, reverse=True)
             event = events[0]
             group, tag, label, _ = _label(
                 event["name"], event["category"], self.aliases[name]
@@ -323,6 +401,54 @@ class _Edition:
         return track
 
 
+def _selection(groups):
+    """跨页只传递导出所需的准确位置和首选事件，省掉详情与重复路径。"""
+    result = []
+    for edition, _, members in groups:
+        batches = {}
+        for _, name, item in edition.rows(members, False, 0, []):
+            number, source = item["id"], item["source"]
+            if name not in batches:
+                batches[name] = {
+                    "scope": edition.scope(name),
+                    "sources": defaultdict(list),
+                }
+            events = edition.events(name, number, source)
+            batches[name]["sources"][source].append(
+                [number, events[0][0] if events else None]
+            )
+        result.extend(batches.values())
+    return result
+
+
+def unpack_selection(groups):
+    """还原批次时保留版本、目标、原始路径和事件名，不凭行号重新猜定位。"""
+    items = []
+    for scope, source, numbers, events, *stamps in groups:
+        if (
+            not isinstance(scope, dict)
+            or not scope.get("library")
+            or not isinstance(source, str)
+        ):
+            raise ValueError("请选择媒体库中有效的来源")
+        stamp = stamps[0] if stamps else scope["library"]
+        if len(stamps) > 1 or not isinstance(stamp, str) or not stamp:
+            raise ValueError("请选择媒体库中有效的查询凭据")
+        for number, index in numbers:
+            if type(index) is not int or not 0 <= index < len(events):
+                raise ValueError("媒体库所选事件无效")
+            items.append(
+                {
+                    "scope": scope,
+                    "stamp": stamp,
+                    "source": source,
+                    "id": number,
+                    "preferred": events[index],
+                }
+            )
+    return items
+
+
 def browse(data):
     """跨版本按页展开位置，离线试听与导出仍由实际读取路径核对原件。"""
     page = data.get("page", 0)
@@ -332,16 +458,22 @@ def browse(data):
     recent = data.get("recent") is True
     grouped = data.get("group_modes") is True
     mode = data.get("mode", "")
+    kind, tag, skins = data.get("type", ""), data.get("tag", ""), data.get("skins", [])
     if (
         type(page) is not int
         or page < 0
-        or mode not in ("", "ordinary", "classic")
-        or not all(isinstance(v, str) for v in (selected, target, search, locale))
+        or mode not in ("", "ordinary", "classic", "map")
+        or not all(
+            isinstance(v, str) for v in (selected, target, search, locale, kind, tag)
+        )
+        or (kind and kind not in _TYPES)
+        or not isinstance(skins, list)
+        or any(type(n) is not int for n in skins)
     ):
         raise ValueError("请提供有效的媒体库筛选范围和页码")
     warnings, tracks, versions_list, groups = [], [], [], []
-    labels = {}
-    counts = Counter()
+    entries, skin_names = {}, {}
+    counts, totals = Counter(), Counter()
     with ExitStack() as stack:
         editions = []
         for folder in _folders():
@@ -364,35 +496,70 @@ def browse(data):
                     "id": e.id,
                     "locale": e.locale,
                     "label": e.label,
+                    "patch": e.patch,
                     "count": sum(e.counts.values()),
                 }
             )
-            if (selected and selected != e.id) or (locale and locale != e.locale):
+            if (selected and selected not in (e.id, e.patch)) or (
+                locale and locale != e.locale
+            ):
                 continue
             try:
-                matched = e.filter(search.strip().casefold(), names)
                 # 只聚合目录。分页查询仍保留每版入库时的目标，不按别名猜配对。
-                members = []
-                for name, n in matched.items():
-                    if mode and (
-                        e.scopes[name]["map"] is not None
-                        or (name in e.primes) != (mode == "classic")
-                    ):
+                candidates = {}
+                for name, n in e.counts.items():
+                    group = (
+                        "map"
+                        if e.scopes[name]["map"] is not None
+                        else "classic"
+                        if name in e.primes
+                        else "ordinary"
+                    )
+                    if mode and group != mode:
                         continue
                     key = e.primes.get(name, name) if grouped else name
-                    counts[key] += n
-                    if key not in labels or e.locale == "zh_CN":
-                        labels[key] = e.labels.get(key) or e.labels[name].removesuffix(
-                            " · 经典"
-                        )
+                    totals[key] += n
+                    if key not in entries or e.locale == "zh_CN":
+                        entry = e.entries.get(key) or e.entries[name]
+                        entries[key] = {
+                            **entry,
+                            "name": entry["name"].removesuffix(" · 经典"),
+                        }
+                    if target == key and group != "map":
+                        for number, label in e.saved_skins(name).items():
+                            if number not in skin_names or e.locale == "zh_CN":
+                                skin_names[number] = label
                     if not target or key == target:
-                        members.append(name)
+                        candidates[name] = key
+                if not candidates:
+                    continue
+                matched = e.filter(
+                    search.strip().casefold(),
+                    names,
+                    kind,
+                    tag,
+                    skins,
+                    list(candidates) if target or mode else [],
+                )
+                members = [name for name in candidates if matched.get(name)]
+                for name in members:
+                    counts[candidates[name]] += matched[name]
                 count = sum(matched[name] for name in members)
                 if count:
                     groups.append((e, count, members if target or mode else ()))
             except _ERRORS as exc:
                 warnings.append(f"{e.label} 无法查询，{exc}")
         total = counts[target] if target else sum(counts.values())
+        if data.get("selection") is True:
+            selection = _selection(groups)
+            if (
+                sum(
+                    len(ids) for batch in selection for ids in batch["sources"].values()
+                )
+                != total
+            ):
+                raise ValueError("读取结果不完整，请刷新媒体库后重选")
+            return {"selection": selection, "total": total, "warnings": warnings}
         pages = (total + PAGE - 1) // PAGE
         page = min(page, max(0, pages - 1))
         offset = page * PAGE
@@ -424,8 +591,15 @@ def browse(data):
                     f"{e.label} 的 {name} 媒体 {item['id']} 无法读取，{exc}"
                 )
         targets = [
-            {"id": name, "label": labels[name], "count": count}
-            for name, count in sorted(counts.items())
+            {
+                "id": name,
+                "label": entries[name]["name"],
+                "count": count,
+                "entry": entries[name],
+            }
+            for name, count in sorted(
+                (totals if data.get("directory") else counts).items()
+            )
             if count
         ]
     return {
@@ -435,5 +609,6 @@ def browse(data):
         "tracks": tracks,
         "versions": versions_list,
         "targets": targets,
+        "skins": skin_names,
         "warnings": warnings,
     }

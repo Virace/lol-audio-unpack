@@ -1,3 +1,5 @@
+import { versionLabel } from './preferences.js';
+
 // 播放凭据 key 随查找范围变化。勾选用已核实的物理位置，提交始终沿用点选时的来源和事件。
 const position = t => t.position ?? t.key;
 export const choice = t => t.choice ?? position(t);
@@ -44,7 +46,7 @@ export function selectionGroups(chosen) {
     const key = JSON.stringify([t.scope, t.version, t.owner, t.mode, t.lobby ? '' : t.source]);
     let group = groups.get(key);
     if (!group) {
-      const detail = [versions.size>1 && t.version, t.mode, file].filter(Boolean).join(' · ');
+      const detail = [versions.size>1 && versionLabel(t.version), t.mode, file].filter(Boolean).join(' · ');
       group = {heading:t.owner, detail, list:[]};
       groups.set(key,group);
     }

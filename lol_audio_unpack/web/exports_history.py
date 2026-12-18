@@ -22,6 +22,7 @@ _OPTIONS = (
     "hardlink",
     "organized",
     "include_version",
+    "ignore_revision",
     "save_as",
     "group_type",
     "group_event",

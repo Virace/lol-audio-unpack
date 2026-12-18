@@ -1,5 +1,6 @@
 import { esc } from './common.js'
 import './task-view.css'
+import { settings } from './preferences.js'
 
 export const statuses = {running:'处理中', cancelling:'正在取消', ok:'已完成', partial:'部分完成',
   cancelled:'已取消', failed:'失败', skipped:'已跳过'}
@@ -103,7 +104,7 @@ export function copyWarning(options) {
 
 export function organizedOptions(organized, include_version, values) {
   return {
-    organized, include_version,
+    organized, include_version, ignore_revision: settings.ignore_revision,
     group_type: organized && values.group_type,
     group_event: organized && values.group_event,
   }

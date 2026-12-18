@@ -32,6 +32,7 @@ def layout_options(payload):
         "organized": organized,
         "descriptive": True,
         "include_version": bool(payload.get("include_version")),
+        "ignore_revision": payload.get("ignore_revision") is True,
         "group_type": organized and bool(payload.get("group_type")),
         "group_event": organized and bool(payload.get("group_event")),
     }
@@ -42,6 +43,36 @@ def output_plan(payload, history):
         payload.get("separate") or payload.get("group_event")
     )
     return Products(merge=not copies, history=history)
+
+
+class ExportLocation:
+    """在明细压缩前收集实际交付位置，包括改名、合并和复用的文件。"""
+
+    def __init__(self):
+        self.folder = None
+        self.file = None
+
+    def collect(self, row):
+        # 明细以正斜杠保存相对路径。批量导出时无需为每个成品构造 Path。
+        for item in row.get("files", ()):
+            path = item["file"]
+            if self.folder is None:
+                self.file = path
+                self.folder = path.rpartition("/")[0]
+            elif path != self.file:
+                self.file = None
+                while self.folder and not path.startswith(self.folder + "/"):
+                    self.folder = self.folder.rpartition("/")[0]
+                if not self.folder:
+                    break
+
+    def location(self, root):
+        if self.folder is None:
+            return {}
+        info = {"folder": root / self.folder}
+        if self.file:
+            info["reveal_file"] = Path(self.file).name
+        return info
 
 
 def multiple_heroes(targets):
@@ -527,6 +558,7 @@ def execute(payload, on_progress, capture=None, *, merge_history=None):
             args.lobby = False
 
     unique_only = action != "audit" and bool(payload.get("unique_only"))
+    location = ExportLocation()
 
     def executor(options, row, elapsed, progress, catalog, version):
         retry = retries.get(row["target"], {})
@@ -566,6 +598,8 @@ def execute(payload, on_progress, capture=None, *, merge_history=None):
                 prime_hero=prime_hero,
             )
         finally:
+            if action == "export":
+                location.collect(row)
             if capture:
                 capture(row)
                 compact(row)
@@ -597,5 +631,6 @@ def execute(payload, on_progress, capture=None, *, merge_history=None):
         result["totals"] = totals(rows, len(groups), 0)
     if args.export:
         result["output"] = args.export
+        result.update(location.location(args.export))
     result.update(action=action, total_ms=elapsed())
     return result

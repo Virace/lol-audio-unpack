@@ -1,6 +1,3 @@
-.tri-layout.batch {
-  grid-template-columns: clamp(184px, 15vw, 220px) minmax(0, 1fr) clamp(286px, 23vw, 318px);
-}
 .batch .roster-scroll { padding: 10px; }
 .batch .roster-item { min-height: 34px; }
 .batch .batch-line {

@@ -12,6 +12,9 @@ from .browse import retain
 _FLAGS = {
     "hardlink",
     "dense",
+    "ignore_revision",
+    "open_browser",
+    "open_after_export",
     "collapsed",
     "adaptive_color",
     "group_type",
@@ -25,6 +28,8 @@ _FLAGS = {
     "save_preview",
 }
 _OPTIONS = {
+    "startup_source": ("game", "library", "last"),
+    "last_source": ("game", "library"),
     "format": ("wav", "wem", "both"),
     "sample_format": ("auto", "pcm16", "pcm24", "pcm32", "float"),
     "theme": ("light", "dark", "auto"),
@@ -127,8 +132,8 @@ def _profile_file():
     return file
 
 
-def startup_theme():
-    """首页只读主题，不建库、不加载收藏。配置错误留给正常初始化流程报告。"""
+def startup_setting(name, default):
+    """启动时只读一项偏好，不建库、不加载收藏。配置错误留给正常初始化流程报告。"""
     try:
         file = _profile_file()
         if file.is_file():
@@ -136,13 +141,13 @@ def startup_theme():
                 sqlite3.connect(file.as_uri() + "?mode=ro", uri=True, timeout=0.1)
             ) as db:
                 row = db.execute(
-                    "SELECT value FROM settings WHERE name='theme'"
+                    "SELECT value FROM settings WHERE name=?", (name,)
                 ).fetchone()
-            if row and (theme := json.loads(row[0])) in _OPTIONS["theme"]:
-                return theme
+            if row and _valid_setting(name, value := json.loads(row[0])):
+                return value
     except OSError, sqlite3.Error, ValueError:
         pass
-    return "light"
+    return default
 
 
 @contextmanager

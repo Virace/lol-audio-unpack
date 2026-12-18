@@ -104,6 +104,11 @@ def _part(text, limit=64):
     )
 
 
+def patch_version(version):
+    """仅缩短纯数字游戏版本，保留无法识别的构建标签。"""
+    return re.sub(r"^(\d+\.\d+)(?:\.\d+)+$", r"\1", version)
+
+
 def version_folder(options, result):
     """只有主动分版交付时才按版本隔开成品，命令行保留原整理规则。"""
     enabled = options.include_version
@@ -111,7 +116,7 @@ def version_folder(options, result):
         return None
     builds = result.get("versions", {})
     version = (builds.get("content") or builds.get("code") or "本地版本").split("+")[0]
-    return _part(version)
+    return _part(patch_version(version) if options.ignore_revision else version)
 
 
 def _hero_title(options, result, labels, prime):

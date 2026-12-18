@@ -19,7 +19,7 @@ def _output(config):
         except OSError, ValueError:
             layout = {"root": "", "output": "", "library": ""}
         return layout, str(exc)
-    if config.get("client") and not Path(layout["root"]).is_dir():
+    if (config.get("client") or root) and not Path(layout["root"]).is_dir():
         return layout, "上次使用的存储位置不存在，请确认或重新选择。"
     return layout, ""
 
@@ -32,19 +32,15 @@ class Setup:
         config = paths.settings(adopt=True)
         self.state = {"status": "paused"} if config.get("moving") else {}
 
-    def initial(self, server):
+    def initial(self, server, *, discover=True):
         config = paths.settings()
         saved = config.get("client")
         current = str(server.path) if server.path else saved
-        clients = sources.candidates(current, saved)
+        # 本地启动和工作台设置只读配置。仅打开客户端选择器时枚举安装目录。
+        clients = sources.candidates(current, saved) if discover else []
         preferred = next(
             (c for c in clients if Path(c["path"]) == Path(current or "")), None
         )
-        if current and not preferred:
-            try:
-                preferred = sources.inspect_client(current)
-            except OSError, ValueError, KeyError:
-                pass
         layout, error = _output(config)
         try:
             stored = bool(
@@ -53,15 +49,17 @@ class Setup:
         except (OSError, ValueError) as exc:
             # 仍允许打开设置查看原目录。真正改目录时必须再次通过迁移检查。
             stored, error = False, str(exc)
-        onboarding = not saved
+        onboarding = not saved and not stored
         return {
             "clients": clients,
             "client": preferred,
+            "gamePath": current,
+            "explicitGame": bool(server.path),
             "locale": server.locale
             or (config.get("locale") if saved == current else None),
             "onboarding": onboarding,
             "configured": bool(
-                not onboarding and preferred and Path(saved) == Path(preferred["path"])
+                saved and preferred and Path(saved) == Path(preferred["path"])
             ),
             "paths": layout,
             "default": str(paths.default_root()),
@@ -81,6 +79,29 @@ class Setup:
             return self.start(server, config, None)
 
         action = data.get("action")
+        if action == "library":
+            # 打开已有库只更换引用。与更改存储位置不同，绝不移动原件。
+            root = data.get("root")
+            if not isinstance(root, str) or not root.strip():
+                raise ValueError("请选择已有媒体库目录")
+            root = root.strip().strip('"')
+            target = paths.validate(root)
+            folder = Path(target["library"])
+            if not (folder / "library.json").is_file():
+                raise ValueError(
+                    "未找到媒体库，请选择含 library.json 的目录或它的存储目录"
+                )
+            if folder == Path(root) and folder.name.lower() == "library":
+                root = str(folder.parent)
+                target = paths.validate(root)
+                if Path(target["library"]) != folder:
+                    raise ValueError("媒体库不能嵌套在其他媒体库中")
+            with self.library_read, server.playback, server.playback:
+                if paths.settings() != config:
+                    raise ValueError("其他窗口已更改设置，请刷新页面")
+                paths.save({**config, "root": root})
+                server.path = server.locale = None
+            return {"paths": target, "custom": root}
         if action == "output":
             return self.change_output(server, data, config)
         if action not in (None, "client", "onboard"):
@@ -100,7 +121,7 @@ class Setup:
             if not onboarding:
                 raise ValueError("其他窗口已完成首次设置，请刷新页面")
             return self.change_output(server, data, config, source)
-        if onboarding:
+        if onboarding and (error or not migration.has_content(layout["library"])):
             raise ValueError("请刷新页面并先确认存储位置")
         if error:
             raise ValueError("请在工作台设置中确认存储位置")

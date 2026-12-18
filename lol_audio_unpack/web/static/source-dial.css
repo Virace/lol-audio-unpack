@@ -1,0 +1,51 @@
+.source-dial {
+  --direction: 1;
+  position: fixed;
+  inset: 0;
+  z-index: 55;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  background: radial-gradient(ellipse, color-mix(in srgb, var(--bg-main) 86%, transparent), transparent 78%);
+  animation: source-flash .86s ease-in-out both;
+}
+.source-dial[data-source=game] { --direction: -1; }
+.source-dial svg {
+  width: min(72vmin, 324px);
+  filter: drop-shadow(0 14px 25px #00113142);
+  animation: source-arrive .86s ease-out both;
+}
+.source-dial .dial-rim, .source-dial .dial-hand {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.source-dial .dial-rim { animation: source-wind .62s cubic-bezier(.18,.7,.3,1) both; }
+.source-dial .dial-hand { animation: source-point .52s .06s ease-in-out both; }
+.source-dial :is(.dial-library, .dial-game) { stroke: var(--text-3); }
+.source-dial[data-source=library] .dial-library,
+.source-dial[data-source=game] .dial-game {
+  stroke: var(--play-accent);
+  animation: source-lock .24s .32s ease-out both;
+}
+@keyframes source-flash {
+  0%, 100% { opacity: 0; }
+  14%, 76% { opacity: 1; }
+}
+@keyframes source-arrive {
+  0% { transform: scale(.78); }
+  27%, 76% { transform: scale(1); }
+  100% { transform: scale(1.07); }
+}
+@keyframes source-wind {
+  from { transform: rotate(calc(40deg * var(--direction))); }
+  to { transform: rotate(0); }
+}
+@keyframes source-point {
+  from { transform: rotate(calc(-54deg * var(--direction))); }
+  70% { transform: rotate(calc(60deg * var(--direction))); }
+  to { transform: rotate(calc(54deg * var(--direction))); }
+}
+@keyframes source-lock {
+  from { stroke: var(--text-3); }
+  40% { filter: drop-shadow(0 0 5px var(--play-accent)); }
+}
