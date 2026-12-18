@@ -9,7 +9,7 @@ dependencies = [
     "python-dotenv>=1.2.3",
     "msgpack>=1.2.1",
     "ruamel-yaml>=0.18.14",
-    "league-tools>=1.2.1",
+    "league-tools>=1.2.1,<2",
     "pyvgmstream>=0.1.0",
 ]
 readme = "README.md"

@@ -113,7 +113,7 @@ gui-test = [
 
 [package.metadata]
 requires-dist = [
-    { name = "league-tools", specifier = ">=1.2.1" },
+    { name = "league-tools", specifier = ">=1.2.1,<2" },
     { name = "msgpack", specifier = ">=1.2.1" },
     { name = "pyside6", marker = "extra == 'gui'", specifier = ">=6.11.2" },
     { name = "pyside6-fluent-widgets", marker = "extra == 'gui'", specifier = ">=1.11.3" },
