@@ -21,6 +21,7 @@ node_modules/
 .cursor/
 
 # 本地实验、缓存与输出
+/.images/
 .temp/
 .cache/
 .pytest_cache/
