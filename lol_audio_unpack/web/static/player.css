@@ -1,5 +1,5 @@
 .web-player {
-  --tone: var(--accent-art, var(--primary));
+  --tone: var(--play-accent);
   --control-radius: 3px;
   padding: 4px 0 11px;
   border-bottom: 1px solid var(--border);

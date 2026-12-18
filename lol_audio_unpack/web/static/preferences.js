@@ -2,7 +2,7 @@ import { api, toast } from './common.js';
 
 // 只将发生变化的偏好发给本机程序。输出目录、游戏客户端由 setup 单独管理。
 const defaults = {
-  hardlink:false, format:'wav', theme:'light', dense:false, collapsed:false,
+  hardlink:false, format:'wav', theme:'light', adaptive_color:true, dense:false, collapsed:false,
   sample_format:'pcm16', group_type:true, group_event:false, separate:false, hide_base:true, recent:false,
   region:false, save_visible:false, save_preview:false, volume:0.2, muted:false, device:'', left:null, right:null, mode:'once', speed:1,
 };

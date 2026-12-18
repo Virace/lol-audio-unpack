@@ -81,19 +81,24 @@ export function avatar(entry, size=28) {
   return `<span class="av" style="width:${size}px;height:${size}px" ${photo ? `data-portrait="${esc(portrait)}"` : ''}>${url ? `<img alt="" src="${url}">` : esc(symbol)}</span>`;
 }
 
+// 名单、中栏和原皮配色共用同一份请求，切换客户端时统一释放。
+export function portraitUrl(champion) {
+  if (!images.has(champion)) {
+    const item = champion.startsWith('item:');
+    images.set(champion, (item ? api('item-icon',{...currentScope,id:Number(champion.slice(5))}) :
+      api('portrait', {...currentScope,champion}))
+      .then(blob => URL.createObjectURL(blob)).catch(() => null));
+  }
+  return images.get(champion);
+}
+
 // 仅请求进入视口的头像。离线库不借其他客户端的资料。
 const portraits = new IntersectionObserver(entries => {
   for (const {target, isIntersecting} of entries) {
     if (!isIntersecting) continue;
     portraits.unobserve(target);
     const champion = target.dataset.portrait;
-    if (!images.has(champion)) {
-      const item = champion.startsWith('item:');
-      images.set(champion, (item ? api('item-icon',{...currentScope,id:Number(champion.slice(5))}) :
-        api('portrait', {...currentScope,champion}))
-        .then(blob => URL.createObjectURL(blob)).catch(() => null));
-    }
-    const pending = images.get(champion);
+    const pending = portraitUrl(champion);
     pending.then(async url => {
       if (!url || !target.isConnected || images.get(champion)!==pending) return;
       const img = new Image();

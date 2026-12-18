@@ -276,7 +276,7 @@ function hero() {
   const mode = !selection ? '' : model.mixed ? '普通 + 经典' : selection.has(entry.id) ? '普通' : '经典';
   $('hero').innerHTML = `${avatar(entry,36)}<div class="object-title"><b>${esc(entry.name)}</b>
     <small>${esc(entry.group==='item' ? entry.title : entry.id===entry.name?'':entry.id)}</small></div>
-    ${(skin || classic) && !lobby ? `<button class="skin-inline-btn" id="skin" data-tip="选择皮肤及炫彩">
+    ${(skin || classic) && !lobby ? `<button class="skin-inline-btn" id="skin" data-tip="选择皮肤">
       <span>${esc(text || '选择皮肤')}</span><small>${mode || (classic ? '含经典' : '('+skins.length+')')} ▾</small></button>` : entry.group==='champion' && !lobby && model.busy?'<span class="skin-loading"></span>':''}
     ${entry.group==='champion' ? `<button class="fchip ${lobby?'active':''}" id="lobby">${lobby?'返回对局':'大厅音频'}</button>` : ''}
     ${['champion','map'].includes(entry.group) && !lobby ? '<button class="btn btn-ghost btn-xs" id="to-batch" data-tip="加入整个对象及所选皮肤，包含共享声音。仅导出当前列表请用「全选筛选结果」。">＋ 批量</button>' : ''}`;

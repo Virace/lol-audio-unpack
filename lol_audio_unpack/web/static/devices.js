@@ -28,10 +28,13 @@ export function setupDevices(select, notify) {
   const supported = Boolean(media?.enumerateDevices && HTMLMediaElement.prototype.setSinkId);
   const grant = document.createElement('button');
   grant.type = 'button';
-  grant.className = 'btn btn-sec btn-sm';
+  grant.className = 'btn btn-sec';
   grant.hidden = !supported || (!media.selectAudioOutput && !media.getUserMedia);
-  grant.textContent = media?.selectAudioOutput ? '授权输出设备' : '授权麦克风以列出设备';
-  if (!media?.selectAudioOutput) grant.title = '仅用于列出设备，授权后立即停止麦克风，不录音';
+  grant.textContent = '授权访问设备';
+  if (!grant.hidden && !media.selectAudioOutput) {
+    grant.title = '浏览器会请求麦克风权限，仅用于列出输出设备，不录音';
+    grant.setAttribute('aria-description', grant.title);
+  }
   select.after(grant);
   let revision = 0;
 

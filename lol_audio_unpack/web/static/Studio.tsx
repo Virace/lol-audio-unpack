@@ -2,10 +2,11 @@ import { createRoot } from 'react-dom/client';
 import { Button } from 'react-aria-components';
 import { motion, useReducedMotion } from 'motion/react';
 import { Sun, Diamond, PanelRightOpen, PanelRightClose, Rows3, Rows4, Undo2, RefreshCw } from 'lucide-react';
-import { api } from './common.js';
+import { api, portraitUrl } from './common.js';
+import { artworkColor } from './palette';
 import { settings as local, persist } from './preferences.js';
 
-type Settings = { theme: string; dense: boolean; collapsed: boolean };
+type Settings = { theme: string; adaptive_color: boolean; dense: boolean; collapsed: boolean };
 const toolbar = createRoot(document.getElementById('appearance')!);
 function Tools({ light, settings, save }: { light: boolean; settings: Settings; save: () => void }) {
   const reduce = useReducedMotion();
@@ -71,6 +72,11 @@ applyTheme(document.documentElement.dataset.startup ?? local.theme);
 
 export function appearance(settings: Settings, save: () => void) {
   const light = applyTheme(settings.theme);
+  const adaptive = light && settings.adaptive_color;
+  if (adaptive !== useArtworkColor) {
+    useArtworkColor = adaptive;
+    updateAccent();
+  }
   document.body.classList.toggle('dense', settings.dense);
   document.body.classList.toggle('collapsed', settings.collapsed);
   toolbar.render(<Tools light={light} settings={settings} save={save} />);
@@ -107,74 +113,89 @@ for (const side of ['left', 'right'] as const) {
 }
 
 const cover = document.getElementById('cover')!;
-let coverRevision = 0;
-let displayedArt = '';
+type CoverScope = { champion: string; skin_ids?: number[] };
+type Artwork = {
+  key: string;
+  signal: AbortSignal;
+  portrait?: string;
+  image: Promise<HTMLImageElement | null>;
+};
+let currentArt: Artwork | null = null;
+let useArtworkColor = false;
+
+async function updateAccent() {
+  const art = currentArt;
+  let color = null;
+  if (art && useArtworkColor) {
+    // 原皮头像更突出英雄本身。没有可用头像时才回到原画，其他款式只取自己的原画。
+    if (art.portrait) {
+      try {
+        const url = await portraitUrl(art.portrait);
+        if (url && art === currentArt && !art.signal.aborted) {
+          const icon = new Image();
+          icon.src = url;
+          await icon.decode();
+          color = artworkColor(icon);
+        }
+      } catch { /* 头像解码失败时仍可用原画。 */ }
+    }
+    if (!color) {
+      const image = await art.image;
+      if (image && art === currentArt && !art.signal.aborted) color = artworkColor(image);
+    }
+    if (art !== currentArt || art.signal.aborted || !useArtworkColor) return;
+  }
+  document.body.style.setProperty('--art-color', color);
+  document.body.classList.toggle('has-art-color', !!color);
+}
+
 // 只缓存压缩图。来源凭据包含资料包身份，版本变化后不复用旧图。
 const artwork = new Map<string, Blob>();
-export async function showCover(scope: object | null, signal?: AbortSignal, stamp?: string) {
-  const revision = ++coverRevision;
-  const art = scope ? JSON.stringify([scope,stamp]) : '';
-  if (art && displayedArt === art && cover.firstChild) return;
-  displayedArt = '';
-  function clear() {
-    cover.hidden = true;
-    cover.replaceChildren();
-    layout.style.removeProperty('--hue');
-    layout.style.removeProperty('--ink-hue');
-  }
-  if (!scope || !signal) return clear();
-  cover.hidden = false;
+async function loadCover(scope: CoverScope, key: string, signal: AbortSignal, stamp?: string) {
   let url = '';
   try {
-    const blob = artwork.get(art) ?? await api('cover', scope, signal);
-    if (signal.aborted || revision !== coverRevision) return;
+    const blob = artwork.get(key) ?? await api('cover', scope, signal);
+    if (signal.aborted || !blob.size) return null;
     const image = new Image();
     url = URL.createObjectURL(blob);
     image.src = url;
     image.alt = '';
     await image.decode();
-    if (signal.aborted || revision !== coverRevision) return;
+    if (signal.aborted) return null;
     if (stamp && blob.size <= 4 * 1024 * 1024) {
-      artwork.delete(art);
-      artwork.set(art,blob);
+      artwork.delete(key);
+      artwork.set(key,blob);
       if (artwork.size>6) artwork.delete(artwork.keys().next().value!);
     }
-    layout.style.removeProperty('--hue');
-    layout.style.removeProperty('--ink-hue');
-    // 只提取原画的主色相，文字与控件的亮度由主题控制。
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = 12;
-    const ctx = canvas.getContext('2d')!;
-    ctx.drawImage(image, 0, 0, 12, 12);
-    const pixels = ctx.getImageData(0, 0, 12, 12).data;
-    let x = 0,
-      y = 0;
-    for (let i = 0; i < pixels.length; i += 4) {
-      const [r, g, b] = pixels.slice(i, i + 3);
-      x += 2 * r - g - b;
-      y += Math.sqrt(3) * (g - b);
-    }
-    const hue = ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
-    // 环境光沿用原画色相，按钮避开与白色图标对比不足的高亮色。
-    if (Math.hypot(x, y) > 1400) {
-      layout.style.setProperty('--hue', String(hue));
-      if (hue >= 196 && hue <= 335) layout.style.setProperty('--ink-hue', String(hue));
-    }
-    // 新图解码完成后覆盖旧图，交叠期间只保留最近两张。
-    const previous = cover.lastElementChild;
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) cover.replaceChildren(image);
-    else {
-      if (cover.firstElementChild !== previous) cover.firstElementChild?.remove();
-      cover.append(image);
-      const fade = image.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 185, easing: 'ease-out' });
-      fade.onfinish = () => previous?.remove();
-    }
-    displayedArt = art;
-    cover.hidden = false;
+    return image;
   } catch {
-    /* 可选原画缺失时保留完整的声音操作。 */
-    if (!signal.aborted && revision === coverRevision) clear();
+    return null;
   } finally {
     if (url) URL.revokeObjectURL(url);
+  }
+}
+
+export async function showCover(scope: CoverScope | null, signal?: AbortSignal, stamp?: string) {
+  const key = JSON.stringify([scope, stamp]);
+  if (currentArt?.key === key && currentArt.signal === signal) return;
+  const art = scope && signal ? {
+    key, signal,
+    portrait: scope.skin_ids?.[0] === 0 ? scope.champion : undefined,
+    image: loadCover(scope, key, signal, stamp),
+  } : null;
+  currentArt = art;
+  updateAccent();
+  const image = art && await art.image;
+  if (art !== currentArt || art?.signal.aborted) return;
+  cover.hidden = !image;
+  if (!image) return cover.replaceChildren();
+  // 新图解码完成后覆盖旧图，交叠期间只保留最近两张。
+  const previous = cover.lastElementChild;
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) cover.replaceChildren(image);
+  else {
+    if (cover.firstElementChild !== previous) cover.firstElementChild?.remove();
+    cover.append(image);
+    const fade = image.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 185, easing: 'ease-out' });
+    fade.onfinish = () => previous?.remove();
   }
 }

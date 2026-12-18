@@ -159,7 +159,7 @@ export function chooseMusic({ordinary,classic,selected,signal},apply) {
 }
 
 async function choose({selected,signal,batch,apply,classic,load,music=false}) {
-  const dialog = modal(music?'选择有音乐的皮肤':'选择皮肤及炫彩',
+  const dialog = modal(music?'选择有音乐的皮肤':'选择皮肤',
     `<input class="input" type="search" placeholder="皮肤名、序号或完整 ID" id="skin-search">
      <div class="line wrap" ${music?'hidden':''}>
        ${classic?'<select id="skin-mode" class="input" aria-label="筛选模式" disabled></select>':''}
@@ -204,8 +204,9 @@ async function choose({selected,signal,batch,apply,classic,load,music=false}) {
   }
   const collapse = $('collapse-skins');
   const only = $('independent-only');
-  only.disabled = !family.ordinary.sharing?.independent;
-  if (!music && !family.ordinary.sharing) dialog.querySelector('footer small').textContent = '独立音频未核实，已列出所有款式';
+  only.disabled = music || !variants.some(s=>s.types != null);
+  only.checked = !only.disabled;
+  if (!music && only.disabled) dialog.querySelector('footer small').textContent = '独立音频未核实，已列出所有款式';
   const shared = variants.some(s=>s.shared!=null);
   if (picks.size<variants.length) {
     for (const g of groups) {

@@ -1,6 +1,5 @@
 /* 两套外观保持同一组栏宽、列表密度与交互热区。 */
 body:not(.theme-light) {
-  --accent-art: #34d8e6;
   --bg-rail: #04111c;
   --bg-main: #06131f;
   --bg-inspect: #05101b;
@@ -29,16 +28,23 @@ body.theme-light {
   --text-2: #55637c;
   --text-3: #687892;
   --primary: #525fd0;
-  --play-accent: #525fd0;
+  --play-accent: var(--primary);
   --active-bg: #e9edff;
-  --wave-lit: #5767e7;
+  --wave-lit: var(--primary);
   --wave-idle: #99a9cb;
   --wave-bg: transparent;
 }
-.theme-light #find {
-  --accent-art: hsl(var(--ink-hue, 232) 57% 45%);
-  --play-accent: var(--accent-art);
-  --wave-lit: var(--accent-art);
+/* 顶栏与三栏共享强调色。批量处理会隐藏找声音并保留原选择，离开时不沿用其颜色。 */
+body.theme-light.has-art-color:has(#find:not([hidden], .show-favorites)) {
+  --primary: var(--art-color);
+  --bg-rail: color-mix(in srgb, var(--primary) 4%, white);
+  --bg-inspect: var(--bg-rail);
+  --surface-2: color-mix(in srgb, var(--primary) 6%, white);
+  --active-bg: color-mix(in srgb, var(--primary) 10%, white);
+  --wave-idle: color-mix(in srgb, var(--primary) 40%, white);
+}
+.theme-light .input:focus {
+  box-shadow: 0 0 0 2px var(--active-bg);
 }
 #find {
   --panel-width: var(--right, clamp(278px, 22vw, 300px));
@@ -395,6 +401,13 @@ body:not(.theme-light) .mid-hero-hd {
 .sound-row.playing > b {
   color: var(--play-accent);
 }
+/* 进度条会叠在选中底色上，给填充区内的小字留出对比度。 */
+.theme-light .sound-row.playing > b {
+  color: color-mix(in srgb, var(--play-accent) 88%, black);
+}
+.theme-light .sound-row.selected :is(small, [data-duration]) {
+  color: color-mix(in srgb, var(--text-2) 80%, var(--text));
+}
 .sound-row.selected,
 .favorite-row.current {
   position: relative;
@@ -501,7 +514,7 @@ body:not(.theme-light) #cover {
   mask-image: linear-gradient(black 76%, transparent);
 }
 .theme-light .right-scroll:has(#cover:not([hidden])) {
-  background: linear-gradient(to bottom, hsl(var(--hue, 232) 68% 91% / 0.75), transparent 370px);
+  background: linear-gradient(to bottom, color-mix(in srgb, var(--primary) 12%, transparent), transparent 370px);
 }
 .right-hd {
   height: 40px;
@@ -607,6 +620,9 @@ body:not(.theme-light) #cover {
 @media (prefers-reduced-motion: no-preference) {
   body:not(.theme-light) .toolbar-icon:hover {
     filter: drop-shadow(0 0 4px #e6bc6f99);
+  }
+  .theme-light .topbar .tb-group > svg {
+    transition: background-color .15s;
   }
   .right-scroll,
   .col-left,

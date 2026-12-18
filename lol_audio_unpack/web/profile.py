@@ -13,6 +13,7 @@ _FLAGS = {
     "hardlink",
     "dense",
     "collapsed",
+    "adaptive_color",
     "group_type",
     "group_event",
     "separate",
