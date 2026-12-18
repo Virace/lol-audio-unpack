@@ -4,7 +4,7 @@ import re
 from functools import lru_cache
 from typing import NamedTuple
 
-from .search import search
+from .search import skill_marker
 
 
 class Hint(NamedTuple):
@@ -154,6 +154,8 @@ _DETAILS = {
 def classify(name, category, champion):
     if not champion:
         return _map(name, category)
+    if skill := skill_marker(name, champion):
+        return Hint(skill["slot"][0])
     alias = re.escape(champion)
     match = re.match(
         rf"^(?:Play|Stop)_(?:vo|sfx)_{alias}(?:_?Skin\d+|_Base)?_(.+)$",
@@ -170,9 +172,6 @@ def classify(name, category, champion):
     if body.partition("_")[0].casefold() in {"hud", "ui"}:
         return Hint("界面")
     if body.casefold().startswith(champion.casefold()):
-        for slot in "PQWER":
-            if search([{"name": name}], champion, slot, {}):
-                return Hint(slot)
         body = body[len(champion) :]
         # VO 后也可能是 AllyDeath 等动作。只有名单确认了英雄才能标成对话。
         if name.casefold().startswith("play_vo_") and (
