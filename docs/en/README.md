@@ -1,0 +1,34 @@
+# Lol Audio Unpack V4 Documentation
+
+[Back to Repository Home](../../README.en.md) · [简体中文](../README.md)
+
+This directory contains usage guides, CLI & Python API references, migration notes, benchmarks, and architecture documentation for Lol Audio Unpack V4.
+
+- **End users**: Download the standalone portable archive and run `lau-web` or `lau` directly — no Python environment required.
+- **Developers & script authors**: Running the CLI or Python API from source does not require Node.js or building the frontend. Distributable Python wheels include only the Python API.
+
+| What You Want to Do | Document |
+| --- | --- |
+| Find, preview, and export your first voice line from the terminal | [CLI Quick Start](cli-package.md) |
+| Look up all CLI flags, multi-source selection, JSON output & exit codes | [CLI Arguments, Output & Exit Codes](api/cli_api.md) |
+| Archive raw originals, export offline, and diff audio/events across patches | [Media Library, Exported Files & Versions](audio-and-output.md) |
+| Call search, decoding, and audit workflows from Python scripts | [Python API Reference](api/python_api.md) |
+| Browse, stream, favorite, export, and run batch jobs in the browser UI | [Local Audio Workbench Guide *(Chinese)*](../workbench.md) |
+| Migrate V3 commands and review V3 vs. V4 benchmark records | [From V3.11.1 to V4 *(Chinese)*](../v3-v4.md) |
+| Compare V3, V4 pure-Python, and V4 Rust `league-tools` performance | [3-Configuration Benchmark Comparison *(Chinese)*](../performance-comparison.md) |
+| Set up a source checkout, build the frontend, and package portable builds | [Development & Packaging *(Chinese)*](../development.md) |
+| Trace how a query resolves WAD/BIN/BNK/WPK data into audio bytes | [Architecture *(Chinese)*](../architecture.md) · [From "Yasuo R" to a Voice Line *(Chinese)*](../../HOW_IT_WORKS.md) |
+| Reproduce benchmarks and Python 3.15 sampling profiles | [Reproducing V4 Benchmarks *(Chinese)*](../performance.md) |
+
+## Start From What You Have
+
+| What You Know | Next Step |
+| --- | --- |
+| Champion and ability | Run `--search R` (or localized ability name) to list raw events and separate voice-over casts, SFX, and stop actions |
+| Exact raw event name | Run `--event <name>` to list playable candidate media IDs (one event often maps to multiple recordings) |
+| Audio category or media ID | Run `--media` to list container entries directly — works even when event graph data is missing |
+| An existing V4 media library | Pass `--offline` to search, preview, or re-export within archived targets without a game client |
+
+Raw event names and media IDs can change across League of Legends patches; always preview candidates to confirm a specific voice line.
+
+Maintainers can also refer to the internal project documents *(in Chinese)*: [PRODUCT.md](../../PRODUCT.md), [PROJECT_CONSTRAINTS.md](../../PROJECT_CONSTRAINTS.md), [PROJECT_DESIGN.md](../../PROJECT_DESIGN.md), and [PROJECT_STANDARD.md](../../PROJECT_STANDARD.md).

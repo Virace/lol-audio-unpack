@@ -1,8 +1,8 @@
 # Python API
 
-[文档目录](../README.md) · [准备环境](../cli-package.md) · [CLI 参数与结果](cli_api.md) · [应用架构](../architecture.md)
+[文档目录](../README.md) · [开发环境](../development.md) · [CLI 参数与结果](cli_api.md) · [应用架构](../architecture.md) · [English](../en/api/python_api.md)
 
-V4 当前的 Python 调用入口是 [`lol_audio_unpack.app`](../../lol_audio_unpack/app/__init__.py) 导出的 `Request` 和 `run`。CLI 也走这条路径。下面按开发版源码说明用法，跨版本兼容范围尚未确定。集成时请记录主仓和两个开发库实际使用的修订。
+V4 当前的 Python 调用入口是 [`lol_audio_unpack.app`](../../lol_audio_unpack/app/__init__.py) 导出的 `Request` 和 `run`，CLI 也走同一条执行路径。下面按当前 V4 源码说明用法（跨大版本的长期 API 兼容策略待正式固定，集成时建议锁定主仓与两个配套库的修订号）。
 
 ## 从技能名查到首块 PCM
 
@@ -64,10 +64,10 @@ print(probe["pcm"])
 | 查名单或皮肤 | `champions=""` 列全部，`champions="亚索"` 搜名单，`champion="Yasuo", skins=True` 查皮肤 |
 | 查名称或候选 | `search="大招"`、`events="YasuoR"`、`event=完整原名`、`media=True` 四选一。`events=""` 列出全部事件名，`None` 表示未选此模式 |
 | 限定范围 | `category="Yasuo_Base_VO"`、`ownership=True`、`all_skins=True`、`lobby=True` 按需要使用 |
-| 指定位置 | `select_ids=[媒体编号]`，有歧义时加 `source=位置记录["source"]` |
-| 交付一条 | `pcm=True` 探测，`play=True` 播放，`wem=Path(...)` 或 `wav=Path(...)` 保存。`sample_format="pcm16"` 为默认值 |
+| 指定单条 | `select_ids=[媒体编号]`，同 ID 多来源时加 `source=位置记录["source"]` |
+| 播放或保存单条 | `pcm=True` 探测，`play=True` 播放，`wem=Path(...)` 或 `wav=Path(...)` 保存；`sample_format="pcm16"` 为默认值 |
 | 批量选择 | `target=["Yasuo:0", "Kayle:*", "map:11"]`，或使用 `all_champions=True`、`all_maps=True` |
-| 写独立文件 | `export=Path("clips"), format="both", group_type=True`。Python 直接传目录，CLI 无目录的 `--export` 由命令行入口补全 |
+| 批量导出文件 | `export=Path("clips"), format="both", group_type=True`。Python 需显式传导出目录 `Path`（CLI 省略目录时的默认路径由命令行入口补全） |
 | 审计、入库或核对 | `audit=True`、`collect=Path("Library")` 或 `compare=旧版目录`。入库和核对支持 `jobs` 及 `snapshot` |
 | 控制明细 | `summary=True` 用于媒体目录或批量任务，`changes_only=True` 用于核对，两者互斥 |
 

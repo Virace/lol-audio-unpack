@@ -37,7 +37,7 @@ Python 脚本 ─────────────┴─ Request → prepare 
 | 资源查找 | [`query.py`](../lol_audio_unpack/lookup/query.py) · [`resources.py`](../lol_audio_unpack/lookup/resources.py) | 限定资源包，得到候选位置和延迟读取方法，核对来源身份 |
 | 格式与解码 | `league-tools` · `pyvgmstream` | 前者读取游戏格式与 Wwise 对象关系，后者把选中原件解码为 PCM |
 | 保存和核对 | [`automatic.py`](../lol_audio_unpack/app/automatic.py) · [`collection.py`](../lol_audio_unpack/app/collection.py) · [`comparison.py`](../lol_audio_unpack/app/comparison.py) · [`library.py`](../lol_audio_unpack/app/library.py) | 分别管理增量记录、`--collect` 保存的版本、版本核对、共享原件及版本目录 |
-| 独立交付 | [`delivery.py`](../lol_audio_unpack/app/delivery.py) · [`layout.py`](../lol_audio_unpack/app/layout.py) · [`export.py`](../lol_audio_unpack/app/export.py) | 单条解码和播放、目标文件名、批量输出和复用 |
+| 播放与导出 | [`delivery.py`](../lol_audio_unpack/app/delivery.py) · [`layout.py`](../lol_audio_unpack/app/layout.py) · [`export.py`](../lol_audio_unpack/app/export.py) | 单条解码和播放、导出目录与文件名规则、批量写出和已有成品核对复用 |
 
 [Python 调用](api/python_api.md)直接从应用层进入。`prepare` 复制请求后补全默认选择，`run` 组织执行，`execute` 为单个目标管理打开的资源。下层查找逻辑无需解析命令行，也不负责决定输出到哪个目录。
 
@@ -64,7 +64,7 @@ Python 脚本 ─────────────┴─ Request → prepare 
             └─ 声音对象 917033320 → 媒体 1773897622
 ~~~
 
-这些数字各有用途。查声明用事件名，指定声音用最右边的媒体 ID。三个候选是可达的声音，不能由此判断哪次施放会选哪一条。
+这些数字各有用途：查声明用原始事件名，选具体音频用最右侧的媒体 ID。三个候选都是该事件关联的音频，实际对局最终播放哪一条还取决于游戏内状态或随机规则。
 
 - 混合动作保留完整的 `resolution`，另用 `play_resolution` 给出播放分支。已支持的同库 `PlayEvent` 会继续追踪，纯停止动作不产生播放候选。
 - 同一请求内可以复用已解析的事件库。只有显式引用提供依据时才扩展查找。独立声明的事件库和音频库还要核对 Sound 引用与媒体目录，避免把新旧变体按同号错配。
@@ -98,8 +98,8 @@ WPK 自带文件目录。带内嵌媒体的 BNK 用 DIDX 记录位置，DATA 存
 
 | 写入路径 | 怎样再次找到这条声音 |
 | --- | --- |
-| 增量保存 | 原件写入后，自动版本的 `media.sqlite3` 登记目标、位置和该位置的事件关系 |
-| `--collect` 保存的版本 | 版本的 `targets.json` 记录范围，每个目标先写 `selection.json`，保存原件后写入 `collection.json` |
-| 离线读取 | 用版本和目标还原清单，按保存的关系筛选位置。取用原件时核对长度和摘要 |
+| 日常增量保存（`auto-*`） | 原件写入后，自动版本目录的 `media.sqlite3` 登记目标、来源位置和对应的事件关系 |
+| `--collect` 保存的版本 | 版本目录的 `targets.json` 记录范围，每个目标先写 `selection.json`，原件全部落盘后写入 `collection.json` |
+| 离线读取（`--offline` / 工作台媒体库） | 按版本和目标还原清单，根据已保存的关系筛选条目；读取原件时核对长度与 SHA-256 摘要 |
 
 [清单](../lol_audio_unpack/app/manifest.py)只记录选中的位置。任务中断后可以重跑，已保存的英雄和地图仍可单独读取。游戏更新后，用 [`--compare` 查看变化](audio-and-output.md#核对更新和恢复任务)。

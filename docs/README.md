@@ -1,5 +1,7 @@
 # Lol Audio Unpack V4 文档
 
+[返回项目主页](../README.md) · [English](en/README.md)
+
 这里整理了 V4 的使用指南、迁移对照、性能数据、架构说明与开发环境配置。普通用户可直接下载免安装便携包运行 `lau-web` 或 `lau`；从源码仅使用 CLI 或 Python API 时无需构建前端，第三方 Python 安装包仅包含 Python API。
 
 | 想做什么 | 文档 |

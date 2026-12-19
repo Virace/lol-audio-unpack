@@ -1,8 +1,8 @@
 # 复测 V4 性能
 
-[文档目录](README.md) · [V3 和 V4 的实测](v3-v4.md) · [基准脚本](../tools/performance/)
+[文档目录](README.md) · [V3 和 V4 的实测](v3-v4.md) · [开发环境与构建](development.md) · [基准脚本](../tools/performance/)
 
-按[准备环境](cli-package.md)安装源码和两个配套库。以下命令从仓库根目录运行，使用 Windows x64、标准 CPython 3.15 和本地国服客户端，语言为 `zh_CN`。每组需要空的新路径。程序会保留原件、导出、配置和逐轮记录，**不要指向工作中的媒体库或个人导出目录**。分组串行运行，勿同时构建、迁移或运行另一组基准。记录操作系统、CPU、输入和输出卷、客户端构建及三个项目的修订和未提交改动。
+按[开发环境与构建](development.md)安装源码和两个配套库。以下命令从仓库根目录运行，使用 Windows x64、标准 CPython 3.15 和本地国服客户端，语言为 `zh_CN`。每组需要空的新路径。程序会保留原件、导出、配置和逐轮记录，**不要指向工作中的媒体库或个人导出目录**。分组串行运行，勿同时构建、迁移或运行另一组基准。记录操作系统、CPU、输入和输出卷、客户端构建及三个项目的修订和未提交改动。
 
 固定 PCM 摘要来自 Windows x64。曾在 Windows 与 WSL 的同一条亚索 WEM 上得到不同的 PCM16 采样值。换平台遇到摘要不符时，先独立核对原件、解码器构建和逐帧差异，未查清前不能将两侧视作等价输出。
 
@@ -20,13 +20,13 @@ uv run --locked python -B "$bench/analyze.py" "$run/workbench"
 
 ## 任务与计时范围
 
-- `run.py` 默认跑 `--tasks export library`。每个版本先预热一轮，正式轮轮换起始版本，所有轮都用新目录。普通 CLI 墙钟从启动独立 Python 进程前测到其退出。未清系统缓存，空输出目录不代表冷磁盘。
-- `export` 从客户端导出 Annie、Zilean、Rammus、Trundle 全皮肤各类游戏内 WEM，再从**该轮已取得的原件**离线输出 Annie 的 PCM16 WAV。V4 会同时保留自动库。按英雄、媒体 ID、完整内容和重复次数比较，WAV 另比声道、采样率、位宽、帧数和全部 PCM。对已归档的两个 16.24 构建额外核对固定摘要。换客户端后要重新核实样本，不能把本轮自洽当作独立预期。
-- `library` 依次首次建固定库、同版重跑、与本次基线核对。检查新写、复用、不可用、内容和事件，不用成功退出码替代文件核验。V4 允许有明确诊断的部分完成，媒体不得缺失。
-- `--tasks web` 单独测工作台批量保存和导出，各测首次和同目录再次执行。计时包括工作台绑定来源和执行请求，排除进程启动、HTTP 和浏览器。工作台按内容合并与 CLI 普通导出的数量可能不同。
-- `--tasks web-wav web-large` 从客户端分别取安妮、亚索全部游戏内位置，以 PCM16 批量导出并合并相同成品，再次向同一目录导出。可只选一项或与 `web` 同组运行。与服务使用相同的批量执行入口，含实际解码进程的创建与收回。检查自动库原件、实际成品和每条明细，展开合并的引用。安妮的完整 PCM 多重集合与 CLI 和 V3 共用历史摘要。亚索按媒体 ID 核对文件头、全部 PCM 和整份文件，与 `large-wav` 共用完整摘要。四轮含预热的单版本亚索测试需留出约 5 GB。
-- `--tasks large-wav` 对亚索全皮肤先从客户端输出 PCM16 WAV，再从同轮已取得的自动库离线输出到新目录。逐项核实来源、原件、音频参数、完整 PCM 与文件，单列在线和离线两项。16.24.8476386 的 2,510 份 WAV 每份输出目录合计约 896 MB，包含预热的四轮单版本需要约 10 GB。此组用于验证大批量解码的收益与启动代价。
-- `interactive.py` 另测 CLI 启动、亚索原皮目录、参数探测、搜索、在线和离线试听、跳转、保留一条原件和本地库检索。使用媒体 `1578307795`。每轮使用独立进程、配置和库。应用内部若干时间从共同起点累计，不能相加。试听首块指交给服务端写回调的 PCM，不含设备出声。
+- `run.py` 默认跑 `--tasks export library`。每个版本先预热一轮，正式轮轮换起始版本，所有轮都用新目录。普通 CLI 墙钟从启动独立 Python 进程前测到其退出。测试期间不清空系统文件缓存，使用新输出目录不等同于冷盘测试。
+- `export` 从客户端导出 Annie、Zilean、Rammus、Trundle 全皮肤各类游戏内 WEM，再从**该轮已取得的原件**离线输出 Annie 的 PCM16 WAV。V4 会同时保留增量媒体库记录。按英雄、媒体 ID、完整内容和重复次数比较，WAV 另比声道、采样率、位宽、帧数和全部 PCM。对已归档的两个 16.24 构建额外核对固定摘要；更换客户端版本后需重新核实基线样本。
+- `library` 依次执行首次 `--collect` 建库、同版重跑与本次基线核对。检查新写、复用、不可用、内容和事件，不单凭成功退出码代替文件校验。V4 允许有明确诊断的部分完成，但媒体文件不得缺失。
+- `--tasks web` 单独测工作台批量保存和导出，各测首次和同目录再次执行。计时包括工作台绑定来源和执行请求，排除进程启动、HTTP 和浏览器。工作台按内容合并重复项，最终文件数与 CLI 普通导出可能不同。
+- `--tasks web-wav web-large` 从客户端分别取安妮、亚索全部游戏内音频条目，以 PCM16 批量导出并合并相同内容，再向同一目录重复导出。可只选一项或与 `web` 同组运行。与服务使用相同的批量执行入口，含实际解码进程的创建与收回。检查增量库原件、实际导出文件和每条明细，展开合并引用逐条核验。安妮的完整 PCM 集合及重复次数与 CLI 和 V3 共用历史摘要；亚索按媒体 ID 核对文件头、全部 PCM 和整份文件，与 `large-wav` 共用完整摘要。四轮含预热的单版本亚索测试需预留约 5 GB 空间。
+- `--tasks large-wav` 对亚索全皮肤先从客户端直出 PCM16 WAV，再从同轮已取得的本地媒体库离线导出到新目录。逐项核实来源、原件、音频参数、完整 PCM 与文件，分别记录客户端直出与离线库导出两项耗时。16.24.8476386 的 2,510 份 WAV 每份输出目录合计约 896 MB，包含预热的四轮单版本需要约 10 GB。此组用于验证大批量多进程解码的收益与启动开销。
+- `interactive.py` 另测 CLI 启动、亚索原皮目录、参数探测、搜索、客户端直连与离线库试听、跳转、保存单条原件和本地库检索，样本使用媒体 `1578307795`。每轮使用独立进程、配置和库。应用内部若干计时从同一执行起点累计，不能直接相加。试听首块指交给服务端写回调的 PCM 数据，不含声卡实际出声延迟。
 - `loopback.py` 需要工作台已有构建产物。每轮从新配置启动独立工作台进程，使用 127.0.0.1 的自动端口。依次取首页、目录、试听标识、首个 4,096 帧 PCM16、整条 WAV 和跳转区间，释放标识后复查目录，重新登记并再次试听同一条，核对完整 WAV 一致，最后关闭本轮私有进程。分别计单次 HTTP 请求与启动至首块的累计时间。仅请求首页 HTML，不运行浏览器或声卡。
 - `environment.json` 记录各版本实际代码来源和加载的扩展，`runs.jsonl` 记录各轮耗时及结果，`verified.json` 只在全组核验通过后生成。用 `analyze.py` 生成一次 `analysis.json`。中位数、最小值、最大值、绝对中位差（MAD）不含轮号 0。两列中位数之差与逐轮配对差的中位数分开记录。正的节省量表示右侧版本更快。对照应先核对工作量，再看差值能否跨轮复现和占整次耗时多少。不同组的最快轮不能拼成一次流程。
 
@@ -52,9 +52,9 @@ uv run --locked python -B "$bench/full.py" "$client\Game" "$run/full" export
 
 `full.py` 用 `--all-champions --all-maps --summary --progress`，固定库摘要作业数为 1。可在另一新目录加 `--target map:22` 单测压力场景，或用 `--source`、`--package` 指定 V4 源码和独立依赖。首次后可在同一目录分别补跑一次 `repeat`、`compare` 和 `export`。每次保留命令、源码摘要、CLI 原始结果和逐目标进度。
 
-`whole.py` 从本次完整 V4 清单取精确英雄和地图名单，用 V3 `update extract` 保留默认事件处理，禁用大厅，包含全部游戏内类型。运行后逐份回读两侧的原件，按目标、ID、长度和 SHA-256 比较多重集合。V3 的可见目录与 V4 的固定库用途不同。位置、独立内容、可播放的不同台词不能互换。
+`whole.py` 从本次完整 V4 清单取精确英雄和地图名单，用 V3 `update extract` 保留默认事件处理，禁用大厅，包含全部游戏内类型。运行后逐份回读两侧的原件，按目标、ID、长度、SHA-256 及各自出现次数逐项比对。V3 的导出目录与 V4 的 `--collect` 媒体库用途不同，音频引用条目数、去重后的原件数与实际不同台词数需要分开统计。
 
-需要对照拿到整套可见文件的用时再跑 `export`。它从客户端另建自动库并导出 WEM，固定库仅供计时后核验。在 16.24 上这一步还需要约 17 GB 以上空间。脚本按目标比对位置、原件及可见 WEM，包含同号位置的来源后缀。复核中断时，保留全部输出，改用 `verify-export` 单独核验。
+需要对照拿到整套独立 WEM 文件的用时再跑 `export`。它从客户端另建增量库并导出全部 WEM，先前建立的 `--collect` 库仅供计时结束后做交叉核验。在 16.24 上这一步还需要约 17 GB 以上空间。脚本按目标比对音频条目、原件及导出的 WEM 文件（包含同 ID 多来源后缀）。若复核中途打断，保留全部输出目录，改用 `verify-export` 单独完成校验。
 
 两组以上整库测试在相同输入、选择和步骤下完成后，趁原件与清单仍在原位，运行以下命令。各输入目录的末级名称必须不同。
 
@@ -62,11 +62,32 @@ uv run --locked python -B "$bench/full.py" "$client\Game" "$run/full" export
 uv run --locked python -B "$bench/compare_full.py" "$run/checked" "$run/full" "$run/full-other"
 ~~~
 
-脚本核实每个固定库清单的完整摘要、实际执行顺序、每个目标的工作量与状态、整份 CLI 答复和导出核验结果，生成 `comparison.json` 和逐目标的 `targets.csv`。比较答复时只去掉两级计时，将每轮的库与导出路径转换为相对路径，保留来源、目标顺序、事件和全部诊断。插桩组标有 `instrumented`，只用于定位耗时。一次整库的总时长是单次观测，不能用其中 179 个目标当作 179 次独立试验。
+脚本核实每份版本库清单的完整摘要、实际执行顺序、每个目标的工作量与状态、整份 CLI 输出和导出核验结果，生成 `comparison.json` 和逐目标的 `targets.csv`。比较 CLI 输出时仅剔除两级计时字段，并将每轮的库路径与导出路径转为相对路径，保留来源、目标顺序、事件和全部诊断。插桩组标有 `instrumented`，仅用于定位阶段耗时。一次整库运行的总时长只代表单轮结果，不能把其中的 179 个目标拆开视作 179 轮独立重复测试。
+
+## 对比 league-tools 性能
+
+上文流程覆盖完整写库、导出、离线转码和工作台，下面的脚本则专门测量应用层的只读解析路径。
+
+从同级源码安装 `league-tools 2.1.0` 默认使用纯 Python 实现；Windows x64 加速包则包含 Rust 编译的 `_native.pyd`。若要对比两种后端及旧版本，请先在同级 `../league-tools/dist` 目录准备好对应的 wheel。以下 PowerShell 示例在主仓根目录运行，为每个 wheel 安装到独立空目录，同时复用当前环境的解码器与其他依赖：
+
+~~~powershell
+$client = 'D:\Games\League of Legends'
+$packages = foreach ($tag in '2.0.1-py3-none-any', '2.1.0-py3-none-any', '2.1.0-cp310-abi3-win_amd64') {
+    $target = ".temp/league-tools-bench/$tag"
+    uv pip install --no-deps --target $target "../league-tools/dist/league_tools-$tag.whl"
+    if ($LASTEXITCODE) { throw "安装失败 $tag" }
+    $target
+}
+uv run --locked python -B tools/benchmark_league_tools.py $client @packages --rounds 3 --full
+~~~
+
+[benchmark_league_tools.py](../tools/benchmark_league_tools.py) 默认使用 `--locale zh_CN`，测试亚索原皮事件 `Play_vo_Yasuo_YasuoR_cast3D` 与媒体 `1578307795`（去掉 `--full` 可只测该事件的首块 PCM 与工作台目录加载）。每个包先预热一轮，随后轮换执行顺序，每轮均为独立进程。输出 JSON 中的 `packages` 记录实际加载的后端、WAD 读取字节数及各项中位数，`rounds` 按包下标记录每轮毫秒数。首次请求从应用模块导入完成后起算，重复请求取后续 11 次的中位数；工作台项目仅测服务端生成含事件目录及重复访问的耗时，不含浏览器与网络。
+
+加上 `--full` 会额外测试全英雄和地图的只读审计：预热时比对全部音频条目与事件关联，每轮核对响应和诊断，耗时与 WAD 读取字节数单独列出，未能解析的事件汇总在 `results.totals` 中（不读取全部音频正文，不写入媒体库，计时不含结果摘要校验）。
 
 ## 依赖对照和改动前后对照
 
-先按[三个 wheel 的安装方式](cli-package.md#对比-league-tools-性能)准备 `$packages`。也可用 `uv pip install --no-index --find-links ../league-tools/dist --no-deps --target "$run/auto" 'league-tools==2.1.0'` 单独验证兼容 wheel 的自动选择。查看实际导入的 `native` 路径。只读全库审计仍用 `tools/benchmark_league_tools.py --full`。
+先按上方 [对比 league-tools 性能](#对比-league-tools-性能) 中的方式准备好 `$packages`。也可用 `uv pip install --no-index --find-links ../league-tools/dist --no-deps --target "$run/auto" 'league-tools==2.1.0'` 单独验证兼容 wheel 的自动选择，查看实际导入的 `native` 路径。只读全库审计仍使用 `tools/benchmark_league_tools.py --full`。
 
 ~~~powershell
 uv run --locked python -B "$bench/run.py" $client "$run/deps" --rounds 6 --packages @packages

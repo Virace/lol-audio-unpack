@@ -1,6 +1,6 @@
 # CLI 参数、返回值和退出码
 
-[文档目录](../README.md) · [安装与第一条语音](../cli-package.md) · [Python API](python_api.md)
+[文档目录](../README.md) · [安装与第一条语音](../cli-package.md) · [Python API](python_api.md) · [English](../en/api/cli_api.md)
 
 ~~~text
 lau 客户端目录 英雄 [范围] 查询方式 [选择] [操作]
@@ -15,7 +15,7 @@ lau 库或版本或目标目录 [英雄 | --map 编号] --offline [查询方式]
 
 | 参数 | 作用和限制 |
 | --- | --- |
-| `英雄` | 内部名、编号或本地资料中的精确名称，如 `Yasuo`、`157` 或 `亚索`。经典英雄用独立编号或内部名，如 `Jade_Wukong` |
+| `英雄` | 英雄内部名、数字编号，或不含空格与标点的本地名称（如 `Yasuo`、`157`、`亚索`；带空格或符号的英文名如 `Miss Fortune` 请先用 `--champions` 查内部名）。经典模式英雄用独立编号或内部名，如 `Jade_Wukong` |
 | `--map N` | 地图编号，`0` 为 Common。与英雄和皮肤互斥 |
 | `--locale zh_CN` | 音频语言。只有一个语言包时自动选择，多个时显式指定。资料包可回退到 `default`，不会因此换音频语言 |
 | `--skin N`、`--all-skins` | 传 `--skins` 结果里的 `skin` 序号，默认 0。媒体查询可重复指定或选全部皮肤与炫彩 |
@@ -58,22 +58,22 @@ if ($source -cin $locations.source) {
 }
 ~~~
 
-只浏览时，同号多来源可能使结果为 `partial`。选一条时请复制当前结果里的 `source`，不要按位置顺序猜。即使限定来源仍不唯一，也会拒绝单选。大厅 OGG 按英雄编号归组，选具体录音同样要看来源。
+仅浏览列表时，若存在同 ID 多来源，返回状态可能为 `partial`。单条播放或导出时请复制 `locations` 中的完整 `source` 路径传入 `--source`；若指定后仍无法唯一定位，命令会报错提示。大厅 OGG 按英雄编号归组，选择具体语音或音效同样需要传入 `--source`。
 
-## 单条和批量交付
+## 播放与导出
 
 | 参数 | 用法 |
 | --- | --- |
-| `--select ID`、`--source 来源` | 单条交付需要一个 ID。`--source` 仅配一个 ID。单对象的导出、入库和版本核对可重复选 ID，省略则处理范围内所有位置 |
-| `--wem 路径` | 原样保存 WEM。大厅原件仍用这个参数，路径须以 `.ogg` 结尾 |
-| `--pcm` | 解码首块，至多 4,096 帧。JSON 给出参数和帧数，不输出 PCM 字节 |
-| `--play`、`--wav 路径` | 默认设备同步播放、写完整 WAV，可同时使用。Linux 播放需要 `aplay`，macOS 使用 `afplay`。原件与 WAV 要给不同路径 |
-| `--sample-format` 或 `--wav-format` | 传 `pcm16`（默认）、`pcm24`、`pcm32`、`float` 或 `auto`（沿用解码器格式）。忽略循环，保留采样率 |
-| `--export [目录]` | 独立批量导出。省略目录时使用默认 `exports` 和描述性命名，指定目录时按编号命名。不能与单条交付、入库、审计或核对同时用 |
-| `--format wem`、`wav`、`both` | 仅配 `--export`。默认原件（含大厅 OGG）、只导 WAV、两者都导 |
-| `--group-type`、`--group-event` | 独立导出按类型、事件分目录。同时用时先类型后事件。多事件分别写出，缺关系归入“未关联事件” |
-| `--filename 名称` | 单对象独立导出一个位置时指定文件名，自动补格式后缀，不能含目录 |
-| `--hardlink` | 仅独立导出原件时可选，要求同卷。原地改写硬链接也会改动库内原件，计划编辑时请保持默认复制 |
+| `--select ID`、`--source 来源` | 单条播放或保存需要指定一个 ID（`--source` 仅在单选一个 ID 时使用）。单对象的批量导出、入库和版本核对可重复传多个 `--select`，省略则处理范围内全部音频 |
+| `--wem 路径` | 原样保存单条 WEM（大厅原件同样用此参数，保存路径须以 `.ogg` 结尾） |
+| `--pcm` | 解码首块（至多 4,096 帧）验证可读性，在 JSON 中返回采样参数和帧数，不输出 PCM 原始字节 |
+| `--play`、`--wav 路径` | 用系统默认设备同步播放、写出完整 WAV，两者可同时使用。Linux 播放需 `aplay`，macOS 调用 `afplay`。同时保存原件与 WAV 时请提供不同路径 |
+| `--sample-format` 或 `--wav-format` | 传 `pcm16`（默认）、`pcm24`、`pcm32`、`float` 或 `auto`（保持解码器原生格式）；忽略内嵌循环标记，保留原始采样率 |
+| `--export [目录]` | 批量导出独立文件。省略目录时导出到默认 `exports/` 并使用描述性命名；指定目录时按媒体编号命名。不能与单条播放/保存、入库、审计或版本核对同时使用 |
+| `--format wem`、`wav`、`both` | 仅搭配 `--export` 使用：默认导出原件（含大厅 OGG）、只导 WAV，或两者同时导出 |
+| `--group-type`、`--group-event` | 批量导出时按音频类型、事件名分子目录（同时指定时先分类型再分事件）。一条音频关联多个事件会分别写出，无事件关联的归入“未关联事件” |
+| `--filename 名称` | 单对象仅导出一条音频时自定义文件名（自动补齐格式后缀，不能包含目录分隔符） |
+| `--hardlink` | 仅批量导出原件时可选，要求导出目录与媒体库位于同一磁盘分区。原地修改硬链接文件会一并改动媒体库原件，后续需要编辑文件时请保持默认复制 |
 
 从游戏导出和播放会增量保存原件。路径、覆盖和备份规则见[媒体库说明](../audio-and-output.md)。命令行批量导出 `wav` 或 `both` 时，大目标可自动启用[独立解码进程](../architecture.md#保存和复用)。`--jobs` 不控制转码。
 
@@ -91,7 +91,7 @@ uv run --locked lau $client --locale zh_CN --all-champions --all-maps --media --
 | `--audit` | 检查事件、播放关系和音频目录，不能限定单个事件或 ID。不逐条解码 |
 | `--collect 库根` | 保存固定范围的原件和关系，返回 `version_dir` 和每个已完成目标的 `collection` |
 | `--compare 旧版目录` | 用相同选择对比新旧版本的音频和事件。`--changes-only` 只列变化及未核实项，不能与 `--summary` 合用 |
-| `--offline` | 第一个路径改传已保存的库、版本或目标目录。可配单条交付或独立导出，无需客户端 |
+| `--offline` | 第一个路径改传已保存的库、版本或目标目录。可配单条播放/保存或批量导出，无需客户端 |
 | `--snapshot 名称` | 在库根新增或指定同范围快照，适用于入库、离线和核对 |
 | `--jobs N` | 只控制 `--collect` 和 `--compare` 的来源摘要作业数，1 至 8，默认 1。独立文件的读写由[批量处理](../architecture.md#保存和复用)另行调度 |
 | `--summary` | 本地媒体目录或批量任务仅保留统计、状态和错误，省略明细 |
@@ -111,14 +111,14 @@ uv run --locked lau $client --locale zh_CN --all-champions --all-maps --media --
 | 3 | `partial` | 核对多来源、缺少的媒体、关系和已交付文件，保留可用结果 |
 | 130 | `cancelled` | 检查已完成的目标和剩余数量 |
 
-单个目标先看 `request`、`versions`、`locale`，再看查询或交付结果。多目标先看 `totals.statuses` 和 `totals.unstarted`，再查 `targets[]`。每个对象单独报告状态。
+单个目标先看 `request`、`versions`、`locale`，再看查询或导出结果。多目标先看 `totals.statuses` 和 `totals.unstarted`，再查 `targets[]`。每个对象单独报告状态。
 
-- `positions` 统计媒体位置，`multiple_sources` 统计多来源 ID。位置数可能大于 ID 数。
-- `batch.completed`、`written`、`reused`、`unavailable` 分别记录完成、新写、复用和不可用数量。导出按输出文件计，入库按位置处理，`written_bytes` 只计新增音频。
-- `unresolved` 表示查询仍有缺口。审计和入库还会报告 `relations`、`relation_issues` 和 `missing_media`。独立导出逐项失败看 `export_errors`。
-- `query_wad_bytes` 和 `wad_bytes` 为查询阶段和请求结束时累计向 WAD 请求的字节数。`query_ms`、`pcm.ready_ms` 和 `total_ms` 都从应用开始执行计时，不能相加。多目标的单项目时长看 `targets[].ms`。
+- `positions` 统计音频引用条目数，`multiple_sources` 统计出现在多个容器来源中的媒体 ID 数（因此 `positions` 可能大于唯一 ID 数）。
+- `batch.completed`、`written`、`reused`、`unavailable` 分别记录完成、新写、复用和不可用数量。导出按输出文件计，入库按引用条目计，`written_bytes` 只计新写入的音频字节。
+- `unresolved` 表示查询仍有未决缺口。审计和入库还会报告 `relations`、`relation_issues` 和 `missing_media`；批量导出逐项失败见 `export_errors`。
+- `query_wad_bytes` 和 `wad_bytes` 为查询阶段和请求结束时累计向 WAD 请求的字节数。`query_ms`、`pcm.ready_ms` 和 `total_ms` 都从应用开始执行时起算，不能直接相加；多目标的单项目耗时见 `targets[].ms`。
 
-### 实例，为什么审计返回 3
+### 实例：为什么审计返回 3
 
 上面的三目标审计在国服 16.24.8476386、`zh_CN` 返回了以下结果。三个目标都执行完毕，`totals.unstarted` 为 0。
 

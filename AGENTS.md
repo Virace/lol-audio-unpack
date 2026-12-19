@@ -32,7 +32,8 @@ python "$HOME/.agents/scripts/resolve_project_document_root.py" --project (Get-L
 
 - 写代码前沿真实入口确认请求、来源、选择、输出和失败语义。新增或修改代码时执行[质量门禁](PROJECT_STANDARD.md#代码质量门禁)，检查现有模块能否承担新职责，避免并行实现同一规则。不要把中间资源处理推给用户。
 - Python 改动运行 `uv run --locked python -B tools/quality.py --python-only`，只改前端运行 `npm --prefix frontend run check`。跨端改动或发布前运行 `uv run --locked python -B tools/quality.py`，发布前按[验证要求](PROJECT_STANDARD.md#验证)完成真实数据和入口复核。记录实际运行的检查、未通过项和证据边界。
-- 同一次改动同步维护受影响的 README、PROJECT_CONSTRAINTS、PROJECT_DESIGN、PROJECT_STANDARD 和 [V4 文档](docs/README.md)，核对新旧路径、CLI 示例与 Python 调用的实际行为。产品目标变化再更新 PRODUCT。打包与正式发布时按成品实测刷新 README 的安装与性能说明。
+- 同一次改动同步维护受影响的 README（含 [README.en.md](README.en.md)）、PROJECT_CONSTRAINTS、PROJECT_DESIGN、PROJECT_STANDARD 和 [V4 文档](docs/README.md)（含 [docs/en/](docs/en/README.md) 中对应的英文指南），核对新旧路径、CLI 示例与 Python 调用的实际行为。产品目标变化再更新 PRODUCT。打包与正式发布时按成品实测刷新中英 README 的安装与性能说明。
 - 优先减少无用工作，保持原始身份、可解释来源、完整内容与用户选择。每项优化同时检查结果和成本。
 - 项目可以独立从本地来源工作。工作台沿用维护者确认的紧凑三栏、清爽与海克斯双主题。修改 [frontend](frontend) 或共用搜索词表后在仓库根目录运行 `npm --prefix frontend run build`，Python 仅从 `lol_audio_unpack/web/dist` 提供页面资源。两套主题共用组件、交互和数据（React、React Aria 与 Motion），操作图标使用本地 SVG，不依赖外部图标字体或整套样式组件库。命令行与工作台共用应用层和查找规则。外部存量文件兼容和原生实现留待单独决定。
 - 调研或讨论不授权写代码。没有实际入口时不编造安装、运行、测试或发布说明。仓库文档保持简明，外部资料记录取舍与证据。
+- 中英文 README 和面向用户的指南用日常说法写清怎么操作、能得到什么。少用项目内部术语，必须用时，先用读者熟悉的话解释含义，再引入术语。只保留影响操作或结果的提醒，省去反复限定和防御性说明。技术分析和设计文档按专业读者的需要展开。

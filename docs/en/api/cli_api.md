@@ -1,0 +1,133 @@
+# CLI Arguments, JSON Output, and Exit Codes
+
+[Documentation Index](../README.md) · [CLI Quick Start](../cli-package.md) · [Python API](python_api.md) · [简体中文](../../api/cli_api.md)
+
+~~~text
+lau <client_dir> <champion> [scope] <query_mode> [selection] [action]
+lau <client_dir> --map <id> [scope] <query_mode> [selection] [action]
+lau <client_dir> <batch_targets> [action]
+lau <library_or_version_or_target_dir> [<champion> | --map <id>] --offline [query_mode] [selection] [export]
+~~~
+
+Examples below use PowerShell with the standalone portable executable `.\lau.exe` (`./lau` on Linux / macOS; replace with `uv run --locked lau` when running from source). Set `$client` to your League of Legends root directory (or its `Game` subfolder, or `League of Legends.app` on macOS — `lau` validates the layout and resolves the client root automatically). Offline paths are interpreted directly as a V4 library root, version directory, or single-target directory. Run `lau --help` to view built-in flag descriptions.
+
+## Scope Selection
+
+| Argument | Behavior & Constraints |
+| --- | --- |
+| `<champion>` | Internal alias, numeric champion ID, or single-token localized name without spaces or punctuation (e.g., `Yasuo`, `157`, `亚索`; for names containing spaces or punctuation such as `Miss Fortune` or `Kog'Maw`, look up the internal alias via `--champions` first). Classic mode champions use their dedicated ID or internal alias (e.g., `Jade_Wukong`) |
+| `--map N` | Map ID (`0` represents `Common`). Mutually exclusive with champion and skin arguments |
+| `--locale <code>` | Audio locale (e.g., `en_US`, `ko_KR`, `zh_CN`). Auto-selected when only one audio language pack is installed; required when multiple locales exist. Text metadata may fall back to `default` without changing the selected audio locale |
+| `--skin N`, `--all-skins` | Skin number from `--skins` output (defaults to `0`). Media queries (`--media`) accept repeated `--skin` flags or `--all-skins` (includes chromas) |
+| `--ownership` | Inspect container sharing across all skins of a champion. `declared_by` lists full skin IDs referencing each container, while `owner` indicates deduplicated ownership without expanding your output scope |
+| `--category <name>` | Restrict to a raw BIN category name returned in `categories` (e.g., `Yasuo_Base_VO`) |
+| `--lobby` | Include champion select pick/ban voice lines and SFX in champion media queries. Combine with `--category Lobby` to query lobby audio exclusively |
+
+## Query Modes (Mutually Exclusive)
+
+| Flag | Returned Data |
+| --- | --- |
+| `--champions [keyword]` | Search the local champion roster (omit `keyword` to list all available champions). Cannot be combined with a positional `<champion>` |
+| `--skins` | List skins, chromas, and parent skin relationships for the specified champion |
+| `--search <ability>` | Match raw event names by ability slot (`Q`, `W`, `E`, `R`, `P`, `passive`, `大招`) or localized ability name. Returns `search` and `events` |
+| `--events [substring]` | Case-insensitive substring filter over raw event names (omit `substring` to list every declared event) |
+| `--event <exact_name>` | Exact raw event lookup; traverses Wwise play actions to return playable `candidates`. Disambiguate duplicate event names across banks with `--category` |
+| `--media` | List declared audio tracks directly without requiring event graph traversal |
+
+`--events` and `--search` list event declarations only. For `--search`, inspect `search.status` (`matched`, `unknown` keyword, or `no_match` when the ability is recognized but no events match) and `events[].evidence`. Use `--event` or `--media` to resolve actual audio files.
+
+~~~powershell
+$client = 'C:\Riot Games\League of Legends'
+.\lau.exe $client Yasuo --locale en_US --events YasuoR
+.\lau.exe $client Kayle --locale en_US --skin 67 --ownership --media
+.\lau.exe $client Yasuo --locale en_US --lobby --category Lobby
+~~~
+
+## Multi-Source Media
+
+`candidates[].id` is the Wwise media ID, and `locations` lists every container occurrence within the requested scope. For instance, on patch `16.24`, Map 11 contains a music ID (`1033476362`) present in both standard and seasonal containers plus short preload banks. List all locations first, then pass the exact `source` string to select the standard WPK track:
+
+~~~powershell
+$map = @($client, '--map', '11', '--locale', 'en_US', '--media')
+$music = .\lau.exe @map | ConvertFrom-Json
+$locations = ($music.candidates | Where-Object id -eq 1033476362).locations
+$locations | Format-Table bytes, source -Wrap
+$source = 'Map11.wad.client/ASSETS/Sounds/Wwise2016/SFX/Shared/MUS_Map11_audio.wpk'
+if ($source -cin $locations.source) {
+    .\lau.exe @map --select 1033476362 --source $source --pcm
+}
+~~~
+
+When browsing only, multi-source media IDs can set `status` to `partial`. When playing or exporting a single track, copy the exact `source` path from `locations` into `--source`; if the selection is still not unique, `lau` rejects the single-track action with an error. Lobby OGG tracks are grouped under the champion ID and likewise require `--source` to pick a specific pick/ban file.
+
+## Playback and Export
+
+| Flag | Usage |
+| --- | --- |
+| `--select ID`, `--source <path>` | Single-track playback/save requires one ID (`--source` pairs with a single ID only). Single-target batch export, `--collect`, and `--compare` accept repeated `--select` flags; omitting `--select` processes all tracks in scope |
+| `--wem <file>` | Save a single raw WEM untouched (also used for raw lobby audio — the target path must end with `.ogg`) |
+| `--pcm` | Decode the first block (up to 4,096 frames) to verify readability; reports audio format and frame counts in JSON without writing raw PCM bytes |
+| `--play`, `--wav <file>` | Play synchronously via the default audio output and/or write a full WAV file (can be combined). Linux playback requires `aplay`; macOS uses `afplay`. Provide distinct paths when saving both `--wem` and `--wav` |
+| `--sample-format` / `--wav-format` | `pcm16` (default), `pcm24`, `pcm32`, `float`, or `auto` (keep decoder output format). Ignores embedded loop markers and preserves native sample rate |
+| `--export [dir]` | Batch export standalone files. Omitting `dir` writes to the default `exports/` folder with descriptive names; specifying `dir` names files by media ID. Cannot be combined with single-track playback/save, `--collect`, `--audit`, or `--compare` |
+| `--format wem` / `wav` / `both` | Used with `--export` only: raw originals including lobby OGG (default), WAV only, or both |
+| `--group-type`, `--group-event` | Group batch exports into subdirectories by audio type and/or event name (type first, then event when combined). Tracks linked to multiple events are written under each event; unmapped tracks go under `未关联事件` |
+| `--filename <name>` | Custom filename when exporting a single track via `--export` (extension is appended automatically; must not contain path separators) |
+| `--hardlink` | Optional for raw `--export` on the same volume as the media library. In-place edits to hardlinked files will alter library originals — keep default copying if you plan to modify files |
+
+Playing or exporting from a live game client incrementally archives the selected raw originals. For storage layout, overwrite protection, and backup rules, see [Media Library, Exported Files & Versions](../audio-and-output.md). Large batch `--export` runs with `wav` or `both` automatically spawn a multi-process decoder pool (see [Storage & Decoding Architecture *(Chinese)*](../../architecture.md#保存和复用)); `--jobs` does not control WAV transcoding.
+
+## Batch Targets and Tasks
+
+~~~powershell
+.\lau.exe $client --locale en_US --target 'Kayle:*' --target Yasuo:0 --target map:11 --audit --summary
+.\lau.exe $client --locale en_US --all-champions --all-maps --media --summary --progress
+~~~
+
+| Flag | Behavior & Constraints |
+| --- | --- |
+| `--target <Champion:skin>`, `--target '<Champion>:*'`, `--target map:<id>` | Repeatable; multiple selections for the same champion are merged. Mutually exclusive with single-object arguments, single-track actions, and `--all-*` |
+| `--all-champions`, `--all-maps` | Select all standard champions (all skins/chromas) present in both local metadata and WADs, plus `Common` and numbered local maps. Combinable; Classic mode champions must be specified separately |
+| `--audit` | Verify declarations, event play graphs, and media directories without decoding audio or writing files. Cannot restrict to a single `--event` or `--select` |
+| `--collect <library_root>` | Archive raw originals and event manifests for the chosen scope; returns `version_dir` and per-target `collection` paths |
+| `--compare <previous_dir>` | Diff raw audio and events against a prior library/version directory using identical scope. `--changes-only` omits unchanged entries (mutually exclusive with `--summary`) |
+| `--offline` | Interpret the first positional path as an existing V4 library, version, or target directory. Supports single-track playback/save and `--export` without a game client |
+| `--snapshot <name>` | Create or read a named snapshot under the library root (for `--collect`, `--offline`, and `--compare`) |
+| `--jobs N` | Worker thread count (`1`–`8`, default `1`) for source hashing during `--collect` and `--compare` only |
+| `--summary` | Omit detailed item lists in media directory or batch responses, keeping totals, statuses, and errors |
+| `--progress` | Emit line-delimited JSON progress events to `stderr` while keeping `stdout` as a single final JSON object |
+
+`--audit`, `--collect`, `--compare`, and `--offline` are mutually exclusive. Multi-target `--export <dir>` creates one subdirectory per target under `<dir>`.
+
+## Reading Results and Exit Codes
+
+Once `lau` enters application execution, `stdout` always contains one JSON object. Parse it (e.g., `ConvertFrom-Json` in PowerShell or `jq`) and check `$LASTEXITCODE` immediately; keep `stdout` and `stderr` separate when `--progress` is enabled.
+
+| Exit Code | `status` | Meaning & Next Action |
+| ---: | --- | --- |
+| `0` | `ok` | Completed cleanly. For `--search`, also inspect `search.status` |
+| `1` | `failed` | Inspect `error`, requested scope, source paths, and output permissions |
+| `2` | Usage error | `argparse` / validation error written to `stderr` (no JSON object on `stdout`) |
+| `3` | `partial` | Usable results were produced alongside multi-source ambiguity, missing media, or unresolved event links |
+| `130` | `cancelled` | Interrupted (`Ctrl+C`); check completed targets and remaining counts |
+
+For single-target runs, inspect `request`, `versions`, and `locale` alongside the query/export payload. For multi-target runs, check `totals.statuses` and `totals.unstarted` first, then iterate over `targets[]`.
+
+- `positions` counts container audio references, whereas `multiple_sources` counts media IDs appearing in more than one container (`positions` can therefore exceed unique media IDs).
+- `batch.completed`, `written`, `reused`, and `unavailable` track delivery progress (`--export` counts output files; `--collect` counts audio references; `written_bytes` counts newly written audio bytes only).
+- `unresolved` flags incomplete resolution; `--audit` and `--collect` additionally report `relations`, `relation_issues`, and `missing_media`; per-file export failures appear in `export_errors`.
+- `query_wad_bytes` and `wad_bytes` report cumulative WAD bytes requested after query resolution and at request completion. `query_ms`, `pcm.ready_ms`, and `total_ms` are all elapsed timestamps measured from request start (do not add them together); per-target durations in batch runs live in `targets[].ms`.
+
+### Example: Why `--audit` Can Exit With Code `3`
+
+Running the 3-target audit above against CN patch `16.24.8476386` (`zh_CN`) finishes all 3 targets (`totals.unstarted == 0`) with:
+
+| Target | `status` | `positions` | `multiple_sources` | Unresolved Events | Missing-Media Events |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `Kayle:*` | `partial` | 1,281 | 1 | 0 | 0 |
+| `Yasuo:0` | `ok` | 221 | 0 | 0 | 0 |
+| `map:11` | `partial` | 5,179 | 303 | 304 | 15 |
+
+Kayle has 1 media ID present in multiple container locations (requiring `--source` if selected individually), and Map 11 contains 304 events with incomplete play graphs plus 15 events referencing absent media (`unavailable` is `0` across all three). Re-run `--audit` without `--summary` to inspect the exact event records.
+
+For exact flag definitions and validation rules, see [`__main__.py`](../../../lol_audio_unpack/__main__.py) and [`request.py`](../../../lol_audio_unpack/app/request.py).
