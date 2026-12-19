@@ -41,7 +41,7 @@ const defaults: Preferences = {
   hardlink: false,
   format: 'wav',
   open_after_export: false,
-  theme: 'clean',
+  theme: 'hextech',
   color_mode: 'light',
   adaptive_color: true,
   dense: false,

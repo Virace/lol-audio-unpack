@@ -136,7 +136,7 @@ def _profile_file():
 
 def _appearance(settings):
     # 旧版将海克斯记作 dark。旧 auto 跟随系统，但始终留在清爽主题内。
-    theme = settings.get("theme")
+    theme = settings.get("theme", "hextech")
     mode = settings.get("color_mode", "auto" if theme == "auto" else "light")
     return {
         "theme": "hextech" if theme in ("dark", "hextech") else "clean",

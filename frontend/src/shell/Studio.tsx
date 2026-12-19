@@ -32,8 +32,12 @@ export function Tools({ dense, save }: { dense: boolean; save: (patch: { dense: 
     </>
   );
 }
+function themeMode(settings: Appearance) {
+  return settings.theme === 'hextech' ? 'hextech' : settings.color_mode;
+}
+
 // 迁移中或配置读取失败时也沿用首页带来的主题。
-let mode = document.documentElement.dataset.startup ?? local.color_mode;
+let mode = document.documentElement.dataset.startup ?? themeMode(local);
 const systemDark = matchMedia('(prefers-color-scheme: dark)');
 const favicon = document.querySelector<HTMLLinkElement>('link[rel="icon"]')!;
 function applyTheme() {
@@ -48,7 +52,7 @@ systemDark.addEventListener('change', () => {
 });
 
 export function appearance(settings: Appearance) {
-  mode = settings.theme === 'hextech' ? 'hextech' : settings.color_mode;
+  mode = themeMode(settings);
   applyTheme();
   const adaptive = mode !== 'hextech' && settings.adaptive_color;
   if (adaptive !== useArtworkColor) {

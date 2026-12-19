@@ -115,7 +115,7 @@ class Handler(BaseHTTPRequestHandler):
         if asset.name == "index.html":
             theme = profile.startup_theme()
             content = content.replace(
-                b'data-startup="light"', f'data-startup="{theme}"'.encode(), 1
+                b'data-startup="hextech"', f'data-startup="{theme}"'.encode(), 1
             )
         self._send(content, TYPES[asset.suffix] + "; charset=utf-8")
 
