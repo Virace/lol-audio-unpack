@@ -167,12 +167,22 @@ type PathProps = {
   id: string;
   label: string;
   value: string;
+  kind?: 'directory' | 'client';
   hint?: string;
   required?: boolean;
   onChange?: (value: string) => void;
   disabled?: boolean;
 };
-export function PathField({ id, label, value, hint = '', onChange, disabled, required }: PathProps) {
+export function PathField({
+  id,
+  label,
+  value,
+  kind = 'directory',
+  hint = '',
+  onChange,
+  disabled,
+  required,
+}: PathProps) {
   const input = useRef<HTMLInputElement>(null);
   const [picking, setPicking] = useState(false);
   const title = disabled ? '请等待当前任务结束' : undefined;
@@ -181,7 +191,7 @@ export function PathField({ id, label, value, hint = '', onChange, disabled, req
     const previous = current?.value;
     setPicking(true);
     try {
-      const path = await api('pick', { kind: 'directory' });
+      const path = await api('pick', { kind });
       if (!current || current !== input.current || current.disabled || current.value !== previous || !path) return;
       if (onChange) onChange(path);
       else current.value = path;

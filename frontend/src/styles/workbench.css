@@ -104,10 +104,8 @@ input:checked + .common-icon { color: var(--primary); }
   font-size: 12px;
 }
 .storage-paths dd { margin: 0; font: 11.5px/1.5 var(--mono); overflow-wrap: anywhere; }
-.storage-paths dt, .export-library { color: var(--text-2); }
-.export-library, .export-library span { display: block; margin-top: 4px; }
+.storage-paths dt { color: var(--text-2); }
 #move-progress { width: 100%; accent-color: var(--primary); }
-#export-path { display: block; white-space: pre-line; overflow-wrap: anywhere; color: var(--text-2); line-height: 1.6; }
 #dialog details summary { color: var(--text-2); }
 #dialog details[open] summary { margin-bottom: 12px; }
 
@@ -162,7 +160,23 @@ input[type="checkbox"] { accent-color: var(--primary); }
 .skin-row small { color: var(--text-2); }
 .event-select { flex-shrink: 0; gap: 2px; padding-inline-start: 8px; line-height: 1; font-variant-numeric: tabular-nums; }
 .event-select .ui-icon { transform: translateY(0.5px); }
-.export-options { padding: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; display: grid; gap: 10px; }
+#dialog:has(.export-form) { border-radius: var(--picker-radius); }
+.export-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.export-form #other-path { display: grid; gap: 10px; }
+.export-form .line.wrap { gap: 8px 22px; }
+.export-form .line.wrap label, .export-form #link-option label {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 22px; cursor: pointer;
+}
+.export-form label input:is([type='checkbox'], [type='radio']) { margin: 0; }
+.export-form #filename::placeholder { color: var(--text-2); }
+#export-path, .export-library { display: flex; gap: 8px; line-height: 1.6; }
+#export-path .mono, .export-library .mono { flex: 1; min-width: 0; }
+#export-path .mono { color: var(--text); }
+.export-form details { margin: 0; border-top: 1px solid var(--border); padding-top: 12px; }
+#dialog .export-form summary { color: var(--text); margin: 0; font-weight: 600; }
+.export-form details > small { display: block; margin-top: 10px; line-height: 1.55; }
+.export-form select { width: min(158px, 60%); }
+.export-options { display: grid; gap: 10px; }
 .export-options small { display: block; line-height: 1.55; margin-top: 5px; }
 .export-options label { display: inline-flex; gap: 4px; align-items: center; }
 .export-list { max-height: 19vh; }

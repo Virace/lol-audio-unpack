@@ -82,19 +82,16 @@ function fileLabel(root: string, filename: string, files?: FileName[]) {
   if (!files.length) return '';
   const first = files[0];
   const name = filename.trim().replace(/\.(wem|ogg|wav)$/i, '') || first.stem;
-  const folder = displayFolder(root, first.folder);
   const matching = files.filter((file) => file.folder === first.folder);
   const suffix = matching.map((file) => file.suffix).join(' / ');
   const more = files.length > matching.length ? '（共 ' + files.length + ' 个文件）' : '';
-  return folder + '\n' + name + suffix + more;
+  const label = name + suffix + more;
+  return root ? displayFolder(displayFolder(root, first.folder), label) : label;
 }
 
 function directoryLabel(root: string, layout: Layout) {
-  return (
-    root +
-    (layout.organized ? '　按语言、对象和皮肤整理' : '　直接保存文件') +
-    (layout.include_version ? '，带版本目录' : '')
-  );
+  const groups = [layout.organized && '按语言、对象和皮肤整理', layout.include_version && '按游戏版本分目录'];
+  return root + '（' + groups.filter(Boolean).join('，') + '）';
 }
 
 type Destination = { alternate: boolean; path: string; keepFolders: boolean; withVersion: boolean };
@@ -116,7 +113,7 @@ function DestinationFields({ alongside, values, onChange }: DestinationProps) {
             checked={!alternate}
             id="default-output"
             onChange={() => onChange({ ...values, alternate: false })}
-          />{' '}
+          />
           默认导出目录
         </label>
         <label>
@@ -126,14 +123,14 @@ function DestinationFields({ alongside, values, onChange }: DestinationProps) {
             checked={alternate}
             id="other-output"
             onChange={() => onChange({ ...values, alternate: true })}
-          />{' '}
+          />
           另存到其他目录
         </label>
       </div>
       <div id="other-path" hidden={!alternate}>
         {alongside && <p>批量任务继续运行。请选择与批量输出、媒体库互不包含的目录。</p>}
         <PathField
-          label="仅本次使用"
+          label="导出目录（仅本次）"
           id="destination"
           value={path}
           hint="输入或粘贴完整的本机目录"
@@ -195,7 +192,9 @@ function ExportDialog({ ctx, items, initialFormat, alongside }: Props) {
   );
   const files = useFileNames(single ? items[0] : undefined, layout);
   const disabled = submitting || !allowed || !root || (single && !files?.length);
-  const pathLabel = !root ? '' : single ? fileLabel(root, filename, files) : directoryLabel(root, layout);
+  // 平铺另存时目录已在输入框中，自动文件名直接显示在文件名栏。
+  const previewRoot = organized || includeVersion ? root : '';
+  const preview = single ? fileLabel(previewRoot, filename, files) : directoryLabel(previewRoot, layout);
   const hardlink = !alongside && format !== 'wav' && preferences.hardlink;
   const merge = !single && !layout.group_event;
 
@@ -222,7 +221,7 @@ function ExportDialog({ ctx, items, initialFormat, alongside }: Props) {
   }
 
   return (
-    <>
+    <div className="export-form">
       <DestinationFields alongside={!!alongside} values={destination} onChange={setDestination} />
       {single && (
         <label className="field" htmlFor="filename">
@@ -230,15 +229,19 @@ function ExportDialog({ ctx, items, initialFormat, alongside }: Props) {
           <input
             className="input"
             id="filename"
-            placeholder="可写一句台词或备注"
+            placeholder={previewRoot ? '可写一句台词或备注' : preview}
+            title={previewRoot ? undefined : preview}
             value={filename}
             onChange={(event) => setFilename(event.target.value)}
           />
         </label>
       )}
-      <small id="export-path" className="mono">
-        {pathLabel}
-      </small>
+      {previewRoot && preview && (
+        <small id="export-path" role="status">
+          {(!single || files) && '保存到'}
+          <span className="mono">{preview}</span>
+        </small>
+      )}
       <small id="export-rule" hidden={!merge && !copyWarnings(layout).length}>
         <CopyWarning options={layout} />
         {merge && '相同成品只写一份，完成后可查看合并数量和对应文件。'}
@@ -260,7 +263,7 @@ function ExportDialog({ ctx, items, initialFormat, alongside }: Props) {
           organized={organized}
           alongside={!!alongside}
         />
-        <small>格式设置会记住，另存目录和路径选项仅本次使用。</small>
+        <small>导出后记住格式设置。另存目录和路径选项仅本次有效。</small>
       </details>
       <DialogFooter>
         <button className="btn btn-sec" id="back" onClick={closeDialog}>
@@ -277,7 +280,7 @@ function ExportDialog({ ctx, items, initialFormat, alongside }: Props) {
           导出
         </button>
       </DialogFooter>
-    </>
+    </div>
   );
 }
 

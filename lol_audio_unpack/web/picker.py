@@ -11,11 +11,16 @@ from ..app.paths import local_path
 
 _dialog = Lock()
 _MAC_PICK = """
-try
-    return POSIX path of (choose folder with prompt "选择本地目录")
-on error number -128
-    return ""
-end try
+on run argv
+    try
+        if (item 1 of argv) is "client" then
+            return POSIX path of (choose folder with prompt "选择 League of Legends.app 或游戏目录" with showing package contents)
+        end if
+        return POSIX path of (choose folder with prompt "选择本地目录")
+    on error number -128
+        return ""
+    end try
+end run
 """
 
 
@@ -25,7 +30,7 @@ def available() -> bool:
 
 def pick(kind: str) -> str:
     """只把用户取消映射为空字符串。系统错误允许用户继续手填。"""
-    if kind != "directory":
+    if kind not in ("directory", "client"):
         raise ValueError("选择类型无效")
     if not available():
         raise ValueError("请直接输入或粘贴完整的本机目录")
@@ -38,7 +43,7 @@ def pick(kind: str) -> str:
             value = choose()
         else:
             result = subprocess.run(
-                ["/usr/bin/osascript", "-e", _MAC_PICK],
+                ["/usr/bin/osascript", "-e", _MAC_PICK, kind],
                 capture_output=True,
                 check=True,
             )

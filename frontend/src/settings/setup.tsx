@@ -278,6 +278,7 @@ function ClientPicker({ boot, apply }: { boot: Boot; apply: Apply }) {
         <PathField
           label="游戏客户端目录"
           id="path"
+          kind="client"
           value={path}
           onChange={inspect}
           hint="输入客户端根目录或 Game 目录的完整路径"
