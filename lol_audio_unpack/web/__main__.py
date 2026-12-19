@@ -212,7 +212,7 @@ def main():
                 server.path = str(path)
         server.locale = args.locale
         server.setup = Setup()
-        server.jobs = Jobs()
+        server.jobs = Jobs(allow_processes=True)
         server.playback = BoundedSemaphore(PLAYBACK_SLOTS)
         server.previews = audio.Previews(server)
         url = f"http://{server.address}/"

@@ -1,14 +1,14 @@
 """管理本地媒体库。每个目标目录记录一次选择，完整清单最后发布。"""
 
-from collections import Counter, defaultdict, deque
+from contextlib import nullcontext
 from functools import partial
 from pathlib import Path
 
-from ..lookup.events import incomplete
 from ..lookup.query import select
 from ..lookup.resources import ChoiceRequired, Clip
 from ..lookup.search import search
-from . import automatic
+from . import automatic, file_jobs
+from .comparison import compare, verify_originals
 from .library import (
     Objects,
     begin_version,
@@ -24,7 +24,6 @@ from .manifest import link_events, record_of, scope_of, target_name
 from .report import (
     batch_stats,
     delivery_status,
-    has_incomplete_results,
     relations_report,
     ticker,
 )
@@ -194,33 +193,55 @@ def selected(options, locations):
     return [(n, clip) for n, clips in locations.items() for clip in clips]
 
 
-def contents(pairs, jobs):
-    """游标和写入都由主线程独占。并行计算摘要时限制待交付条数与字节数。"""
-    if jobs == 1:
-        for number, clip in pairs:
-            data = clip.read()
-            yield number, clip, data, fingerprint(data)
-        return
+def _schedule(group, hash_job, write, objects, check):
+    """在请求线程读 WAD 并确定分目录。只有原件写入和指定的摘要作业可并行。"""
+    pending = []
+    for number, clip in group:
+        data = clip.read()
+        pending.append((record_of(number, clip), data, hash_job(fingerprint, data)))
 
-    from concurrent.futures import ThreadPoolExecutor
+    tasks = []
+    schedule = file_jobs.object_jobs(write)
+    for record, data, digest in pending:
+        record["sha256"] = digest()
+        finish = None
+        if objects is not None:
+            path = objects.path(record["sha256"], lobby=bool(record.get("lobby")))
+            finish = schedule(record["sha256"], store, path, data, check)
+        tasks.append((record, len(data), finish))
+    return tasks
 
-    pending = deque()
-    buffered = 0
-    budget = 32 * 1024 * 1024
-    with ThreadPoolExecutor(max_workers=jobs) as pool:
-        for number, clip in pairs:
-            while pending and (
-                len(pending) >= jobs or buffered + clip.location["bytes"] > budget
+
+def _register(available, jobs, objects, check, entries, stats, update):
+    count = len(available)
+    with (
+        file_jobs.executor(count, jobs) as hash_job,
+        file_jobs.executor(count if objects is not None else 0) as write,
+    ):
+        for group in file_jobs.blocks(
+            available, lambda pair: pair[1].location["bytes"]
+        ):
+            # 同组可能已有其他原件写完，汇总实际结果后再按输入顺序报告首个错误。
+            failure = None
+            for record, size, finish in _schedule(
+                group, hash_job, write, objects, check
             ):
-                n, item, data, future = pending.popleft()
-                buffered -= len(data)
-                yield n, item, data, future.result()
-            data = clip.read()
-            pending.append((number, clip, data, pool.submit(fingerprint, data)))
-            buffered += len(data)
-        while pending:
-            number, clip, data, future = pending.popleft()
-            yield number, clip, data, future.result()
+                if finish is not None:
+                    try:
+                        created = finish()
+                    except (OSError, RuntimeError, ValueError) as exc:
+                        failure = failure or exc
+                        continue
+                    stats["written" if created else "reused"] += 1
+                    if created:
+                        stats["written_bytes"] += size
+                entries.append(record)
+                stats["completed"] += 1
+                stats["bytes"] += size
+            if failure:
+                raise failure
+            if update:
+                update()
 
 
 def _begin_collection(options, client, result, version, scope, keys):
@@ -277,33 +298,28 @@ def batch(options, client, locations, relations, result, on_progress, version):
         folder, objects = _begin_collection(
             options, client, result, version, scope, keys
         )
+        checks = nullcontext()
     else:
         previous, objects = read_manifest(
             options.compare, options.snapshot, target_name(scope), baseline=True
         )
         if selection(previous["scope"]) != selection(scope):
             raise ValueError(f"入库范围与本次查询范围不同，请核对 {previous['scope']}")
+        checks = verify_originals(objects, previous["items"], entries)
 
     stats = result["batch"] = batch_stats(len(pairs), unavailable=len(entries))
     update = ticker(result, on_progress)
-    for number, clip, data, digest in contents(available, options.jobs):
-        record = record_of(number, clip)
-        record["sha256"] = digest
-        if options.collect:
-            created = store(
-                objects.path(digest, lobby=bool(record.get("lobby"))),
-                data,
-                client.check,
-            )
-            stats["written" if created else "reused"] += 1
-            if created:
-                stats["written_bytes"] += len(data)
-        entries.append(record)
-        stats["completed"] += 1
-        stats["bytes"] += len(data)
-        if update:
-            update()
-    events = link_events(relations, pairs)
+    with checks as errors:
+        _register(
+            available,
+            options.jobs,
+            objects if options.collect else None,
+            client.check,
+            entries,
+            stats,
+            update,
+        )
+        events = link_events(relations, pairs)
     snapshot = {
         "format": 3,
         "scope": scope,
@@ -328,132 +344,5 @@ def batch(options, client, locations, relations, result, on_progress, version):
         result["collection"] = folder
         result["status"] = delivery_status(result, stats)
     else:
-        compare(objects, previous, snapshot, result)
+        compare(errors, previous, snapshot, result)
         client.check()
-
-
-def event_links(events):
-    links = {}
-    for event in events:
-        for pair in event["targets"]:
-            links.setdefault(tuple(pair), set()).add(
-                (
-                    event["category"],
-                    event["name"],
-                    tuple(event["actions"]),
-                    event["status"],
-                    tuple(event.get("skins", ())),
-                )
-            )
-    return links
-
-
-def event_groups(events):
-    groups = defaultdict(list)
-    for event in events:
-        key = (
-            event["category"],
-            event["name"],
-            event["hash"],
-            tuple(event.get("skins", ())),
-        )
-        groups[key].append(event)
-    return groups
-
-
-def compare_events(previous, current, result):
-    """按声明对照本次选择内的关系。一个事件未决时，其他声明仍然可以独立核对。"""
-    before, after = event_groups(previous), event_groups(current)
-    counts = Counter()
-    differences = result["event_changes"] = []
-    for key in sorted(before.keys() | after.keys()):
-        old, new = before.get(key, []), after.get(key, [])
-        if not old:
-            state = "new"
-        elif not new:
-            state = "previous_only"
-        elif (
-            len(old) != 1
-            or len(new) != 1
-            or any(incomplete(e) or e.get("missing_media") for e in old + new)
-        ):
-            state = "unverified"
-        else:
-            a, b = old[0], new[0]
-            same = a["actions"] == b["actions"] and {
-                tuple(pair) for pair in a["targets"]
-            } == set(b["targets"])
-            state = "same" if same else "changed"
-        counts[state] += 1
-        if state == "same":
-            continue
-        row = {"category": key[0], "name": key[1], "hash": key[2], "change": state}
-        if key[3]:
-            row["skins"] = key[3]
-        if state == "changed":
-            row.update(previous=old[0], current=new[0])
-        differences.append(row)
-    result["event_counts"] = dict(counts)
-
-
-def compare(objects, previous, current, result):
-    """只对照已核验的原始媒体。旧侧独有的条目不推断为删除。"""
-    old = {(r["id"], r["source"]): r for r in previous["items"]}
-    new = {(r["id"], r["source"]): r for r in current["items"]}
-    before = event_links(previous["events"])
-    after = event_links(current["events"])
-    result["previous_versions"] = previous["versions"]
-    compare_events(previous["events"], current["events"], result)
-    result["previous_relation_issues"] = [
-        e for e in previous["events"] if incomplete(e)
-    ]
-    result["previous_missing_media"] = [
-        e for e in previous["events"] if e.get("missing_media")
-    ]
-    # 已知引用缺媒体时，该声明未核实；只有播放关系本身不完整才影响同皮肤的其他位置。
-    issues = result["previous_relation_issues"] + result["relation_issues"]
-    uncertain = {skin for event in issues for skin in event.get("skins", [None])}
-    changes = result["changes"] = []
-    for key in sorted(old.keys() | new.keys()):
-        row = {"id": key[0], "source": key[1]}
-        changes.append(row)
-        if "recovery_issue" in old.get(key, {}) or "recovery_issue" in new.get(key, {}):
-            row.update(content="unverified", error="存在未能唯一恢复的媒体")
-            continue
-        if key not in old:
-            row["content"] = "new"
-            continue
-        try:
-            objects.read(old[key])
-        except (OSError, ValueError) as exc:
-            row.update(content="unverified", error=str(exc))
-            continue
-        if key not in new:
-            row["content"] = "previous_only"
-            continue
-        row["content"] = (
-            "same" if old[key]["sha256"] == new[key]["sha256"] else "changed"
-        )
-        members = set(old[key].get("skins", [None])) | set(
-            new[key].get("skins", [None])
-        )
-        complete = members.isdisjoint(uncertain)
-        row["relations_changed"] = (
-            (before.get(key) != after.get(key)) if complete else None
-        )
-        if "skins" in current["scope"]:
-            row["skins_changed"] = old[key]["skins"] != new[key]["skins"]
-        if before.get(key) != after.get(key):
-            row["previous_relations"] = sorted(before.get(key, ()))
-            row["current_relations"] = sorted(after.get(key, ()))
-    result["content_counts"] = dict(Counter(r["content"] for r in changes))
-    states = {True: "changed", False: "same", None: "unverified"}
-    result["relation_counts"] = dict(
-        Counter(
-            states[r["relations_changed"]] for r in changes if "relations_changed" in r
-        )
-    )
-    unavailable = result.get("batch", {}).get("unavailable", 0)
-    result["status"] = (
-        "partial" if has_incomplete_results(result, unavailable) else "ok"
-    )

@@ -26,6 +26,17 @@ def identity(stat):
     return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns
 
 
+def check_sources(stamps):
+    """核实请求记录的文件身份；独立解码进程只需这些记录，不持有 WAD。"""
+    for path, before in stamps.items():
+        try:
+            now = identity(path.stat())
+        except FileNotFoundError:
+            now = None
+        if now != before:
+            raise RuntimeError(f"查询期间来源变化，请重新查询 {path}")
+
+
 class Reader(io.BufferedReader):
     """统计格式库向文件请求的字节，不含系统预读。"""
 
@@ -73,13 +84,7 @@ class Client:
         self.files[path] = reader, self.stack.enter_context(WAD(reader))
 
     def check(self):
-        for path, before in self.stamps.items():
-            try:
-                now = identity(path.stat())
-            except FileNotFoundError:
-                now = None
-            if now != before:
-                raise RuntimeError(f"查询期间来源变化，请重新查询 {path}")
+        check_sources(self.stamps)
 
     @property
     def bytes_read(self):

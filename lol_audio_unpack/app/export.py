@@ -4,14 +4,16 @@ from copy import copy
 from functools import partial
 from hashlib import sha256
 from pathlib import Path
+from time import perf_counter
 
-from . import diagnostics
+from ..lookup.resources import check_sources
+from . import diagnostics, file_jobs
 from .automatic import Originals
 from .collection import selected
 from .delivery import deliver
 from .layout import destinations, media_kind, original_format, version_folder
 from .library import directory, store
-from .products import checked_path
+from .products import PendingWave, checked_path
 from .report import batch_stats, delivery_status, ticker
 
 __all__ = ["export_files", "media_kind"]
@@ -34,15 +36,47 @@ def _link(path, original, check):
     return True
 
 
+def _save_original(root, relative, raw_write):
+    path = checked_path(root, relative, create=True)
+    created = raw_write(path)
+    return relative, "written" if created else "reused", path.stat().st_size
+
+
+def _save_wav(single, relative, data, check, elapsed):
+    path = single.wav = checked_path(single.export, relative, create=True)
+    detail = {}
+    deliver(data, single, detail, elapsed, check, reuse=True)
+    outcome = "reused" if detail["reused"] else "written"
+    return (
+        (relative, outcome, path.stat().st_size),
+        detail["frames"],
+        detail["pcm"]["format"],
+    )
+
+
+def _decode(single, relative, data, stamps):
+    """进程间只传单项请求、原件和来源身份。WAV 在输出卷上分块写入。"""
+    start = perf_counter()
+    return _save_wav(
+        single,
+        relative,
+        data,
+        partial(check_sources, stamps),
+        lambda: (perf_counter() - start) * 1000,
+    )
+
+
 class _Writer:
     """一个目标的导出会话。连续交付同一位置的多种格式或事件时，只保留这一份原件。"""
 
-    def __init__(self, options, originals, products, version, check, elapsed):
-        self.single = copy(options)
+    def __init__(self, options, originals, products, version, client, elapsed, pool):
+        self.options = options
         self.originals = originals
         self.products = products
         self.version = version
-        self.check = check
+        self.check = client.check
+        self.stamps = client.stamps
+        self.pool = pool
         self.elapsed = elapsed
         self.previous = None
         self.data = self.digest = None
@@ -50,7 +84,7 @@ class _Writer:
     def _raw_writer(self, clip, row):
         if row["format"] == "wav":
             return None
-        if not self.single.hardlink:
+        if not self.options.hardlink:
             return partial(store, data=self.data, check=self.check)
         row["hardlink"] = True
         original = (
@@ -62,23 +96,24 @@ class _Writer:
         )
         return partial(_link, original=original, check=self.check)
 
-    def save(self, relative, clip, row):
-        # 合并成品前仍要为每个游戏位置登记原件和事件。离线只读当时入库的文件。
+    def _plan(self, relative, clip, row, load, submit, scheduled):
+        # WAD、索引和成品归并顺序均由本线程控制。后台任务只持有自己的请求副本和原件。
         number = row["id"]
         if clip is not self.previous:
-            self.data = (
-                self.originals.read(number, clip) if self.originals else clip.read()
-            )
-            if self.products is not None or self.single.hardlink:
+            self.data = load()
+            if self.products is not None or self.options.hardlink:
                 self.digest = sha256(self.data).digest()
             self.previous = clip
 
-        self.single.select_ids = (number,)
-        self.single.input_ext = original_format(clip.location)
+        single = copy(self.options)
+        single.select_ids = (number,)
+        single.input_ext = original_format(clip.location)
         raw_write = self._raw_writer(clip, row)
         if self.products is not None:
-            return self.products.save(
-                self.single,
+            return self.products.prepare(
+                submit,
+                scheduled,
+                single,
                 relative,
                 self.version,
                 self.data,
@@ -87,20 +122,70 @@ class _Writer:
                 self.elapsed,
                 self.check,
                 row,
+                pool=self.pool,
             )
-
-        path = checked_path(self.single.export, relative, create=True)
-        if raw_write is None:
-            self.single.wav = path
-            detail = {}
-            deliver(
-                self.data, self.single, detail, self.elapsed, self.check, reuse=True
+        if raw_write is not None:
+            return submit(_save_original, single.export, relative, raw_write)
+        if self.pool is None:
+            finish = submit(
+                _save_wav, single, relative, self.data, self.check, self.elapsed
             )
-            created = not detail["reused"]
-            row.update(frames=detail["frames"], sample_format=detail["pcm"]["format"])
         else:
-            created = raw_write(path)
-        return relative, "written" if created else "reused", path.stat().st_size
+            finish = self.pool.submit(
+                _decode, single, relative, self.data, dict(self.stamps)
+            ).result
+
+        def commit():
+            outcome, frames, sample_format = finish()
+            row.update(frames=frames, sample_format=sample_format)
+            return outcome
+
+        return commit
+
+    def schedule(self, group, submit):
+        """一个位置可连续导出多个格式或事件，原件只登记一次。"""
+        if group[0][1][1] is not self.previous:
+            self.previous = self.data = self.digest = None
+        loads = {}
+        schedule = file_jobs.object_jobs(submit)
+        for _, (number, clip, _) in group:
+            if id(clip) in loads or clip is self.previous:
+                continue
+            loads[id(clip)] = (
+                file_jobs.defer_errors(self.originals.prepare, number, clip, schedule)
+                if self.originals
+                # 离线位置各自打开原件，没有共用的 WAD 游标。
+                else submit(clip.read)
+            )
+        work = []
+        scheduled = set()
+        for relative, (number, clip, event) in group:
+            row = {
+                "id": number,
+                "source": clip.location["source"],
+                "file": relative.as_posix(),
+                "format": relative.suffix[1:],
+            }
+            if event is not None:
+                row["event"] = event
+            save = file_jobs.defer_errors(
+                self._plan,
+                relative,
+                clip,
+                row,
+                loads.get(id(clip)),
+                submit,
+                scheduled,
+            )
+            work.append((relative, row, save))
+        if self.products is not None and self.pool is not None:
+            for index, (relative, row, job) in enumerate(work):
+                if isinstance(job, PendingWave):
+                    save = file_jobs.defer_errors(
+                        job.dispatch, scheduled, self.products.records
+                    )
+                    work[index] = relative, row, save
+        return work
 
 
 def _record(stats, row, relative, actual, outcome, length):
@@ -134,6 +219,7 @@ def export_files(
     retry_files=None,
     products=None,
     prime=None,
+    decoders=None,
 ):
     # 精确勾选一个同号位置时仍按完整目录命名，避免与同号的其他来源冲突。
     if pairs is None:
@@ -166,33 +252,32 @@ def export_files(
     if not options.summary:
         result["files"] = []
     update = ticker(result, on_progress)
-    writer = _Writer(options, originals, products, version, client.check, elapsed)
-    for relative, (number, clip, event) in paths.items():
-        row = {
-            "id": number,
-            "source": clip.location["source"],
-            "file": relative.as_posix(),
-            "format": relative.suffix[1:],
-        }
-        if event is not None:
-            row["event"] = event
-        try:
-            actual, outcome, length = writer.save(relative, clip, row)
-        except Exception as exc:  # noqa: BLE001  逐项保留解码和交付失败，来源变化必须停止。
-            diagnostics.caught("export", exc)
-            client.check()
-            stats["unavailable"] += 1
-            result.setdefault("export_errors", []).append(
-                dict(row, error=f"{type(exc).__name__}: {exc}")
-            )
-        else:
-            _record(stats, row, relative, actual, outcome, length)
-            if not options.summary:
-                result["files"].append(row)
-        if products is not None:
-            stats["decoded"] += row.get("decodes", 0)
-        if update:
-            update()
+    pool = None
+    if decoders is not None:
+        pool = decoders.for_target(sum(path.suffix == ".wav" for path in paths))
+    writer = _Writer(options, originals, products, version, client, elapsed, pool)
+    with file_jobs.executor(len(paths)) as submit:
+        for group in file_jobs.blocks(
+            paths.items(), lambda item: item[1][1].location.get("bytes", 0)
+        ):
+            for relative, row, finish in writer.schedule(group, submit):
+                try:
+                    actual, outcome, length = finish()
+                except Exception as exc:  # noqa: BLE001  逐项保留解码和交付失败，来源变化必须停止。
+                    diagnostics.caught("export", exc)
+                    client.check()
+                    stats["unavailable"] += 1
+                    result.setdefault("export_errors", []).append(
+                        dict(row, error=f"{type(exc).__name__}: {exc}")
+                    )
+                else:
+                    _record(stats, row, relative, actual, outcome, length)
+                    if not options.summary:
+                        result["files"].append(row)
+                if products is not None:
+                    stats["decoded"] += row.get("decodes", 0)
+            if update:
+                update()
     if originals:
         originals.flush()
     client.check()

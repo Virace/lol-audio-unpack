@@ -105,7 +105,8 @@ def _overlaps(a, b):
 
 
 class Jobs:
-    def __init__(self):
+    def __init__(self, *, allow_processes=False):
+        self.allow_processes = allow_processes
         self.lock = Lock()
         self.current = None
         self.payload = None
@@ -379,6 +380,7 @@ class Jobs:
                     self._progress,
                     capture=_capture,
                     merge_history=self.merge_history,
+                    allow_processes=self.allow_processes,
                 )
             else:
                 result = selection.execute(

@@ -12,7 +12,7 @@ from time import time_ns
 
 from ..lookup.catalog import Catalog
 from ..lookup.resources import Client, Clip
-from . import portraits
+from . import file_jobs, portraits
 from .library import Objects, directory, encode, fingerprint, read_json, store, versions
 from .manifest import link_events, record_of, scope_of, target_name
 from .paths import ensure_root, layout
@@ -362,9 +362,13 @@ class Originals:
         client.stack.callback(self.flush)
 
     def read(self, number, clip):
+        return self.prepare(number, clip, file_jobs.object_jobs())()
+
+    def prepare(self, number, clip, schedule):
+        """在请求线程读 WAD 和查索引，独立发布原件。调用返回的函数才登记成功。"""
         item = record_of(number, clip)
         if "recovery_issue" in item:
-            return clip.read()
+            return clip.read
         if item.get("lobby"):
             item.pop("skins", None)
         elif self.skins:
@@ -378,29 +382,41 @@ class Originals:
         row = self.db.execute(
             "SELECT item,origin FROM media WHERE name=? AND number=? AND source=?", key
         ).fetchone()
-        data = None
         if row:
             old = json.loads(row[0])
             if origin != row[1] or item["bytes"] != old["bytes"]:
                 raise ValueError("媒体库记录的物理来源已变化，请核对客户端版本")
-            try:
-                data = self.objects.read(old)
-            except FileNotFoundError:
-                pass
-            else:
-                item["sha256"] = old["sha256"]
-                self.stats["reused"] += 1
-                if members.issubset(old.get("indexed", ())):
-                    return data
-        if data is None:
-            data = clip.read()
-            item["sha256"] = fingerprint(data)
-            self.client.check()
-            path = self.objects.path(item["sha256"], lobby=bool(item.get("lobby")))
-            if path.is_symlink():
-                raise ValueError(f"媒体库原件不能是链接 {path}")
-            created = store(path, data, self.client.check)
-            self.stats["added" if created else "reused"] += 1
+            read = schedule(old["sha256"], self.objects.read, old)
+            indexed = members.issubset(old.get("indexed", ()))
+            return partial(
+                self._existing, read, key, item, origin, old["sha256"], indexed, clip
+            )
+        return self._publish(key, item, origin, clip, schedule)
+
+    def _existing(self, read, key, item, origin, digest, indexed, clip):
+        try:
+            data = read()
+        except FileNotFoundError:
+            # 已有登记缺失文件时仍从同一位置补齐，WAD 游标只能由调用线程访问。
+            return self._publish(key, item, origin, clip, file_jobs.object_jobs())()
+        item["sha256"] = digest
+        return self._register(key, item, origin, data, None, indexed)
+
+    def _publish(self, key, item, origin, clip, schedule):
+        data = clip.read()
+        item["sha256"] = fingerprint(data)
+        self.client.check()
+        path = self.objects.path(item["sha256"], lobby=bool(item.get("lobby")))
+        if path.is_symlink():
+            raise ValueError(f"媒体库原件不能是链接 {path}")
+        written = schedule(item["sha256"], store, path, data, self.client.check)
+        return partial(self._register, key, item, origin, data, written, False)
+
+    def _register(self, key, item, origin, data, written, indexed):
+        created = written is not None and written()
+        self.stats["added" if created else "reused"] += 1
+        if indexed:
+            return data
         if self.links is None:
             links = defaultdict(list)
             for event in link_events(self.relations, self.pairs):
@@ -413,7 +429,7 @@ class Originals:
                 for pair in targets:
                     links[pair].append(body)
             self.links = links
-        self.pending.append((key, item, origin, self.links[number, source]))
+        self.pending.append((key, item, origin, self.links[key[1:]]))
         if len(self.pending) >= 128 or len(self.pairs) == 1:
             self.flush()
         return data

@@ -6,6 +6,7 @@ from dataclasses import dataclass, field, replace
 from time import perf_counter
 
 from ..app import Request
+from ..app.file_jobs import Decoders
 from ..app.layout import media_kind
 from ..app.library import directory
 from ..app.paths import local_path
@@ -234,6 +235,7 @@ class _Executor:
     unique_only: bool
     capture: Callable | None
     output: ExportLocation = field(default_factory=ExportLocation)
+    decoders: Decoders | None = None
 
     def process(self, options, row, elapsed, progress, catalog, version):
         retry = self.retries.get(row["target"], {})
@@ -255,6 +257,7 @@ class _Executor:
                 archive=self.action == "archive",
                 unique_only=self.unique_only and bool(options.champion),
                 products=self.products,
+                decoders=self.decoders,
                 remember=self.action == "export" and not self.retries,
                 prime_hero=_prime_hero(self.products, options, row["target"], catalog),
             )
@@ -266,7 +269,9 @@ class _Executor:
                 compact(row)
 
 
-def execute(payload, on_progress, capture=None, *, merge_history=None):
+def execute(
+    payload, on_progress, capture=None, *, merge_history=None, allow_processes=False
+):
     """同一客户端范围可保存原件、导出文件或只读检查事件。"""
     args, planned, executor = _plan(payload, capture, merge_history)
     result = {"status": "ok"}
@@ -280,15 +285,24 @@ def execute(payload, on_progress, capture=None, *, merge_history=None):
         _check_stamp(payload, stamp)
 
     try:
-        run_targets(
-            prepare(args),
-            result,
-            elapsed,
-            executor.process,
-            on_progress,
-            family_order=True,
-            check_source=check_source,
-        )
+        with ExitStack() as stack:
+            # 大厅按标题命名，可能与其他成品的避让名称冲突，整次保留原顺序。
+            if (
+                allow_processes
+                and args.export
+                and not args.lobby
+                and args.format in {"wav", "both"}
+            ):
+                executor.decoders = Decoders(stack)
+            run_targets(
+                prepare(args),
+                result,
+                elapsed,
+                executor.process,
+                on_progress,
+                family_order=True,
+                check_source=check_source,
+            )
     except KeyboardInterrupt:
         result["status"] = "cancelled"
     except Exception as exc:  # noqa: BLE001  与应用入口一致，保留中断前完成的任务。

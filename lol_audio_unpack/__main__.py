@@ -170,7 +170,7 @@ def main():
     parser = argument_parser()
     values = vars(parser.parse_args())
     # 帮助与参数语法错误无需加载格式库。
-    from .app import Request, run
+    from .app.run import Request, execute_request
 
     progress = values.pop("progress")
     if values.get("export") is True:
@@ -185,7 +185,9 @@ def main():
     if progress and not (request.batch or request.media):
         parser.error("--summary 和 --progress 适用于批量任务或媒体目录")
     try:
-        result = run(request, print_progress if progress else None)
+        result = execute_request(
+            request, print_progress if progress else None, cli=True
+        )
     except ValueError as exc:
         parser.error(str(exc))
     # 名单查询保留旧版 JSON 的空数组，其他查询使用单个 ID 或 null。

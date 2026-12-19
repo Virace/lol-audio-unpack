@@ -4,7 +4,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from time import perf_counter
 
-from ..app import Request, diagnostics
+from ..app import Request, diagnostics, file_jobs
 from ..app.automatic import Originals
 from ..app.collection import query_offline
 from ..app.export import export_files
@@ -112,36 +112,47 @@ def _archive(args, client, row, pairs, relations, progress):
             written_bytes=added,
         )
 
-    for number, clip in pairs:
-        before = originals.stats["added"]
-        try:
-            length = len(originals.read(number, clip))
-        except (OSError, EOFError, ValueError) as exc:
-            diagnostics.caught("archive", exc)
-            client.check()
-            row.setdefault("archive_errors", []).append(
-                {
-                    "id": number,
-                    "source": clip.location["source"],
-                    "error": f"{type(exc).__name__}: {exc}",
-                }
-            )
-            stats["unavailable"] += 1
-        else:
-            size += length
-            if originals.stats["added"] > before:
-                added += length
-                written += 1
-            else:
-                reused += 1
-        if not originals.pending:
-            checkpoint()
-        if update:
-            try:
-                update()
-            except KeyboardInterrupt:
-                checkpoint()
-                raise
+    with file_jobs.executor(len(pairs)) as submit:
+        for group in file_jobs.blocks(
+            pairs, lambda pair: pair[1].location.get("bytes", 0)
+        ):
+            schedule = file_jobs.object_jobs(submit)
+            jobs = [
+                file_jobs.defer_errors(originals.prepare, number, clip, schedule)
+                for number, clip in group
+            ]
+            for (number, clip), finish in zip(group, jobs, strict=True):
+                before = originals.stats["added"]
+                try:
+                    length = len(finish())
+                except (OSError, EOFError, ValueError) as exc:
+                    diagnostics.caught("archive", exc)
+                    client.check()
+                    row.setdefault("archive_errors", []).append(
+                        {
+                            "id": number,
+                            "source": clip.location["source"],
+                            "error": f"{type(exc).__name__}: {exc}",
+                        }
+                    )
+                    stats["unavailable"] += 1
+                else:
+                    size += length
+                    if originals.stats["added"] > before:
+                        added += length
+                        written += 1
+                    else:
+                        reused += 1
+                if not originals.pending:
+                    checkpoint()
+            # 回调持有原件，先释放这一组，再准备下组的输入。
+            del jobs, finish
+            if update:
+                try:
+                    update()
+                except KeyboardInterrupt:
+                    checkpoint()
+                    raise
     checkpoint()
     client.check()
     row["status"] = delivery_status(row, stats)
@@ -295,6 +306,7 @@ def deliver(
     archive=False,
     unique_only=False,
     products=None,
+    decoders=None,
     prime_hero=None,
     evidence=None,
     remember=False,
@@ -338,6 +350,7 @@ def deliver(
                 retry_files=retry_files,
                 products=products,
                 prime=prime_hero,
+                decoders=decoders,
             )
             if missing:
                 row["batch"]["total"] += missing

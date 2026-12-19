@@ -7,8 +7,12 @@ import sys
 import tempfile
 import threading
 import wave
-from contextlib import ExitStack, contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext
+from dataclasses import dataclass
+from hashlib import sha256
 from io import BytesIO
+from pathlib import Path
+from typing import BinaryIO
 
 from ..formats import SAMPLE_FORMATS
 from .publish import publish_exclusive
@@ -38,37 +42,48 @@ def defer_interrupt():
         raise KeyboardInterrupt
 
 
+@dataclass(slots=True)
+class _StagedFile:
+    file: BinaryIO
+    moved: bool = False
+
+
 @contextmanager
 def staged(folder):
-    """在输出卷上生成临时文件，校验完成或确认需要合并之后再决定是否发布。"""
-    stack = ExitStack()
+    """同卷暂存。取消、合并、失败和只建链接时都需要清理临时文件。"""
+    pending = None
     try:
-        # 在允许取消前注册清理，覆盖底层已建文件但尚未返回名称的窗口。
+        # 默认 Ctrl+C 延至接管临时文件之后，确保能在 finally 中释放。
         with defer_interrupt():
-            file = stack.enter_context(
-                tempfile.NamedTemporaryFile(dir=folder, delete_on_close=False)  # noqa: SIM115  由 ExitStack 管理
+            pending = _StagedFile(
+                tempfile.NamedTemporaryFile(dir=folder, delete=False)  # noqa: SIM115  由下方 finally 管理
             )
-        yield file
+        yield pending
     finally:
-        with defer_interrupt():
-            stack.close()
+        if pending is not None and not pending.moved:
+            with defer_interrupt():
+                try:
+                    pending.file.close()
+                finally:
+                    Path(pending.file.name).unlink(missing_ok=True)
 
 
-def publish(file, path, check):
-    """同卷独占发布，已有文件即使恰好在核对之后出现也不覆盖。"""
-    file.close()
-    temp = type(path)(file.name)
+def publish(pending, path, check):
+    """关闭后核实来源。独占改名成功后，旧路径可能已归别人，不能再删除。"""
+    pending.file.close()
+    temp = type(path)(pending.file.name)
     check()
-    publish_exclusive(temp, path)
+    with defer_interrupt():
+        pending.moved = publish_exclusive(temp, path)
 
 
 @contextmanager
 def output(path, check):
     if path.exists():
         raise FileExistsError(f"已有文件，拒绝覆盖 {path}")
-    with staged(path.parent) as file:
-        yield file
-        publish(file, path, check)
+    with staged(path.parent) as pending:
+        yield pending.file
+        publish(pending, path, check)
 
 
 class CompareWriter:
@@ -160,11 +175,41 @@ def _write_wav(file, stream, block) -> int:
             if len(block) % width:
                 raise ValueError("PCM 尾块帧不完整")
             frames += len(block) // width
+            if frames > stream.play_samples:
+                raise ValueError(f"解码超出声明帧数 {frames}/{stream.play_samples}")
             wav.writeframesraw(block)
             block = stream.read_frames(4096)
         if not stream.done or frames != stream.play_samples:
             raise ValueError(f"解码未完整结束 {frames}/{stream.play_samples}")
     return frames
+
+
+@dataclass(frozen=True, slots=True)
+class BufferedWave:
+    content: bytes
+    frames: int
+    sample_format: str
+    digest: bytes
+
+
+def decode_buffered(data, options):
+    """工作台子进程只返回短 WAV。超出单项预算时，交还请求端分块写入。"""
+    decoded = None
+
+    def collect(stream, first, _check):
+        nonlocal decoded
+        # 一组最多 48 项，待合并的 PCM 合计至多 96 MiB，另计文件头和进程传输。
+        if stream.play_samples * stream.sample_size * stream.channels > 2 * 1024 * 1024:
+            return
+        buffer = BytesIO()
+        frames = _write_wav(buffer, stream, first)
+        content = buffer.getvalue()
+        decoded = BufferedWave(
+            content, frames, stream.sample_format.name, sha256(content).digest()
+        )
+
+    deliver(data, options, {}, lambda: 0, lambda: None, on_pcm=collect)
+    return decoded
 
 
 def _system_player(command, audio=None):

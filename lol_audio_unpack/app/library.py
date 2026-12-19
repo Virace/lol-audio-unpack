@@ -162,8 +162,9 @@ class Objects:
             prefix = digest[:2]
             parent = self.shards.get(prefix)
             if parent is None:
-                parent = directory(self.root / prefix, create=self.write)
-                self.shards[prefix] = parent
+                # 多个位置可能同时第一次核实同一分目录。只复用检查成功的路径。
+                checked = directory(self.root / prefix, create=self.write)
+                parent = self.shards.setdefault(prefix, checked)
         path = parent / (digest + (".ogg" if lobby else ".wem"))
         if not self.write and path.is_symlink():
             raise ValueError(f"媒体库引用了符号链接 {path}")
@@ -171,6 +172,8 @@ class Objects:
 
     def read(self, item):
         path = self.path(item["sha256"], lobby=bool(item.get("lobby")))
+        if self.write and path.is_symlink():
+            raise ValueError(f"媒体库引用了符号链接 {path}")
         data = path.read_bytes()
         if len(data) != item["bytes"] or fingerprint(data) != item["sha256"]:
             raise ValueError(f"媒体库文件内容已变化 {path}")

@@ -2,6 +2,7 @@
 
 from contextlib import ExitStack
 from dataclasses import replace
+from functools import partial
 from time import perf_counter
 
 from ..lookup.query import describe, query, select
@@ -106,6 +107,7 @@ def execute(
     *,
     wav_buffer=None,
     on_pcm=None,
+    decoders=None,
 ):
     # 列表和参数探测不创建媒体库。仅在取用原件时打开写入路径。
     with ExitStack() as stack:
@@ -140,6 +142,7 @@ def execute(
                     elapsed,
                     on_progress,
                     relations=relations,
+                    decoders=decoders,
                 )
                 return
             if args.collect or args.compare:
@@ -196,6 +199,11 @@ def run(request: Request, on_progress=None, *, wav_buffer=None, on_pcm=None):
 
     单条试听可提供内存流接收完整 WAV，或用 on_pcm 在解码器关闭前按需读取。
     """
+    return execute_request(request, on_progress, wav_buffer=wav_buffer, on_pcm=on_pcm)
+
+
+def execute_request(request, on_progress, *, wav_buffer=None, on_pcm=None, cli=False):
+    """命令行与 Python API 共用请求流程。嵌入调用无需提供多进程启动保护。"""
     if wav_buffer is not None or on_pcm is not None:
         request = _preview_request(request, wav_buffer, on_pcm)
     args = prepare(request)
@@ -219,14 +227,25 @@ def run(request: Request, on_progress=None, *, wav_buffer=None, on_pcm=None):
             from .paths import prepare_output
 
             prepare_output(args.export, needs_library=not args.offline)
-        if args.multiple:
-            from .tasks import run_targets
+        with ExitStack() as stack:
+            dispatch = execute
+            if cli and args.export and args.format in {"wav", "both"}:
+                from .file_jobs import Decoders
 
-            run_targets(args, result, elapsed, execute, on_progress)
-        else:
-            execute(
-                args, result, elapsed, on_progress, wav_buffer=wav_buffer, on_pcm=on_pcm
-            )
+                dispatch = partial(execute, decoders=Decoders(stack))
+            if args.multiple:
+                from .tasks import run_targets
+
+                run_targets(args, result, elapsed, dispatch, on_progress)
+            else:
+                dispatch(
+                    args,
+                    result,
+                    elapsed,
+                    on_progress,
+                    wav_buffer=wav_buffer,
+                    on_pcm=on_pcm,
+                )
     except KeyboardInterrupt:
         result["status"] = "cancelled"
     except Exception as exc:  # noqa: BLE001  保留各格式库的失败类型和已完成的交付。

@@ -1,13 +1,23 @@
 """一次导出里的成品归并。只在执行及失败重试期间保留凭据。"""
 
+from collections.abc import Callable
 from contextlib import ExitStack
 from dataclasses import dataclass
+from functools import partial
 from hashlib import file_digest, sha256
 from pathlib import Path
 
 from ..lookup.resources import identity
-from .delivery import CompareWriter, deliver, publish, staged
+from .delivery import (
+    BufferedWave,
+    CompareWriter,
+    decode_buffered,
+    deliver,
+    publish,
+    staged,
+)
 from .library import directory
+from .request import Request
 
 
 def checked_path(root, relative, *, create=False):
@@ -52,6 +62,10 @@ def _candidate(path, digest):
     return path.with_stem(f"{path.stem} - {digest.hex()[:12]}")
 
 
+def _input_key(version, fmt, extension, digest):
+    return version, "wav:" + extension if fmt == "wav" else fmt, digest
+
+
 def _prior_copy(path, digest, raw_write):
     """用户移走了编辑版，先前为避让它生成的副本仍可能完好。只查这一处。"""
     candidate = _candidate(path, digest)
@@ -63,6 +77,26 @@ def _prior_copy(path, digest, raw_write):
         except FileExistsError:
             return None
     return (candidate, False) if _matches(candidate, digest) else None
+
+
+@dataclass(slots=True)
+class PendingWave:
+    """先让整组开始解码，再按原序给每种成品的第一份安排独立写入。"""
+
+    receive: Callable[[], BufferedWave | None]
+    ordered: Callable
+    independent: Callable
+    version: str | None
+
+    def dispatch(self, scheduled, records):
+        wave = self.receive()
+        if wave is None:
+            return self.ordered
+        key = self.version, "wav", wave.digest
+        if key in records or key in scheduled:
+            return partial(self.ordered, decoded=wave)
+        scheduled.add(key)
+        return self.independent(decoded=wave)
 
 
 class Products:
@@ -83,6 +117,72 @@ class Products:
             raise ValueError(f"已合并的文件内容已变化，请重新核对 {path}")
         return receipt
 
+    def prepare(
+        self,
+        submit,
+        scheduled,
+        options,
+        relative,
+        version,
+        data,
+        raw_digest,
+        raw_write,
+        elapsed,
+        check,
+        row,
+        *,
+        pool=None,
+    ):
+        """同组同内容只让第一份先写。收到结果后才把凭据交给后续位置。"""
+        args = (
+            options,
+            relative,
+            version,
+            data,
+            raw_digest,
+            raw_write,
+            elapsed,
+            check,
+            row,
+        )
+        key = _input_key(version, row["format"], options.input_ext, raw_digest)
+        if options.filename or key in scheduled or key in self.records:
+            return partial(self.save, *args)
+        if row["format"] == "wav" and pool is not None and options.input_ext == "wem":
+            # 子进程不接触路径。不同原件也可能产生同一成品，按原序决定谁发布。
+            request = Request(
+                client=options.client,
+                select_ids=options.select_ids,
+                input_ext=options.input_ext,
+                sample_format=options.sample_format,
+                pcm=True,
+            )
+            ready = pool.submit(decode_buffered, data, request)
+            scheduled.add(key)
+            row["decodes"] = 1
+            return PendingWave(
+                ready.result,
+                partial(self.save, *args),
+                partial(self._independent, submit, args),
+                version,
+            )
+        # WEM 自动名末尾是媒体编号或来源后缀，与避让编辑版的 12 位摘要不同。
+        if row["format"] != "wem":
+            return partial(self.save, *args)
+        scheduled.add(key)
+        return self._independent(submit, args)
+
+    def _independent(self, submit, args, *, decoded=None):
+        single = Products(merge=self.merge)
+        finish = submit(single.save, *args, decoded)
+
+        def commit():
+            outcome = finish()
+            self.records.update(single.records)
+            return outcome
+
+        return commit
+
     def save(
         self,
         options,
@@ -94,15 +194,12 @@ class Products:
         elapsed,
         check,
         row,
+        decoded: BufferedWave | None = None,
     ):
         """相同输入只需解码一次。不同输入生成相同 WAV 时，只发布第一份。"""
         root = options.export
         fmt = row["format"]
-        raw_key = (
-            version,
-            "wav:" + options.input_ext if fmt == "wav" else fmt,
-            raw_digest,
-        )
+        raw_key = _input_key(version, fmt, options.input_ext, raw_digest)
         if self.merge and (prior := self._previous(root, raw_key)):
             return prior.relative, "merged", 0
 
@@ -114,18 +211,29 @@ class Products:
                     if not path.is_file():
                         raise FileExistsError(f"已有目标不是普通文件 {path}")
                     existing = stack.enter_context(path.open("rb"))
+                    pending = None
                     sink = CompareWriter(existing)
                 else:
-                    sink = stack.enter_context(staged(root))
-                writer = _DigestWriter(sink)
-                detail = {}
-                options.wav = path
+                    pending = stack.enter_context(staged(root))
+                    sink = pending.file
                 row["decodes"] = 1
-                deliver(data, options, detail, elapsed, check, wav_buffer=writer)
-                digest = writer.digest.digest()
-                row.update(
-                    frames=detail["frames"], sample_format=detail["pcm"]["format"]
-                )
+                if decoded is None:
+                    writer = _DigestWriter(sink)
+                    detail = {}
+                    options.wav = path
+                    deliver(data, options, detail, elapsed, check, wav_buffer=writer)
+                    row.update(
+                        frames=detail["frames"], sample_format=detail["pcm"]["format"]
+                    )
+                    digest = writer.digest.digest()
+                else:
+                    row.update(
+                        frames=decoded.frames, sample_format=decoded.sample_format
+                    )
+                    sink.write(decoded.content)
+                    sink.flush()
+                    check()
+                    digest = decoded.digest
                 key = (version, fmt, digest)
                 if self.merge and (prior := self._previous(root, key)):
                     self.records[raw_key] = prior
@@ -142,12 +250,12 @@ class Products:
                     relative = path.relative_to(root)
                 elif fmt != "wav":
                     created = raw_write(checked_path(root, relative, create=True))
-                elif isinstance(sink, CompareWriter):
+                elif pending is None:
                     if not sink.matches or existing.read(1):
                         raise FileExistsError(f"已有 WAV 内容不同，未覆盖 {path}")
                     created = False
                 else:
-                    publish(sink, checked_path(root, relative, create=True), check)
+                    publish(pending, checked_path(root, relative, create=True), check)
                     created = True
             except FileExistsError:
                 if options.filename or not path.is_file() or path.is_symlink():
