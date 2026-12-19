@@ -1,97 +1,192 @@
 <div align="center">
 
-<img src="./src/lol_audio_unpack/gui/assets/app_icon.svg" alt="Lol Audio Unpack 程序图标" width="160">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./frontend/public/orbit-dark.svg">
+  <img src="./frontend/public/orbit-light.svg" alt="Lol Audio Unpack 图标" width="144">
+</picture>
 
 # Lol Audio Unpack
 
-[![最新发布版本](https://img.shields.io/github/v/release/Virace/lol-audio-unpack?style=flat&logo=github&label=release)](https://github.com/Virace/lol-audio-unpack/releases/latest)
-[![GitHub 下载量](https://img.shields.io/github/downloads/Virace/lol-audio-unpack/total?style=flat&logo=github&label=downloads)](https://github.com/Virace/lol-audio-unpack/releases)
-[![Python 3.10 或更新版本](https://img.shields.io/badge/python-%3E%3D3.10-3776AB?style=flat&logo=python&logoColor=white)](#从仓库运行)
-[![GPLv3 许可证](https://img.shields.io/badge/license-GPLv3-blue?style=flat)](LICENSE)
-[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/Virace/lol_extract_voice)
+[![最新发布版本](https://img.shields.io/github/v/release/Virace/lol-audio-unpack?include_prereleases&style=flat&logo=github&label=release)](https://github.com/Virace/lol-audio-unpack/releases)
+[![平台: Windows | Linux | macOS](https://img.shields.io/badge/platform-Windows_%7C_Linux_%7C_macOS-4776f4?style=flat)](#下载便携包)
+[![许可证: AGPL-3.0-only](https://img.shields.io/badge/license-AGPL--3.0--only-0B7285?style=flat)](LICENSE)
+[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/Virace/lol-audio-unpack)
 
 <!-- project-summary -->
-提取、查找、试听并导出英雄联盟语音和音效的桌面工具。
+**V4 全新版本**：从英雄联盟本地客户端或离线媒体库按需查找、流式试听并导出语音、音效与音乐——找一条声音无需先解包整个游戏，**相比 V3 版本**批量导出与整库处理**提速 3～7.5 倍**。
 <!-- /project-summary -->
 
 </div>
 
-[GitHub 下载](https://github.com/Virace/lol-audio-unpack/releases/latest) · [Gitee 下载](https://gitee.com/x-item/lol-audio-unpack/releases) · [界面使用](docs/gui/usage.md) · [控制台使用](docs/cli-package.md) · [Python API](docs/api/python_api.md)
+![本机声音工作台（海克斯主题）：按英雄与技能查找、流式试听并导出音频](./docs/images/workbench-hextech.png)
 
-![实体总览中查找与试听游戏音频](docs/images/gui.png)
+## 目录
 
-## 你可以做什么
+- [下载便携包](#下载便携包)
+- [快速使用](#快速使用)
+  - [1. 本机声音工作台（图形界面）](#1-本机声音工作台图形界面)
+  - [2. 命令行（`lau`）](#2-命令行lau)
+- [为什么升级到 V4](#为什么升级到-v4)
+  - [功能与体验升级](#功能与体验升级)
+  - [V3 与 V4 速度实测对比](#v3-与-v4-速度实测对比)
+- [进阶与开发文档（Python API / 克隆仓库运行）](#进阶与开发文档)
+- [维护者与感谢](#维护者与感谢)
+- [许可证](#许可证)
 
-- **提取游戏音频**：处理英雄、地图和明确选定的本地资源包，保留原始 WEM 文件与音频 ID。
-- **查找与试听**：按事件浏览语音、音效和音乐；没有事件映射时，也能从全部音频中试听。
-- **导出与自动化**：选择需要的音频导出 WAV，或使用控制台 / Python API 批量处理。
+## 下载便携包
 
-程序读取本地游戏文件。使用前需要已安装的英雄联盟客户端，或符合要求的
-[本地资源目录](docs/api/prepared_source.md)；客户端资源由用户自行准备。
+推荐直接下载对应系统的**免安装便携包**（内置运行环境与音频解码库，无需安装 Python，实测启动与首声响应比直接运行 Python 源码更快）。
 
-## 下载与开始使用
+下载地址：[GitHub Releases](https://github.com/Virace/lol-audio-unpack/releases) · [Gitee Releases](https://gitee.com/x-item/lol-audio-unpack/releases)
+*（新版本先在 GitHub 发布，再同步至 Gitee；V4 首个版本正式发布前，发布页暂显示 V3 历史稳定版。）*
 
-在 [GitHub Releases](https://github.com/Virace/lol-audio-unpack/releases/latest) 中选择需要的附件。
-中国境内用户也可到 [Gitee Releases](https://gitee.com/x-item/lol-audio-unpack/releases) 下载同一版本的程序。
-新版本先在 GitHub 发布，再同步到 Gitee；同步未完成时，Gitee 的版本可能稍晚。网盘由维护者手动更新。
-发布页目前提供 Windows x64 打包版；Linux、macOS 等系统可 [从仓库运行](#从仓库运行)，无需打包。
+| 操作系统 | 完整版（含图形工作台 + 命令行，推荐） | 纯命令行版（仅 CLI，体积更精简） | 解压后运行入口 |
+| --- | --- | --- | --- |
+| **Windows x64** | `lol-audio-unpack-<版本>-win-amd64-full.zip` | `lol-audio-unpack-<版本>-win-amd64-cli.zip` | `lau-web.exe` / `lau.exe` |
+| **Linux x86_64** | `lol-audio-unpack-<版本>-linux-x86_64-full.tar.gz` | `lol-audio-unpack-<版本>-linux-x86_64-cli.tar.gz` | `./lau-web` / `./lau` |
+| **macOS Apple Silicon** | `lol-audio-unpack-<版本>-macos-arm64-full.tar.gz` | `lol-audio-unpack-<版本>-macos-arm64-cli.tar.gz` | `./lau-web` / `./lau` |
 
-| 版本 | 附件名称 | 使用方式 |
+将压缩包解压到任意有写权限的目录即可使用；配置与默认媒体库自动保存在程序目录旁的 `config/` 与 `output/` 下（若放在 Windows C 盘，首次使用时需手动选择存储位置）。可直接使用本地游戏客户端或已有媒体库。
+
+## 快速使用
+
+### 1. 本机声音工作台（图形界面）
+
+解压 `full` 完整版便携包后：
+
+- **Windows**：双击 `lau-web.exe`（或在终端运行 `.\lau-web.exe`）；
+- **Linux / macOS**：在解压目录执行 `./lau-web`。
+
+~~~powershell
+# 默认启动地址为 http://127.0.0.1:17632/（按 Ctrl+C 停止；可在设置中开启“下次启动时自动打开浏览器”）
+.\lau-web.exe
+
+# 也可在启动时直接传入客户端目录与语言；端口被占用时加 --port 0 自动分配
+.\lau-web.exe 'D:\Games\League of Legends' --locale zh_CN
+~~~
+
+在浏览器打开 `http://127.0.0.1:17632/` 后三步即可上手：
+
+1. **选择来源**：首次打开选择游戏客户端目录（根目录、`Game` 子目录或 macOS 的 `League of Legends.app` 均可）、音频语言和存储位置；未安装游戏时也可直接点**“打开已有媒体库”**纯离线使用。
+2. **直觉查找**：
+   - 左栏选英雄、经典模式或地图，支持**外号、拼音与模式名**（如搜 `奥巴马`、`爱射`、`aobama`、`极地大乱斗`）；
+   - 搜索框直接输入 `大招 语音`、`初遇 亚索`、`VO:Laugh`、装备名称，或用 `id:1578307795` 跨对象精确查媒体编号；
+   - 皮肤列表默认隐藏无独立音频的款式与炫彩，支持多皮肤勾选同屏对照；普通与经典同款自动合并。
+3. **试听、收藏与导出**：
+   - 点击任意条目边解码边播放（`↑` / `↓` 切条，`Space` 播放或暂停），长音乐可直接点击波形跳转未播段落，点爱心即可收藏并将原件存入本地媒体库；
+   - 勾选需要的声音，右侧一键导出 **WAV（支持 PCM 16/24/32 位、Float）或原始 WEM / 大厅 OGG**，单条导出支持用台词命名并实时预览保存路径；
+   - 切到**“批量处理”**可整批入库或导出音频（可选**“仅取独有音频”**自动剔除与原皮共用的内容）。
+
+工作台默认使用**海克斯**主题，喜欢**清爽**风格可以在“设置 → 工作台 → 外观”中切换并保存。
+
+![本机声音工作台批量处理：普通与经典模式合并、仅取独有音频与 WAV 采样设置](./docs/images/workbench-batch.png)
+
+更多界面图解、多皮肤对照、快捷键、区间循环与存储迁移见 [本机声音工作台使用指南](docs/workbench.md)。
+
+---
+
+### 2. 命令行（`lau`）
+
+解压 `cli` 或 `full` 便携包后直接调用 `lau.exe`（Linux / macOS 为 `./lau`），标准输出返回结构化 JSON，方便在终端或脚本中批量处理：
+
+~~~powershell
+$client = 'D:\Games\League of Legends'
+
+# ① 查英雄名单、皮肤列表与“大招”相关事件（只读）
+.\lau.exe $client --locale zh_CN --champions 亚索
+.\lau.exe $client 亚索 --locale zh_CN --skins
+.\lau.exe $client 亚索 --locale zh_CN --search 大招
+
+# ② 查看单条事件的候选媒体 ID，选定一条直接播放或导出 WAV / WEM
+.\lau.exe $client 亚索 --locale zh_CN --event Play_vo_Yasuo_YasuoR_cast3D
+.\lau.exe $client 亚索 --locale zh_CN --event Play_vo_Yasuo_YasuoR_cast3D --select 1578307795 --play
+.\lau.exe $client 亚索 --locale zh_CN --event Play_vo_Yasuo_YasuoR_cast3D --select 1578307795 --wav .\yasuo_r.wav
+
+# ③ 批量导出：导出整个事件的所有候选，或一次导出多位英雄全皮肤与地图音频
+.\lau.exe $client 亚索 --locale zh_CN --event Play_vo_Yasuo_YasuoR_cast3D --export .\Yasuo-R --format wav
+.\lau.exe $client --locale zh_CN --target 'Annie:*' --target 'Teemo:*' --target map:11 --export .\Clips --format wav --group-type
+
+# ④ 保存全客户端音频，游戏更新后对比音频与事件变化
+.\lau.exe $client --locale zh_CN --all-champions --all-maps --collect .\FullLibrary --summary --progress
+.\lau.exe $client --locale zh_CN --all-champions --all-maps --compare .\FullLibrary --changes-only
+
+# ⑤ 脱离游戏客户端，直接从离线媒体库检索并重新导出 WAV
+.\lau.exe .\FullLibrary Yasuo --offline --skin 0 --search 大招
+.\lau.exe .\FullLibrary Yasuo --offline --skin 0 --export .\Offline-Yasuo --format wav
+~~~
+
+> [!IMPORTANT]
+> **从 V3 升级请注意**：① 第一个位置参数直接传客户端或媒体库目录（不再用 `--game-path`）；② `--champions` 现用于**查英雄名单**，查单个英雄请放在第二个位置参数，批量请用 `--target '英雄:*'` 或 `--all-champions`；③ V3 输出目录不能直接作为 V4 媒体库导入，请使用新目录。旧命令完整迁移对照见 [从 V3.11.1 到 V4](docs/v3-v4.md)。
+
+完整参数说明、同号多来源选择与退出码见 [命令行快速入门](docs/cli-package.md) 和 [CLI 参数与返回值](docs/api/cli_api.md)。
+
+## 为什么升级到 V4
+
+在 V3 中，哪怕你只想找一句“亚索开大招”的台词，首次按事件试听前也必须先选好对象、更新索引、提取音频并生成事件映射；单文件程序每次启动还要先解压到临时目录。
+
+**V4 把“先听一条”和“存下一整套”彻底分开**：连上游戏客户端直接搜英雄或技能词，程序只追踪当前事件关联的资源并边解码边播放；挑中哪几条就只导出哪几条，需要长期存档或追踪补丁变化时，再整批去重入库并对比版本差异。
+
+### 功能与体验升级
+
+| 使用场景 | V3.11.1 | V4 |
 | --- | --- | --- |
-| Windows x64 界面版 | `LolAudioUnpack-<版本>-windows-x64.exe` | 下载后直接打开，无需安装 Python |
-| Windows x64 控制台版 | `LolAudioUnpack-CLI-<版本>-windows-x64.exe` | 在 PowerShell 等终端中运行，参数见 [控制台指南](docs/cli-package.md) |
+| **下载与启动** | 仅 Windows 单文件 `.exe`，每次启动需自解压至临时目录 | **Windows / Linux / macOS 三平台免安装便携包**：预展开目录即开即用，启动与首声响应比直接跑 Python 源码更快 |
+| **首次找一句台词** | 先更新索引 → 提取音频 → 生成事件映射 → 再进总览试听 | **零前置解包**：直连客户端查找，工作台约 **0.29 秒**拿到第一段音频 |
+| **交互界面** | PySide6 桌面界面（`unpack-gui`），需等提取任务完成后浏览 | **三栏本机浏览器工作台（`lau-web`）**：流式播放、长音乐点击波形直接跳转未播区间，提供海克斯与清爽（浅/深色动态取色）双主题 |
+| **检索方式** | 按对象名、编号与已生成的原始事件列表查找 | 支持**英雄外号与拼音**（如 `奥巴马`、`爱射`）、**自然技能与场景词**（`大招`、`初遇 亚索`）、装备名、原始事件名及 `id:媒体编号` |
+| **皮肤与模式去重** | 普通英雄、经典模式与共用音频的皮肤需人工分辨或全量提取 | 默认折叠无独立音频的款式与炫彩，**普通与经典同款自动合并**，批量支持**“仅取独有音频”** |
+| **多版本离线媒体库** | 全局内容池 + 可见分类硬链接 + 逐目标反复合并的全库音频索引 | **SHA-256 全局原件去重**：多个游戏版本共用一份原始音频、各自独立保留事件关系；脱离客户端也能离线检索、试听和重导 |
+| **游戏更新核对** | 无内置跨版本内容与事件关系比对 | 先用 `--collect` 保存当前版本，游戏更新后用 `--compare` 查看哪些音频和事件发生了变化 |
 
-界面的基本流程：
+### V3 与 V4 速度实测对比
 
-1. 设置游戏目录和输出目录，等待英雄与地图列表准备完成。
-2. 在执行中心选择对象和处理动作，创建任务并核对范围。
-3. 在实体总览查找、试听，选择需要的音频导出 WAV。
+以下为同一台机器上的实测结果（国服 `16.24.8476386` `zh_CN`，Windows 11 x64，Ryzen 9 3950X，64 GiB 内存，NVMe 读取客户端 / SATA SSD 写出）：
 
-操作方法见 [界面使用说明](docs/gui/usage.md)，常见疑问见 [常见问题](docs/faq.md)。
-**编辑音频前，请先导出或复制到输出目录之外。**
+| 任务场景 | V3.11.1 | V4 | 相比 V3 提升幅度与核验结果 |
+| --- | ---: | ---: | --- |
+| **首次查找和试听亚索大招语音** | 需先走索引、提取与映射 | **便携包 CLI 查到候选 0.19 秒**<br>**工作台收到首段音频 0.29 秒** | **免除前置解包**，选中一条就能试听 |
+| **四英雄全皮肤导出 1,407 份 WEM**（新目录起步） | 21.78 秒<br>*（已有索引 9.92 秒）* | **2.91 秒** | **快 7.5 倍（节省 86.6%）**；对比已有索引的 V3 仍**快 3.4 倍**，且同时自动留存离线原件 |
+| **安妮离线转码 642 份 PCM16 WAV** | 11.56 秒 | **1.86～1.92 秒** | **快 6.0 倍（节省 83%～84%）**，声道、采样率、帧数与全部 PCM 逐项一致 |
+| **整库导出可见 WEM**（173 英雄 9,323 皮肤 + 6 地图目标） | 24 分 21 秒<br>*（251,773 份）* | **7 分 33 秒**<br>*（Rust 扩展包 **7 分 20 秒**）* | **快 3.2～3.3 倍（少等约 17 分钟，省 69%～70%）**；V4 导出 256,431 份并自动建库，100% 覆盖 V3 全部可见记录且多保留 4,658 个多来源位置 |
 
-## 从仓库运行
+V4 新增及大批量处理的同机实测耗时：
 
-需要 Python 3.10 或更新版本，以及 [uv](https://docs.astral.sh/uv/getting-started/installation/)。
-Linux（如 Ubuntu、Debian、Fedora）、macOS 和其他 UNIX 系统可直接使用源码，安装项目依赖后运行。
-游戏目录须符合 [本地资源要求](docs/api/prepared_source.md)；macOS 的实际客户端目录与完整流程尚未实测。
+| V4 任务场景 | 实测耗时 | 说明 |
+| --- | ---: | --- |
+| **亚索全皮肤批量导出 2,510 份 WAV** | 客户端直出 **7.60 秒** / 离线库 **4.92～5.21 秒** | 自动启用多进程解码池；工作台按成品去重合并为 2,390 份 WAV 首跑 **8.41 秒**、重跑 **3.86 秒** |
+| **首次将全客户端音频存入媒体库**（`--collect`） | **2 分 08 秒～2 分 16 秒** | 256,431 个位置全局去重存为 **225,837 份原件**（省约 465 MiB）；同版重跑仅 **55.7～61.0 秒** |
+| **对比客户端与媒体库**（`--compare`） | **51.07～56.81 秒** | 对比 256,431 个位置的音频，查看事件变化 |
+| **只读审计全客户端对象与事件关系**（`--audit`） | **12.12～17.82 秒** | 检查 173 位英雄和 6 个地图目标的事件与音频，不写文件 |
 
-在终端中执行，PowerShell、bash、zsh 均可：
+完整测试环境、多轮统计口径与分段耗时归因见 [三种配置实测对比](docs/performance-comparison.md) 与 [从 V3.11.1 到 V4](docs/v3-v4.md)。
 
-```sh
-git clone https://github.com/Virace/lol-audio-unpack.git lol_audio_unpack
-cd lol_audio_unpack
-uv sync --extra gui
-uv run unpack-gui
-```
+## 进阶与开发文档
 
-只使用控制台 / Python API 时执行 `uv sync` 即可。例如更新并提取 Annie 的音频：
+克隆仓库运行、从源码构建打包以及 Python API 集成面向开发者与脚本用户，均整理在独立文档中：
 
-```powershell
-uv run unpack update extract --champions Annie --game-path "<游戏目录>"
-```
-
-## 文档
-
-| 我想做什么 | 文档 |
+| 我想了解什么 | 对应文档 |
 | --- | --- |
-| 用界面提取、试听和导出 | [界面使用说明](docs/gui/usage.md) |
-| 找峡谷背景音乐、五杀播报、装备音效或英雄台词 | [音频查找指南](docs/gui/audio-search.md) |
-| 批量处理、使用配置文件 | [控制台使用说明](docs/cli-package.md) · [示例 INI](config/lol-audio-unpack.example.ini) |
-| 在 Python 脚本中调用 | [API 总览](docs/API.md) · [Python API](docs/api/python_api.md) |
-| 了解本地输入与输出目录 | [本地游戏目录](docs/api/prepared_source.md) · [音频文件与输出目录](docs/audio-and-output.md) |
-| 参与开发、打包或维护网站 | [开发文档](docs/development/README.md) · [网站维护](docs/development/doc-site.md) |
+| 工作台界面图解、多皮肤对照、快捷键、收藏与存储迁移 | [本机声音工作台使用指南](docs/workbench.md) |
+| V3 到 V4 的完整命令迁移表与两代实测记录 | [从 V3.11.1 到 V4](docs/v3-v4.md) |
+| V3、V4 通用包与 Rust 平台包的性能对比及优化拆分 | [三种配置实测对比](docs/performance-comparison.md) |
+| 命令行查事件、选候选、试听与保存第一条语音 | [命令行快速入门](docs/cli-package.md) |
+| 完整 CLI 参数组合、同号多来源选择、JSON 字段与退出码 | [CLI 参数与返回值](docs/api/cli_api.md) |
+| 保存原件、离线导出与游戏更新前后对比 | [媒体库、导出文件与版本](docs/audio-and-output.md) |
+| **在 Python 脚本中调用 API（`Request` / `run`）** | [Python API 文档](docs/api/python_api.md) |
+| **克隆仓库用 `uv` 运行、构建前端与本地打包便携包** | [克隆仓库与源码构建](docs/development.md) |
+| 用“亚索大招”理解按需读取原理与内部模块分层 | [从“亚索大招”到一条语音](HOW_IT_WORKS.md) · [应用架构](docs/architecture.md) |
+| 复现性能基准与 Python 3.15 采样分析 | [复测 V4 性能](docs/performance.md) |
 
-全部入口见 [文档导航](docs/README.md)。
+全部文档索引见 [V4 文档目录](docs/README.md)。
 
 ## 维护者与感谢
 
 由 [Virace](https://github.com/Virace) 维护，个人博客：[孤独的未知数](https://x-item.com)。
 
-感谢 [bnk-extract](https://github.com/Morilli/bnk-extract)、
-[lol-file-parser](https://github.com/Pupix/lol-file-parser)、
-[CDTB](https://github.com/CommunityDragon/CDTB) 和 [vgmstream](https://github.com/vgmstream/vgmstream)。
+感谢 [bnk-extract](https://github.com/Morilli/bnk-extract)、[lol-file-parser](https://github.com/Pupix/lol-file-parser)、[CDTB](https://github.com/CommunityDragon/CDTB) 和 [vgmstream](https://github.com/vgmstream/vgmstream)。
 
 ## 许可证
 
-[GPLv3](LICENSE)
+本项目采用 [GNU Affero General Public License v3.0 only (`AGPL-3.0-only`)](LICENSE) 许可。
+
+任何修改、分发本项目的衍生作品，或基于本项目逻辑通过网络对外提供服务，均须按相同 `AGPL-3.0-only` 协议完整公开对应源代码，禁止闭源集成。

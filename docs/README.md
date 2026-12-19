@@ -1,0 +1,29 @@
+# Lol Audio Unpack V4 文档
+
+这里整理了 V4 的使用指南、迁移对照、性能数据、架构说明与开发环境配置。普通用户可直接下载免安装便携包运行 `lau-web` 或 `lau`；从源码仅使用 CLI 或 Python API 时无需构建前端，第三方 Python 安装包仅包含 Python API。
+
+| 想做什么 | 文档 |
+| --- | --- |
+| 用浏览器工作台查找、试听、收藏、导出和批量处理 | [本机声音工作台使用指南](workbench.md) |
+| 从 V3 迁移命令、查看升级变化和实测对照 | [从 V3.11.1 到 V4](v3-v4.md) |
+| 对比 V3、V4 通用包与 Rust 平台包的性能 | [三种配置实测对比](performance-comparison.md) |
+| 用命令行查找、试听并导出第一条语音 | [命令行快速入门](cli-package.md) |
+| 查完整 CLI 参数、JSON 输出与退出码 | [CLI 参数与返回值](api/cli_api.md) |
+| 保存原件、离线导出、对比游戏更新前后的变化 | [媒体库、导出文件与版本](audio-and-output.md) |
+| 在 Python 脚本中调用搜索、解码和审计 | [Python API](api/python_api.md) |
+| 准备开发环境、构建前端、打包便携版和 Python 库 | [开发环境与构建](development.md) |
+| 追踪一次查找请求怎样变成可读音频 | [查找、解包与应用架构](architecture.md) · [从“亚索大招”到一条语音](../HOW_IT_WORKS.md) |
+| 复测性能基准与 Python 3.15 采样 | [复测 V4 性能](performance.md) |
+
+## 先看你手里有什么
+
+| 已知信息 | 下一步 |
+| --- | --- |
+| 英雄和技能 | 用 `--search 大招` 找原始事件，区分施放语音、音效和停止动作 |
+| 原始事件名 | 用 `--event` 查播放候选，一个事件可能对应多条录音 |
+| 音频类型或媒体 ID | 用 `--media` 直接浏览媒体目录；缺少事件关系时也能使用 |
+| 一份 V4 媒体库 | 用 `--offline` 在已保存范围内查找、试听或重新导出 |
+
+事件名和媒体 ID 都可能随游戏版本变化，挑选具体台词仍以试听为准。
+
+维护者可继续查阅[产品说明](../PRODUCT.md)、[数据约束](../PROJECT_CONSTRAINTS.md)、[设计说明](../PROJECT_DESIGN.md)和[开发规范](../PROJECT_STANDARD.md)。

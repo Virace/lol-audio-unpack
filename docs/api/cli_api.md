@@ -1,0 +1,133 @@
+# CLI 参数、返回值和退出码
+
+[文档目录](../README.md) · [安装与第一条语音](../cli-package.md) · [Python API](python_api.md)
+
+~~~text
+lau 客户端目录 英雄 [范围] 查询方式 [选择] [操作]
+lau 客户端目录 --map 编号 [范围] 查询方式 [选择] [操作]
+lau 客户端目录 批量目标 [操作]
+lau 库或版本或目标目录 [英雄 | --map 编号] --offline [查询方式] [选择] [导出]
+~~~
+
+下面以 PowerShell 为例说明参数组合。使用免安装便携包时将命令前缀 `uv run --locked lau` 替换为解压目录中的 `.\lau.exe`（Linux / macOS 为 `./lau`）即可。把 `$client` 设为包含 `Game` 的本机路径（也可直接传 `Game` 子目录或 macOS 的 `League of Legends.app`，程序会核对布局并定位根目录）。离线路径仍按库、版本或目标目录解释。查看当前版本支持的参数可用 `lau --help`。
+
+## 选范围
+
+| 参数 | 作用和限制 |
+| --- | --- |
+| `英雄` | 内部名、编号或本地资料中的精确名称，如 `Yasuo`、`157` 或 `亚索`。经典英雄用独立编号或内部名，如 `Jade_Wukong` |
+| `--map N` | 地图编号，`0` 为 Common。与英雄和皮肤互斥 |
+| `--locale zh_CN` | 音频语言。只有一个语言包时自动选择，多个时显式指定。资料包可回退到 `default`，不会因此换音频语言 |
+| `--skin N`、`--all-skins` | 传 `--skins` 结果里的 `skin` 序号，默认 0。媒体查询可重复指定或选全部皮肤与炫彩 |
+| `--ownership` | 查看英雄所有皮肤共用哪些音频包。容器的 `declared_by` 列出完整皮肤 ID，`owner` 表示整理归属，不扩大输出范围 |
+| `--category 名称` | 限定原始分类，按返回的 `categories` 填写，如 `Yasuo_Base_VO` |
+| `--lobby` | 英雄媒体查询附加大厅选用、禁用语音和音效。加 `--category Lobby` 只查大厅 |
+
+## 选择一种查询方式
+
+| 参数 | 返回内容 |
+| --- | --- |
+| `--champions [关键词]` | 查本地名单，省略关键词列出可用英雄。此时不传英雄位置参数 |
+| `--skins` | 列出指定英雄的皮肤、炫彩和父级 |
+| `--search 技能` | 按 Q、W、E、R、P、被动、大招、终极技能或本地技能名查找事件名。返回 `search` 和 `events` |
+| `--events [子串]` | 按原名做忽略大小写的子串匹配，省略子串列出全部事件名 |
+| `--event 原名` | 精确匹配事件名，按播放关系查 `candidates`。同名事件可用 `--category` 限定 |
+| `--media` | 直接列出所选范围内的音频 |
+
+`--events` 和 `--search` 只列出事件。使用 `--search` 时，看 `search.status` 区分 `matched`、未识别关键词 `unknown` 和已识别技能但没有匹配事件的 `no_match`。命中依据在 `events[].evidence`。要取声音，改用 `--event` 或 `--media`。
+
+~~~powershell
+$client = 'D:\Games\League of Legends'
+uv run --locked lau $client Yasuo --locale zh_CN --events YasuoR
+uv run --locked lau $client Kayle --locale zh_CN --skin 67 --ownership --media
+uv run --locked lau $client Yasuo --locale zh_CN --lobby --category Lobby
+~~~
+
+## 同号媒体
+
+`candidates[].id` 是媒体 ID，`locations` 列出它在本次范围内的位置。国服 16.24 的地图 11 有一首音乐同时出现在普通和季节资源里。下面不限定分类，先列出四个位置，再按完整来源选普通版 WPK。
+
+~~~powershell
+$map = @($client, '--map', '11', '--locale', 'zh_CN', '--media')
+$music = uv run --locked lau @map | ConvertFrom-Json
+$locations = ($music.candidates | Where-Object id -eq 1033476362).locations
+$locations | Format-Table bytes, source -Wrap
+$source = 'Map11.wad.client/ASSETS/Sounds/Wwise2016/SFX/Shared/MUS_Map11_audio.wpk'
+if ($source -cin $locations.source) {
+    uv run --locked lau @map --select 1033476362 --source $source --pcm
+}
+~~~
+
+只浏览时，同号多来源可能使结果为 `partial`。选一条时请复制当前结果里的 `source`，不要按位置顺序猜。即使限定来源仍不唯一，也会拒绝单选。大厅 OGG 按英雄编号归组，选具体录音同样要看来源。
+
+## 单条和批量交付
+
+| 参数 | 用法 |
+| --- | --- |
+| `--select ID`、`--source 来源` | 单条交付需要一个 ID。`--source` 仅配一个 ID。单对象的导出、入库和版本核对可重复选 ID，省略则处理范围内所有位置 |
+| `--wem 路径` | 原样保存 WEM。大厅原件仍用这个参数，路径须以 `.ogg` 结尾 |
+| `--pcm` | 解码首块，至多 4,096 帧。JSON 给出参数和帧数，不输出 PCM 字节 |
+| `--play`、`--wav 路径` | 默认设备同步播放、写完整 WAV，可同时使用。Linux 播放需要 `aplay`，macOS 使用 `afplay`。原件与 WAV 要给不同路径 |
+| `--sample-format` 或 `--wav-format` | 传 `pcm16`（默认）、`pcm24`、`pcm32`、`float` 或 `auto`（沿用解码器格式）。忽略循环，保留采样率 |
+| `--export [目录]` | 独立批量导出。省略目录时使用默认 `exports` 和描述性命名，指定目录时按编号命名。不能与单条交付、入库、审计或核对同时用 |
+| `--format wem`、`wav`、`both` | 仅配 `--export`。默认原件（含大厅 OGG）、只导 WAV、两者都导 |
+| `--group-type`、`--group-event` | 独立导出按类型、事件分目录。同时用时先类型后事件。多事件分别写出，缺关系归入“未关联事件” |
+| `--filename 名称` | 单对象独立导出一个位置时指定文件名，自动补格式后缀，不能含目录 |
+| `--hardlink` | 仅独立导出原件时可选，要求同卷。原地改写硬链接也会改动库内原件，计划编辑时请保持默认复制 |
+
+从游戏导出和播放会增量保存原件。路径、覆盖和备份规则见[媒体库说明](../audio-and-output.md)。命令行批量导出 `wav` 或 `both` 时，大目标可自动启用[独立解码进程](../architecture.md#保存和复用)。`--jobs` 不控制转码。
+
+## 批量目标和任务
+
+~~~powershell
+uv run --locked lau $client --locale zh_CN --target 'Kayle:*' --target Yasuo:0 --target map:11 --audit --summary
+uv run --locked lau $client --locale zh_CN --all-champions --all-maps --media --summary --progress
+~~~
+
+| 参数 | 作用和限制 |
+| --- | --- |
+| `--target 英雄:序号`、`--target '英雄:*'`、`--target map:编号` | 可重复。同一英雄的选择会合并。不能再加单对象、单条选择或全量选项 |
+| `--all-champions`、`--all-maps` | 选本地名单和资源包共有的常规英雄及全部皮肤、Common 和本地编号地图。可以合用，经典英雄需单独指定 |
+| `--audit` | 检查事件、播放关系和音频目录，不能限定单个事件或 ID。不逐条解码 |
+| `--collect 库根` | 保存固定范围的原件和关系，返回 `version_dir` 和每个已完成目标的 `collection` |
+| `--compare 旧版目录` | 用相同选择对比新旧版本的音频和事件。`--changes-only` 只列变化及未核实项，不能与 `--summary` 合用 |
+| `--offline` | 第一个路径改传已保存的库、版本或目标目录。可配单条交付或独立导出，无需客户端 |
+| `--snapshot 名称` | 在库根新增或指定同范围快照，适用于入库、离线和核对 |
+| `--jobs N` | 只控制 `--collect` 和 `--compare` 的来源摘要作业数，1 至 8，默认 1。独立文件的读写由[批量处理](../architecture.md#保存和复用)另行调度 |
+| `--summary` | 本地媒体目录或批量任务仅保留统计、状态和错误，省略明细 |
+| `--progress` | 媒体目录或批量任务向标准错误逐行写 JSON 进度，标准输出仍是一份最终结果 |
+
+审计、入库、核对和离线读取至多选一项。批量任务默认使用媒体范围。只列出多个目标、不指定操作时汇总目录。批量导出时，指定的独立目录下按目标分子目录。
+
+## 读取结果
+
+正常进入应用后，标准输出为一个 JSON 对象。在 PowerShell 中用 `ConvertFrom-Json` 解析，紧接着读取 `$LASTEXITCODE`。采集进度时分开两个输出流。
+
+| 退出码 | `status` | 下一步 |
+| ---: | --- | --- |
+| 0 | `ok` | 根据任务读结果。技能查询另看 `search.status` |
+| 1 | `failed` | 检查 `error`、范围、来源和输出位置 |
+| 2 | 参数错误 | 查看标准错误的用法说明，可能没有结果 JSON |
+| 3 | `partial` | 核对多来源、缺少的媒体、关系和已交付文件，保留可用结果 |
+| 130 | `cancelled` | 检查已完成的目标和剩余数量 |
+
+单个目标先看 `request`、`versions`、`locale`，再看查询或交付结果。多目标先看 `totals.statuses` 和 `totals.unstarted`，再查 `targets[]`。每个对象单独报告状态。
+
+- `positions` 统计媒体位置，`multiple_sources` 统计多来源 ID。位置数可能大于 ID 数。
+- `batch.completed`、`written`、`reused`、`unavailable` 分别记录完成、新写、复用和不可用数量。导出按输出文件计，入库按位置处理，`written_bytes` 只计新增音频。
+- `unresolved` 表示查询仍有缺口。审计和入库还会报告 `relations`、`relation_issues` 和 `missing_media`。独立导出逐项失败看 `export_errors`。
+- `query_wad_bytes` 和 `wad_bytes` 为查询阶段和请求结束时累计向 WAD 请求的字节数。`query_ms`、`pcm.ready_ms` 和 `total_ms` 都从应用开始执行计时，不能相加。多目标的单项目时长看 `targets[].ms`。
+
+### 实例，为什么审计返回 3
+
+上面的三目标审计在国服 16.24.8476386、`zh_CN` 返回了以下结果。三个目标都执行完毕，`totals.unstarted` 为 0。
+
+| 目标 | 状态 | 媒体位置 | 多来源 ID | 未完整解析的事件 | 缺少音频的事件 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `Kayle:*` | `partial` | 1,281 | 1 | 0 | 0 |
+| `Yasuo:0` | `ok` | 221 | 0 | 0 | 0 |
+| `map:11` | `partial` | 5,179 | 303 | 304 | 15 |
+
+凯尔有一个 ID 对应多个位置，单选时需要指定来源。地图 11 有些事件没能完整解析，还有些找不到对应的音频。三个目标的 `unavailable` 都是 0。要看具体事件，去掉 `--summary` 后重新运行 `--audit`。
+
+参数定义见[命令行入口](../../lol_audio_unpack/__main__.py)，组合限制和默认值见[请求校验](../../lol_audio_unpack/app/request.py)。

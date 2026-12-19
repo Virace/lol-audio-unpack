@@ -1,0 +1,122 @@
+# 媒体库、导出文件与版本
+
+[文档目录](README.md) · [CLI 参数](api/cli_api.md) · [存储实现](architecture.md#保存和复用)
+
+想把声音放进剪辑软件，用 `--wav` 或 `--export --format wav`。想在游戏更新以后重新取回原始音频，保留媒体库。还想知道同一批声音在两个版本之间变了什么，就先用 `--collect` 保存当前版本。
+
+## 哪些操作会写文件
+
+| 从客户端发起的请求 | 保留原件 | 额外输出 |
+| --- | --- | --- |
+| 只查名字、候选、媒体目录或单独用 `--pcm` | 否 | 终端结果 |
+| `--audit`、`--compare` | 否 | 审计或核对结果 |
+| `--play` | 增量保存 | 同步播放 |
+| `--wem`、`--wav`、`--export` | 增量保存 | 所选原件或 WAV |
+| `--collect 库根` | 保存到指定库 | 固定范围、版本和目标清单 |
+
+增量保存随使用逐步补齐。单个目标结果的 `originals.version` 指向自动版本目录。原件可能已保存而后续转码或导出失败，分别查看 `originals`、`error`、`export_errors` 和 `batch`。离线操作只取已保存的内容，无法补齐此前没存过的位置。
+
+## 保存当前版本的音频
+
+下面只保存一条事件的全部候选，适合先试通流程。用自己的客户端路径替换示例，选择有写权限的库目录。首次使用新目录或空目录，父目录需存在。
+
+~~~powershell
+$client = 'D:\Games\League of Legends'
+$voice = @($client, 'Yasuo', '--locale', 'zh_CN', '--event', 'Play_vo_Yasuo_YasuoR_cast3D')
+$library = '.\VoiceLibrary'
+$saved = uv run --locked lau @voice --collect $library | ConvertFrom-Json
+$saved | Select-Object status, version_dir, collection, batch, relations, error
+~~~
+
+记下 `version_dir` 和 `collection`。前者标识这次版本和选择，后者指向已经完成的单个目标。多目标任务从 `targets[].collection` 取各自的目录。遇到 `partial` 时先看缺口，再决定如何使用已保存部分。
+
+下面两条命令直接读取刚保存的音频。即使没有设置默认存储位置，也能指定目录导出 WAV。
+
+~~~powershell
+if (-not $saved.collection) { throw '该目标还没有可用的完整清单' }
+uv run --locked lau $saved.collection --offline --events
+uv run --locked lau $saved.collection --offline --export .\VoiceWav --format wav
+~~~
+
+想保存整套声音，可以换用更大的范围。全量处理会占用较多空间，先用审计查看本地的对象和位置数。
+
+~~~powershell
+$all = @($client, '--locale', 'zh_CN', '--all-champions', '--all-maps')
+uv run --locked lau @all --audit --summary
+uv run --locked lau @all --collect .\FullLibrary --summary --progress
+~~~
+
+默认包括这批常规英雄及其皮肤与炫彩、Common 和编号地图。大厅需另加 `--lobby`，经典英雄按独立目标选择。只想保存几款皮肤可以使用 `--target Kayle:66 --target Kayle:67 --target Yasuo:0`。
+
+## 离线选择
+
+- 只有一个常规或自动版本时可以传库根。有多个版本时，直接传本次返回的版本目录。多目标版本还要指定英雄内部名或 `--map`。
+- 在已保存范围内可以按 `--skin`、`--events`、`--event` 或 `--media` 查找。离线 `--search` 可用“大招”或技能槽，不能依赖客户端提供的本地技能名称。
+- 不再传 `--locale`、`--category`、`--lobby`、`--ownership` 或 `--all-skins`。缺少已确认的事件关系时可直接查 `--media`。
+
+例如上面的全量库只有一个版本时，可以运行以下命令。
+
+~~~powershell
+uv run --locked lau .\FullLibrary Yasuo --offline --skin 0 --search 大招
+uv run --locked lau .\FullLibrary --map 11 --offline --media
+~~~
+
+## 核对更新和恢复任务
+
+游戏更新后，用**相同的查询和选择**对比新旧版本。沿用前面的 `$voice` 和 `$saved`，或把 `$saved.version_dir` 换成上次记录的目录。
+
+~~~powershell
+if (-not $saved.version_dir) { throw '请先指定上次保存的版本目录' }
+$diff = uv run --locked lau @voice --compare $saved.version_dir --changes-only | ConvertFrom-Json
+$diff | Select-Object status, content_counts, relation_counts, event_counts, error
+$diff.changes
+$diff.event_changes
+~~~
+
+| 要判断的变化 | 看哪些结果 |
+| --- | --- |
+| 原始音频变了吗 | `content_counts`、`changes[].content` 按 ID 和来源对照原件 |
+| 同一位置关联的事件或皮肤变了吗 | `relation_counts`、`relations_changed` 和多皮肤下的 `skins_changed`。关系依据不全时可能为 `null` |
+| 某个原始事件的动作和目标变了吗 | `event_counts`、`event_changes` 按事件名比较动作和目标 |
+| 英雄或地图名单变了吗 | 全量核对的 `target_changes` 列出仅一侧出现的目标，显式 `--target` 跳过名单比较 |
+
+`same` 和 `changed` 表示核实后相同或有变化。`new` 和 `previous_only` 只说明在一个观察点出现，来源改名也可能产生一对这样的记录。`unverified` 表示证据不足。媒体都相同，事件仍可能变动或未核实。若原来的事件名已经消失，精确查询会失败。需要追踪事件增删时，事先用 `--media` 和 `--collect` 保存整款皮肤的音频。
+
+`--compare` 不会改动旧版文件。若要保留新版音频，向同一个库再次执行原来的 `--collect`。中断恢复也用原请求，程序会重新核对输入和已有内容，补齐缺项。
+
+原始文件换过但构建号相同，想保留另一份观察结果时，可用相同范围另建快照。名称限 1 至 64 个小写字母、数字、下划线或短横线，以字母或数字开头。已有同名快照且内容冲突时会拒绝覆盖。
+
+~~~powershell
+uv run --locked lau @voice --collect $library --snapshot patch2
+uv run --locked lau $library Yasuo --offline --snapshot patch2 --events
+uv run --locked lau @voice --compare $library --snapshot patch2
+~~~
+
+## 在工作台添加客户端
+
+在工作台选择游戏目录，输入或粘贴客户端的完整本机路径。填到 `Game` 子目录时，工作台会核实布局并回填客户端根目录。识别结果会出现在客户端列表中，显示区服、版本和已安装的音频语言。
+
+选好语言后，首次点“进入工作台”，以后点“应用切换”。保存成功后就可以从列表切回，重启后也能用。每个目录记住上次确认的语言，版本和可用语言会重新检查。取消不会添加目录。磁盘没挂载时，暂时不可用的目录会隐藏，恢复后重新打开列表即可。
+
+Windows 和 macOS 可用系统选择器或手填（macOS 选择器可直接选择 `League of Legends.app` 应用包）。Linux 点“输入其他目录…”添加路径，存储、另存和重跑同样可以手填。路径以运行 `lau-web` 的系统为准，例如服务运行在 WSL 时，D 盘上的目录通常写作 `/mnt/d/Games/League of Legends`。Linux 工作台不调用桌面文件管理器。
+
+## 存储位置和备份
+
+从源码运行且没有配置存储位置时，默认使用仓库根下的 `output`。程序位于 C 盘时需要显式选择存储位置。指定在线 `--export 目录` 只改变成品去向，仍需能登记原件。仅使用 CLI 时可按上文用 `--collect` 指定库根，再离线另存。
+
+~~~text
+output/
+├── library/
+│   ├── library.json          库标记
+│   ├── objects/              共享的原始 WEM 和大厅 OGG
+│   └── versions/             自动保存的记录、手动保存的版本和快照
+└── exports/                  省略 --export 的目录参数时使用
+~~~
+
+显式传给 `--collect` 的是库根，`library.json` 直接出现在该目录。备份时等写入结束，复制整个库。只保留清单无法听到声音，只保留 `objects` 会失去对应的版本和关系。V3 的输出目录目前不能直接导入。
+
+独立文件可以另行整理。单条指定路径不覆盖已有文件，批量导出可复用核对一致的成品。不要原地编辑共享原件或通过 `--hardlink` 导出的硬链接。
+
+“打开已有媒体库”只切换引用。在设置里更改存储位置会迁移已有媒体库，已导出的文件留在原处。工作台会先预览新位置，保存时再创建目录或迁移。
+
+源码环境的目录偏好和已确认的客户端保存在 `config/v4-output.json`。可在启动前设置 `LAU_CONFIG_DIR` 指向完整、可写的本机配置目录，不能放在媒体库内。这个变量只选择配置目录。默认配置缺失时还可能读取旧的 `%LOCALAPPDATA%\LolAudioUnpack\v4-output.json`。路径规则见 [paths.py](../lol_audio_unpack/app/paths.py)。

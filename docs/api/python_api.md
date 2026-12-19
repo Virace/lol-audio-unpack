@@ -1,0 +1,123 @@
+# Python API
+
+[文档目录](../README.md) · [准备环境](../cli-package.md) · [CLI 参数与结果](cli_api.md) · [应用架构](../architecture.md)
+
+V4 当前的 Python 调用入口是 [`lol_audio_unpack.app`](../../lol_audio_unpack/app/__init__.py) 导出的 `Request` 和 `run`。CLI 也走这条路径。下面按开发版源码说明用法，跨版本兼容范围尚未确定。集成时请记录主仓和两个开发库实际使用的修订。
+
+## 从技能名查到首块 PCM
+
+在项目环境中运行。把 `client` 改成本机客户端根目录或它的 `Game` 子目录。示例选定国服 16.24 的一条录音，先从查询结果确认它仍然存在。整个例子不播放、不导出、不入库。
+
+~~~python
+from dataclasses import replace
+from pathlib import Path
+
+from lol_audio_unpack.app import Request, run
+
+client = Path(r"D:\Games\League of Legends")
+hero = Request(client=client, champion="亚索", locale="zh_CN")
+
+hits = run(replace(hero, search="大招"))
+if hits["status"] != "ok":
+    raise RuntimeError(hits.get("error", hits["status"]))
+print(hits["search"])
+for event in hits["events"]:
+    print(event["name"], event["category"])
+
+name = "Play_vo_Yasuo_YasuoR_cast3D"
+if not any(event["name"] == name for event in hits["events"]):
+    raise LookupError("请从本次搜索结果中选择事件")
+
+voice = replace(hero, event=name)
+result = run(voice)
+if result["status"] != "ok":
+    raise RuntimeError(result.get("error", result["status"]))
+for candidate in result["candidates"]:
+    print(candidate["id"], [loc["source"] for loc in candidate["locations"]])
+
+media_id = 1578307795
+locations = [
+    loc
+    for row in result["candidates"] if row["id"] == media_id
+    for loc in row["locations"]
+]
+if len(locations) != 1:
+    raise LookupError("请核对本版的媒体 ID 和具体来源")
+
+one = replace(voice, select_ids=[media_id], source=locations[0]["source"])
+probe = run(replace(one, pcm=True))
+if probe["status"] != "ok":
+    raise RuntimeError(probe.get("error", probe["status"]))
+print(probe["pcm"])
+~~~
+
+`hero` 和 `one` 是用来派生请求的模板。传入 `run` 时要补齐查询方式和交付动作。每次调用都重新确认来源和选择，不会持有上次查询打开的游戏文件。上例中的三次调用各自计时。
+
+## Request 的常用字段
+
+[`Request`](../../lol_audio_unpack/app/request.py) 只接受关键字参数。路径传 `pathlib.Path`，编号传整数，多选字段即使只有一项也传列表或元组。
+
+| 目的 | 字段与示例 |
+| --- | --- |
+| 指定来源 | `client=Path(...)` 必填。`offline=True` 时该路径指向已保存的库、版本或目标 |
+| 选单个对象 | `champion="Yasuo", skin_ids=[0], locale="zh_CN"` 或 `map=11` |
+| 查名单或皮肤 | `champions=""` 列全部，`champions="亚索"` 搜名单，`champion="Yasuo", skins=True` 查皮肤 |
+| 查名称或候选 | `search="大招"`、`events="YasuoR"`、`event=完整原名`、`media=True` 四选一。`events=""` 列出全部事件名，`None` 表示未选此模式 |
+| 限定范围 | `category="Yasuo_Base_VO"`、`ownership=True`、`all_skins=True`、`lobby=True` 按需要使用 |
+| 指定位置 | `select_ids=[媒体编号]`，有歧义时加 `source=位置记录["source"]` |
+| 交付一条 | `pcm=True` 探测，`play=True` 播放，`wem=Path(...)` 或 `wav=Path(...)` 保存。`sample_format="pcm16"` 为默认值 |
+| 批量选择 | `target=["Yasuo:0", "Kayle:*", "map:11"]`，或使用 `all_champions=True`、`all_maps=True` |
+| 写独立文件 | `export=Path("clips"), format="both", group_type=True`。Python 直接传目录，CLI 无目录的 `--export` 由命令行入口补全 |
+| 审计、入库或核对 | `audit=True`、`collect=Path("Library")` 或 `compare=旧版目录`。入库和核对支持 `jobs` 及 `snapshot` |
+| 控制明细 | `summary=True` 用于媒体目录或批量任务，`changes_only=True` 用于核对，两者互斥 |
+
+参数冲突和范围限制与 [CLI](cli_api.md) 共用。脚本传 `skin_ids`、`select_ids` 和 `target`，不要把结果中的派生字段 `skin`、`select` 或整份 `request` 直接当构造参数。
+
+## run 的返回值与异常
+
+~~~text
+run(request, on_progress=None, *, wav_buffer=None, on_pcm=None)
+~~~
+
+[`run`](../../lol_audio_unpack/app/run.py) 同步执行，返回字典。先检查 `status`，再按任务读字段。返回值中可能有 `Path`，如需序列化可用 `json.dumps(result, ensure_ascii=False, default=str)`。
+
+| 情况 | 调用方如何处理 |
+| --- | --- |
+| 请求校验失败 | 捕获 `ValueError`，修正冲突参数。构造 `Request` 时不会执行全部校验 |
+| 文件缺失、查询失败或解码异常 | 正常执行路径会返回 `failed` 或 `partial`，检查 `error` 和已交付项 |
+| 需要补选 | 检查 `choice`，可能是 `champions`、`locale`、`category`、`source` 或 `skin`。CLI 会把它转成参数提示 |
+| 多目标部分完成 | 逐项查看 `targets`，按 `target`、`status`、`error` 和 `batch` 处理。可用结果不必丢弃 |
+| 执行时收到中断 | 检查 `cancelled` 和已完成项。已发布的文件会保留 |
+
+## 审计和进度通知
+
+沿用上例的 `client` 和导入。回调同步接收字典，应尽快返回，避免在里面阻塞或抛异常。多目标有 `start` 和 `done`，较长的媒体任务可能有 `media`，整个请求结束时有 `finished`。是否成功以返回结果为准。
+
+~~~python
+def report(event):
+    print(event["phase"], event.get("target"), event.get("status"))
+
+
+audit = run(
+    Request(
+        client=client,
+        locale="zh_CN",
+        target=["Yasuo:0", "Annie:0"],
+        audit=True,
+        summary=True,
+    ),
+    on_progress=report,
+)
+print(audit["status"], audit.get("totals"), audit.get("error"))
+~~~
+
+## 读取音频字节
+
+`pcm=True` 只在结果中报告音频参数。要把声音交给自己的播放器，可以给 `run` 传入以下两个参数之一。请求需选中一条媒体，不能再指定批量任务、播放或文件保存。**从客户端调用这两种接口都会增量保存原件**，离线读取使用已有原件。
+
+| 传给 `run` 的参数 | 数据与生命周期 |
+| --- | --- |
+| `wav_buffer=buffer` | 调用方提供空的 `io.BytesIO()` 接收完整 WAV。成功后用 `buffer.getvalue()` 取字节，或先 `seek(0)` 再读 |
+| `on_pcm=callback` | 回调签名为 `callback(stream, block, check)`。先消费已经读出的首块 `block`，再用 `stream.read_frames(4096)` 继续。可调用 `check()` 检查源文件是否发生变化。回调返回后解码器关闭 |
+
+完整 WAV 会核对尾块和总帧数。自行接管 PCM 流时，消费多少帧由回调决定。详见[单条交付实现](../../lol_audio_unpack/app/delivery.py)。

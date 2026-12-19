@@ -1,0 +1,96 @@
+# 复测 V4 性能
+
+[文档目录](README.md) · [V3 和 V4 的实测](v3-v4.md) · [基准脚本](../tools/performance/)
+
+按[准备环境](cli-package.md)安装源码和两个配套库。以下命令从仓库根目录运行，使用 Windows x64、标准 CPython 3.15 和本地国服客户端，语言为 `zh_CN`。每组需要空的新路径。程序会保留原件、导出、配置和逐轮记录，**不要指向工作中的媒体库或个人导出目录**。分组串行运行，勿同时构建、迁移或运行另一组基准。记录操作系统、CPU、输入和输出卷、客户端构建及三个项目的修订和未提交改动。
+
+固定 PCM 摘要来自 Windows x64。曾在 Windows 与 WSL 的同一条亚索 WEM 上得到不同的 PCM16 采样值。换平台遇到摘要不符时，先独立核对原件、解码器构建和逐帧差异，未查清前不能将两侧视作等价输出。
+
+~~~powershell
+$client = 'D:\Games\League of Legends'  # 含 Game 的目录
+$run = '.temp/performance-' + (Get-Date -Format 'yyyyMMdd-HHmmss')
+$bench = 'tools/performance'
+uv run --locked python -B "$bench/run.py" $client "$run/v4" --rounds 4
+uv run --locked python -B "$bench/analyze.py" "$run/v4"
+uv run --locked python -B "$bench/interactive.py" $client "$run/interactive" --rounds 8
+uv run --locked python -B "$bench/loopback.py" $client "$run/http" --rounds 8
+uv run --locked python -B "$bench/run.py" $client "$run/workbench" --tasks web web-wav web-large --rounds 4
+uv run --locked python -B "$bench/analyze.py" "$run/workbench"
+~~~
+
+## 任务与计时范围
+
+- `run.py` 默认跑 `--tasks export library`。每个版本先预热一轮，正式轮轮换起始版本，所有轮都用新目录。普通 CLI 墙钟从启动独立 Python 进程前测到其退出。未清系统缓存，空输出目录不代表冷磁盘。
+- `export` 从客户端导出 Annie、Zilean、Rammus、Trundle 全皮肤各类游戏内 WEM，再从**该轮已取得的原件**离线输出 Annie 的 PCM16 WAV。V4 会同时保留自动库。按英雄、媒体 ID、完整内容和重复次数比较，WAV 另比声道、采样率、位宽、帧数和全部 PCM。对已归档的两个 16.24 构建额外核对固定摘要。换客户端后要重新核实样本，不能把本轮自洽当作独立预期。
+- `library` 依次首次建固定库、同版重跑、与本次基线核对。检查新写、复用、不可用、内容和事件，不用成功退出码替代文件核验。V4 允许有明确诊断的部分完成，媒体不得缺失。
+- `--tasks web` 单独测工作台批量保存和导出，各测首次和同目录再次执行。计时包括工作台绑定来源和执行请求，排除进程启动、HTTP 和浏览器。工作台按内容合并与 CLI 普通导出的数量可能不同。
+- `--tasks web-wav web-large` 从客户端分别取安妮、亚索全部游戏内位置，以 PCM16 批量导出并合并相同成品，再次向同一目录导出。可只选一项或与 `web` 同组运行。与服务使用相同的批量执行入口，含实际解码进程的创建与收回。检查自动库原件、实际成品和每条明细，展开合并的引用。安妮的完整 PCM 多重集合与 CLI 和 V3 共用历史摘要。亚索按媒体 ID 核对文件头、全部 PCM 和整份文件，与 `large-wav` 共用完整摘要。四轮含预热的单版本亚索测试需留出约 5 GB。
+- `--tasks large-wav` 对亚索全皮肤先从客户端输出 PCM16 WAV，再从同轮已取得的自动库离线输出到新目录。逐项核实来源、原件、音频参数、完整 PCM 与文件，单列在线和离线两项。16.24.8476386 的 2,510 份 WAV 每份输出目录合计约 896 MB，包含预热的四轮单版本需要约 10 GB。此组用于验证大批量解码的收益与启动代价。
+- `interactive.py` 另测 CLI 启动、亚索原皮目录、参数探测、搜索、在线和离线试听、跳转、保留一条原件和本地库检索。使用媒体 `1578307795`。每轮使用独立进程、配置和库。应用内部若干时间从共同起点累计，不能相加。试听首块指交给服务端写回调的 PCM，不含设备出声。
+- `loopback.py` 需要工作台已有构建产物。每轮从新配置启动独立工作台进程，使用 127.0.0.1 的自动端口。依次取首页、目录、试听标识、首个 4,096 帧 PCM16、整条 WAV 和跳转区间，释放标识后复查目录，重新登记并再次试听同一条，核对完整 WAV 一致，最后关闭本轮私有进程。分别计单次 HTTP 请求与启动至首块的累计时间。仅请求首页 HTML，不运行浏览器或声卡。
+- `environment.json` 记录各版本实际代码来源和加载的扩展，`runs.jsonl` 记录各轮耗时及结果，`verified.json` 只在全组核验通过后生成。用 `analyze.py` 生成一次 `analysis.json`。中位数、最小值、最大值、绝对中位差（MAD）不含轮号 0。两列中位数之差与逐轮配对差的中位数分开记录。正的节省量表示右侧版本更快。对照应先核对工作量，再看差值能否跨轮复现和占整次耗时多少。不同组的最快轮不能拼成一次流程。
+
+## V3 对照与整库
+
+另备 `v3.11.1` 源码和它自己的解释器、匹配的旧依赖。V3 直接运行其模块入口，不要求它安装 V4 或 Python 3.15。V3 基准会在本轮子目录内创建文件，不复用个人索引。路径按实际位置替换。
+
+~~~powershell
+$v3 = @('--v3-src', 'D:\V3\src', '--v3-python', 'D:\V3\.venv\Scripts\python.exe')
+uv run --locked python -B "$bench/run.py" $client "$run/pair" --tasks export indexed --rounds 4 @v3
+uv run --locked python -B "$bench/analyze.py" "$run/pair"
+~~~
+
+V3 四英雄运行 `update extract`，不取大厅，不过滤音频类型，跳过事件。另以同一轮的输入索引在新输出目录仅跑 `extract`，索引复制不计时。V4 无需这一步。离线转码都从准备好的原件开始。两代解释器、产品工作量及交付结构不同，比较的是拿到成品的时间。
+
+整库涉及数十万份文件。先核对卷上空间，仅 V4 原件就可能接近 8 GB，另有清单、分配单元和 V3 输出。以下命令可分别执行。
+
+~~~powershell
+uv run --locked python -B "$bench/full.py" "$client\Game" "$run/full" first repeat compare
+uv run --locked python -B "$bench/whole.py" "$run/full" "$run/whole" @v3
+uv run --locked python -B "$bench/full.py" "$client\Game" "$run/full" export
+~~~
+
+`full.py` 用 `--all-champions --all-maps --summary --progress`，固定库摘要作业数为 1。可在另一新目录加 `--target map:22` 单测压力场景，或用 `--source`、`--package` 指定 V4 源码和独立依赖。首次后可在同一目录分别补跑一次 `repeat`、`compare` 和 `export`。每次保留命令、源码摘要、CLI 原始结果和逐目标进度。
+
+`whole.py` 从本次完整 V4 清单取精确英雄和地图名单，用 V3 `update extract` 保留默认事件处理，禁用大厅，包含全部游戏内类型。运行后逐份回读两侧的原件，按目标、ID、长度和 SHA-256 比较多重集合。V3 的可见目录与 V4 的固定库用途不同。位置、独立内容、可播放的不同台词不能互换。
+
+需要对照拿到整套可见文件的用时再跑 `export`。它从客户端另建自动库并导出 WEM，固定库仅供计时后核验。在 16.24 上这一步还需要约 17 GB 以上空间。脚本按目标比对位置、原件及可见 WEM，包含同号位置的来源后缀。复核中断时，保留全部输出，改用 `verify-export` 单独核验。
+
+两组以上整库测试在相同输入、选择和步骤下完成后，趁原件与清单仍在原位，运行以下命令。各输入目录的末级名称必须不同。
+
+~~~powershell
+uv run --locked python -B "$bench/compare_full.py" "$run/checked" "$run/full" "$run/full-other"
+~~~
+
+脚本核实每个固定库清单的完整摘要、实际执行顺序、每个目标的工作量与状态、整份 CLI 答复和导出核验结果，生成 `comparison.json` 和逐目标的 `targets.csv`。比较答复时只去掉两级计时，将每轮的库与导出路径转换为相对路径，保留来源、目标顺序、事件和全部诊断。插桩组标有 `instrumented`，只用于定位耗时。一次整库的总时长是单次观测，不能用其中 179 个目标当作 179 次独立试验。
+
+## 依赖对照和改动前后对照
+
+先按[三个 wheel 的安装方式](cli-package.md#对比-league-tools-性能)准备 `$packages`。也可用 `uv pip install --no-index --find-links ../league-tools/dist --no-deps --target "$run/auto" 'league-tools==2.1.0'` 单独验证兼容 wheel 的自动选择。查看实际导入的 `native` 路径。只读全库审计仍用 `tools/benchmark_league_tools.py --full`。
+
+~~~powershell
+uv run --locked python -B "$bench/run.py" $client "$run/deps" --rounds 6 --packages @packages
+uv run --locked python -B "$bench/run.py" $client "$run/read" --rounds 6 --tasks recheck --reference "$run/full" --packages @packages
+uv run --locked python -B "$bench/run.py" $client "$run/change" --rounds 4 --baseline 'D:\V4-before' --tasks export library web
+uv run --locked python -B "$bench/run.py" $client "$run/wav" --rounds 4 --baseline 'D:\V4-before' --tasks large-wav web-wav
+uv run --locked python -B "$bench/analyze.py" "$run/deps" "$run/read" "$run/change" "$run/wav"
+~~~
+
+`recheck` 需要保留已完成 `full.py first repeat compare` 的同版基准目录及固定库。轮换不同包或源码对同一份库执行只读核对，复用原来的目标范围。逐轮验证每个位置的内容状态，除耗时外整份 CLI 结果必须与参考组相同，包括目标顺序、事件、诊断和实际请求。此项没有重新建库或另存可见文件。
+
+`--baseline` 需要含 `lol_audio_unpack` 的旧版 V4 源码根目录，使用与当前 V4 相同的解释器和依赖。每次只对照一个变量。不要以解析库局部加速比例估算建库、导出或转码收益。
+
+## 耗时归因
+
+~~~powershell
+uv run --locked python -B "$bench/run.py" $client "$run/stages" --mode stages
+uv run --locked python -B "$bench/run.py" $client "$run/v3-stages" --mode stages --tasks export indexed @v3
+uv run --locked python -B "$bench/run.py" $client "$run/sample" --mode sample
+uv run --locked python -B "$bench/run.py" $client "$run/threads" --mode threads
+uv run --locked python -B "$bench/run.py" $client "$run/full-profile" --mode threads --tasks recheck --reference "$run/full"
+uv run --locked python -B "$bench/analyze.py" "$run/stages" "$run/v3-stages" "$run/sample" "$run/threads" "$run/full-profile"
+~~~
+
+诊断组只运行一次。阶段计时在独立子进程包裹调用，记录调用次数、含子阶段和扣除子阶段的时间。主线程的独占时间仍可能包含等待，工作线程时间不能加到主线程。可给 `full.py` 加 `--stages` 单独测完整流程。应用内部接口变化时同步核对 `stages.py`。
+
+V4 采样用 Python 3.15 自带的 `profiling.sampling`，墙钟模式，目标 500 Hz。`sample` 测主线程，`threads` 同时采集各线程，含正在等待任务的线程。对 WAV 任务还启用 `--subprocesses`，按实际采到的子进程分别回放。父进程有采样器报告的错误率，子进程只记录实际取得的样本。通过 `stages` 的 `decoder_processes` 检查解码作业数量和子进程耗时，不能把父进程等待当成解码时间。回放会生成 HTML 火焰图。采样或插桩时间都不作为宣传用时。短任务、原生函数及 I/O 等待需结合实际入口和计时交叉判断。

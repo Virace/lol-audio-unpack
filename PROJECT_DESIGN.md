@@ -1,13 +1,15 @@
 # 设计说明
 
-用法见 [README.md](README.md)，产品场景见 [PRODUCT.md](PRODUCT.md)，行为边界见 [PROJECT_CONSTRAINTS.md](PROJECT_CONSTRAINTS.md)。
+用法见 [README.md](README.md) 和 [V4 文档目录](docs/README.md)，产品场景见 [PRODUCT.md](PRODUCT.md)，行为边界见 [PROJECT_CONSTRAINTS.md](PROJECT_CONSTRAINTS.md)。从真实事件追踪到音频字节可读[查找、解包与应用架构](docs/architecture.md)。
 
 ## 入口与模块
+
+[Python 包](pyproject.toml)通过 [`lol_audio_unpack.app`](lol_audio_unpack/app/__init__.py) 提供 `Request` 和 `run`。wheel 和源码分发包都排除顶层 `__main__.py` 及整个 `web/`。仓库开发环境通过 [tools/commands](tools/commands/pyproject.toml) 注册 `lau` 和 `lau-web`，两个命令直接调用工作副本里的模块。 [便携包](docs/development.md#构建免安装便携包)由 cx_Freeze 打包，命令行版提供 `lau`，完整版还提供 `lau-web`。
 
 - [命令行](lol_audio_unpack/__main__.py)将参数转换为请求，向标准输出写最终 JSON，按需向标准错误写进度，并设置退出码。
 - [本机工作台](lol_audio_unpack/web/__main__.py)在回环地址提供构建结果和同源操作。[路由](lol_audio_unpack/web/routes.py)按设置、任务、媒体库、试听和查询安排访问与互斥。`sources.py` 识别游戏客户端、版本和音频语言，`setup.py` 管理首次确认、恢复和换目录进度，`browse.py` 按视图返回媒体目录和事件关系，默认事件视图用一次查询取得两者，关系解析失败时仍可按媒体浏览。`items.py` 用客户端装备资料匹配有播放位置的事件，将连写编号线索单列。`sharing.py` 核对皮肤和经典英雄的共享声明。[查询范围](lol_audio_unpack/web/media_scope.py)核对来源和请求身份，[按需读取](lol_audio_unpack/web/media_reads.py)服务于试听、参数和选中位置。
 - `selection.py` 按范围组织精确勾选，`batch.py` 处理对象级任务。[jobs.py](lol_audio_unpack/web/jobs.py) 在同一服务中串行受理主任务，不排队。批量期间另开一个单条另存入口，先核对主任务编号及互不重叠的输出范围。明细按页压缩，重试只沿用对应任务的范围。[选择分组](lol_audio_unpack/web/positions.py)由提交、进度和历史重跑共同使用，[交付适配](lol_audio_unpack/web/delivery.py)将工作台选项传给应用层。
-- [请求](lol_audio_unpack/app/request.py)定义和校验选择、范围、格式及冲突。[应用操作](lol_audio_unpack/app/run.py)选择本地查询或离线读取，组织审计、试听和交付。`tasks.py` 合并同一英雄的选择并逐目标执行，`report.py` 通知进度、汇总统计与诊断，统一判断是否部分完成。[媒体库](lol_audio_unpack/app/library.py)定位版本、管理共享原件和独占写入，增量记录和固定基线共用[范围与关系](lol_audio_unpack/app/manifest.py)，`collection.py` 生成目标清单、离线查询和核对变化，`layout.py` 规划独立文件名、类型与事件目录，`export.py` 负责写入与复用，`delivery.py` 负责单条保存、解码和试听。
+- [请求](lol_audio_unpack/app/request.py)定义和校验选择、范围、格式及冲突。[应用操作](lol_audio_unpack/app/run.py)选择本地查询或离线读取，组织审计、试听和交付。`tasks.py` 合并同一英雄的选择并逐目标执行，`report.py` 通知进度、汇总统计与诊断，统一判断是否部分完成。[媒体库](lol_audio_unpack/app/library.py)定位版本、管理共享原件和独占写入，增量记录和 `--collect` 保存的版本共用[范围与关系](lol_audio_unpack/app/manifest.py)，`collection.py` 生成目标清单、离线查询和核对变化，`layout.py` 规划独立文件名、类型与事件目录，`export.py` 负责写入与复用，`delivery.py` 负责单条保存、解码和试听。
 - [资源查找](lol_audio_unpack/lookup/query.py)根据范围确定候选并核实选择。`catalog.py` 读取本地名单并核实经典英雄与原英雄资源包的对应，`lobby.py` 按英雄编号和语言定位大厅原件，`ownership.py` 核实共享声明，`search.py` 筛选技能线索，`labels.py` 依照分类、主体与动作段为事件展示及文件命名提供线索，`events.py` 求解播放引用，`resources.py` 对接格式库并检查来源。查找模块不依赖应用入口或终端。
 
 ### 本机目录
@@ -18,18 +20,20 @@
 
 ### 工作台前端
 
-[入口](lol_audio_unpack/web/static/app.ts)连接应用状态、来源和任务。[页面状态](lol_audio_unpack/web/static/shared/navigation.ts)分别记录当前页和最近的检索来源。自动保存依据当前页，播放队列和右栏导出依据检索来源，进入批量页不会改变队列归属。Vite 从 [index.html](lol_audio_unpack/web/static/index.html) 构建到 `web/dist`，本机服务只提供构建产物。源码按功能分目录，构建产物的文件组织独立于源码。CLI 不导入工作台模块。
+[前端工程](frontend)独立管理 npm 依赖。[Vite](frontend/vite.config.js) 从 [index.html](frontend/index.html) 加载 [src](frontend/src) 中的代码和样式，将构建结果和 [public](frontend/public) 中的 SVG 直接写到 `lol_audio_unpack/web/dist`。本机服务启动时只登记该目录顶层的 HTML、JS、CSS 和 SVG。CLI 不导入工作台模块。
 
-- [主界面](lol_audio_unpack/web/static/shell/Shell.tsx)与 [设置](lol_audio_unpack/web/static/settings/SettingsDialog.tsx)共用偏好。清爽与海克斯共用三栏、组件、交互及[主题样式](lol_audio_unpack/web/static/styles/studio.css)。[外观](lol_audio_unpack/web/static/shell/Studio.tsx)按当前预览或已保存值切换清爽浅色、清爽深色和海克斯。清爽跟随系统时只改变明暗。[取色](lol_audio_unpack/web/static/shell/palette.ts)对当前头像或封面取样一次，浅色按相对亮度调整强调色。清爽深色取色成功时固定炭灰底，按取样色相统一 OKLCH 明度和彩度，未选中且未操作的播放图标用灰色。关闭取色或没有可用色相时保留默认蓝色。React 和 TypeScript 管理动态视图与事件，React Aria 与 Motion 支持交互及动效。滚动、焦点、尺寸、音频设备和波形在浏览器接口处处理。[行高切换](lol_audio_unpack/web/static/find/row-density.ts)分别处理行的位置和内容高度，顶部位置固定的首行也随列表一起过渡。系统要求减少动态效果时直接切换。
-- [本机请求](lol_audio_unpack/web/static/shared/http.ts)统一维护连接状态。断连只在工作台顶部提示一次并提供重新连接入口。恢复连接后可重新读取当前目录、可见头像和参数，提交结果不明时先核实任务状态，不自动重发提交。服务返回的业务错误和诊断编号仍在相关操作处显示。
-- [检索](lol_audio_unpack/web/static/find/find.ts)协调来源、筛选、虚拟目录和当前试听。[媒体库](lol_audio_unpack/web/static/library/favorites.ts)管理离线目录、收藏和跨页勾选，切入收藏时清除对象模式限制。[播放器](lol_audio_unpack/web/static/player/player.tsx)管理串流、播放状态和切条释放。点击“定位当前声音”会滚至对应行并短暂高亮，无论是否在播放。虚拟列表等待该行挂载后再高亮，普通滚动或切歌不重复触发。页面保留选择范围、来源文件身份、媒体 ID 与具体位置。[Results.tsx](lol_audio_unpack/web/static/find/Results.tsx) 按语义分组和事件建立虚拟列表索引，目录定位不要求渲染所有前置行。[分组标题](lol_audio_unpack/web/static/find/GroupHeading.tsx)显示事件名，复制原名和整组勾选各自独立。勾选与计数始终基于完整筛选结果。[参数探测](lol_audio_unpack/web/static/find/parameters.ts) 按可见行和当前选择合并请求，同一目录下重复出现的位置复用流信息。探测不生成 PCM。游戏目录的常规探测与试听优先复用内存结果，缺项从当前游戏文件按位置取。不为普通试听扫描库或写入索引。
-- [批量页](lol_audio_unpack/web/static/batch/BatchPanel.tsx)按对象组织任务，与检索共用[皮肤选择](lol_audio_unpack/web/static/skins/skins.tsx)。[任务控制器](lol_audio_unpack/web/static/tasks/task-controller.ts)负责受理、轮询和操作权限。[导出](lol_audio_unpack/web/static/delivery/ExportDialog.tsx)共用格式与采样选项。[声音类型](lol_audio_unpack/web/static/shared/track-types.ts)保留查询范围、媒体位置和大厅音频类别。
-- [图标](lol_audio_unpack/web/static/shared/Icon.tsx)集中定义操作和状态的 SVG 路径。[原生控件](lol_audio_unpack/web/static/shared/controls.ts)在页面初始化时复用相同路径生成本地 SVG 蒙版，随文档释放。下拉、折叠、勾选和清空保留浏览器的焦点与键盘操作。操作图标随前端一起构建，无需图标字体或额外资源请求。顶栏和页签使用[星轨唱片](lol_audio_unpack/web/static/public)的本地 SVG，按外观切换，顶栏在高像素密度下使用大图。
+[入口](frontend/src/app.ts)连接应用状态、来源和任务。[页面状态](frontend/src/shared/navigation.ts)分别记录当前页和最近的检索来源。自动保存依据当前页，播放队列和右栏导出依据检索来源，进入批量页不会改变队列归属。
+
+- [主界面](frontend/src/shell/Shell.tsx)与 [设置](frontend/src/settings/SettingsDialog.tsx)共用偏好。清爽与海克斯共用三栏、组件、交互及[主题样式](frontend/src/styles/studio.css)。[外观](frontend/src/shell/Studio.tsx)按当前预览或已保存值切换清爽浅色、清爽深色和海克斯。清爽跟随系统时只改变明暗。[取色](frontend/src/shell/palette.ts)对当前头像或封面取样一次，浅色按相对亮度调整强调色。清爽深色取色成功时固定炭灰底，按取样色相统一 OKLCH 明度和彩度，未选中且未操作的播放图标用灰色。关闭取色或没有可用色相时保留默认蓝色。React 和 TypeScript 管理动态视图与事件，React Aria 与 Motion 支持交互及动效。滚动、焦点、尺寸、音频设备和波形在浏览器接口处处理。[行高切换](frontend/src/find/row-density.ts)分别处理行的位置和内容高度，顶部位置固定的首行也随列表一起过渡。系统要求减少动态效果时直接切换。
+- [本机请求](frontend/src/shared/http.ts)统一维护连接状态。断连只在工作台顶部提示一次并提供重新连接入口。恢复连接后可重新读取当前目录、可见头像和参数，提交结果不明时先核实任务状态，不自动重发提交。服务返回的业务错误和诊断编号仍在相关操作处显示。
+- [检索](frontend/src/find/find.ts)协调来源、筛选、虚拟目录和当前试听。[媒体库](frontend/src/library/favorites.ts)管理离线目录、收藏和跨页勾选，切入收藏时清除对象模式限制。[播放器](frontend/src/player/player.tsx)管理串流、播放状态和切条释放。点击“定位当前声音”会滚至对应行并短暂高亮，无论是否在播放。虚拟列表等待该行挂载后再高亮，普通滚动或切歌不重复触发。页面保留选择范围、来源文件身份、媒体 ID 与具体位置。[Results.tsx](frontend/src/find/Results.tsx) 按语义分组和事件建立虚拟列表索引，目录定位不要求渲染所有前置行。[分组标题](frontend/src/find/GroupHeading.tsx)显示事件名，复制原名和整组勾选各自独立。勾选与计数始终基于完整筛选结果。[参数探测](frontend/src/find/parameters.ts) 按可见行和当前选择合并请求，同一目录下重复出现的位置复用流信息。探测不生成 PCM。游戏目录的常规探测与试听优先复用内存结果，缺项从当前游戏文件按位置取。不为普通试听扫描库或写入索引。
+- [批量页](frontend/src/batch/BatchPanel.tsx)按对象组织任务，与检索共用[皮肤选择](frontend/src/skins/skins.tsx)。[任务控制器](frontend/src/tasks/task-controller.ts)负责受理、轮询和操作权限。[导出](frontend/src/delivery/ExportDialog.tsx)共用格式与采样选项。[声音类型](frontend/src/shared/track-types.ts)保留查询范围、媒体位置和大厅音频类别。
+- [图标](frontend/src/shared/Icon.tsx)集中定义操作和状态的 SVG 路径。[原生控件](frontend/src/shared/controls.ts)在页面初始化时复用相同路径生成本地 SVG 蒙版，随文档释放。下拉、折叠、勾选和清空保留浏览器的焦点与键盘操作。操作图标随前端一起构建，无需图标字体或额外资源请求。顶栏和页签使用[星轨唱片](frontend/public)的本地 SVG，按外观切换，顶栏在高像素密度下使用大图。
 - [封面](lol_audio_unpack/web/artwork.py) 从默认资料包按单款皮肤或地图唯一的默认模式读取原画或组队背景。地图图标按同一模式取默认与选中两态。服务端按资料包文件身份缓存一份地图图标集和至多 8 张封面，每张图片不超过 4 MiB。素材缺失时保留地图编号、隐藏封面。
 
 ### 入口调用
 
-项目内可以直接调用同一个入口。以下示例中 `client` 是客户端根目录的 `Path`。
+项目内可以直接调用同一个入口。以下示例中 `client` 是客户端根目录的 `Path`。完整示例和回调生命周期见 [Python API](docs/api/python_api.md)。
 
 ~~~python
 from lol_audio_unpack.app import Request, run
@@ -60,9 +64,9 @@ result = run(request)
 
 音频检索共用来源切换、播放器和导出入口。启动先读存储配置和工作台偏好，选择本地时跳过客户端枚举和旧收藏补存。打开已有媒体库只更新目录引用，显式更改存储位置才走迁移。库内检索按版本索引分页，跨页勾选按版本、对象、原始路径、媒体 ID 和首选事件传递。批量处理仍从客户端选取对象。手动提交的版本文字与 [source_stamp](lol_audio_unpack/web/source_stamp.py) 分开。后者由根目录、语言和两份构建元数据文件的身份生成，在受理、执行与重试时复核。它不能证明所有 WAD 都未变化，实际读文件还要按范围核对。旧页面无凭据时由首次受理绑定。
 
-英雄头像和地图小图标由 `app/portraits.py` 按资料包身份批读。已建库时后台补图，空库在首次保存原件后写入。库根的 `portraits.sqlite3` 仅保存每个对象一套展示图，历史版本共用，不保存大幅原画。[头像组件](lol_audio_unpack/web/static/shared/Portrait.tsx)缺图时显示英雄、装备或地图的 SVG 轮廓，名称与编号仍可查看，不影响音频读取。
+英雄头像和地图小图标由 `app/portraits.py` 按资料包身份批读。已建库时后台补图，空库在首次保存原件后写入。库根的 `portraits.sqlite3` 仅保存每个对象一套展示图，历史版本共用，不保存大幅原画。[头像组件](frontend/src/shared/Portrait.tsx)缺图时显示英雄、装备或地图的 SVG 轮廓，名称与编号仍可查看，不影响音频读取。
 
-接入其他界面时，命令行和界面共用 Python 中的请求校验、候选判断、选择与交付。各入口负责收集输入、呈现进度和结果。检索与批量切页时保留原有查找条件和勾选。游戏和媒体库之间切换会重置搜索，两边各自保留选择。[勾选清单](lol_audio_unpack/web/static/find/sound-selection.ts)按已核实的位置同步，保留点选时的范围和事件。大厅声音按英雄查找，仅对选中原皮的模式请求。大厅与其他分组共用筛选、滚动、目录和选择逻辑。跨请求传递选择范围、原始标识和来源依据，稍后试听或导出时由 Python 复核来源，不能继续调用依赖已关闭文件的读取回调。
+接入其他界面时，命令行和界面共用 Python 中的请求校验、候选判断、选择与交付。各入口负责收集输入、呈现进度和结果。检索与批量切页时保留原有查找条件和勾选。游戏和媒体库之间切换会重置搜索，两边各自保留选择。[勾选清单](frontend/src/find/sound-selection.ts)按已核实的位置同步，保留点选时的范围和事件。大厅声音按英雄查找，仅对选中原皮的模式请求。大厅与其他分组共用筛选、滚动、目录和选择逻辑。跨请求传递选择范围、原始标识和来源依据，稍后试听或导出时由 Python 复核来源，不能继续调用依赖已关闭文件的读取回调。
 
 ## 让每个问题都能单独回答
 
@@ -101,7 +105,7 @@ result = run(request)
 
 **内容和版本可以分别复用。** 同一份媒体可能在多个游戏版本中出现。每版仍有自己的事件关系、归属和覆盖范围。内容复用不能把来源解释也一并覆盖。文件持续有效、曾经核对过、当前可以直接取得是不同状态。
 
-[搜索词表](lol_audio_unpack/web/search_terms.json)与英雄别名随页面构建，在当前对象下组合技能、动作、类型等条件。[技能标记](lol_audio_unpack/lookup/search.py)同时供 CLI 检索和事件分类使用。当前英雄名可直接接技能标记，也可先写主体再写技能段，如 `Play_vo_AnnieQ_cast3D` 和 `Play_sfx_Annie_AnnieQ_OnCast`。标记之后须为大写字母、数字、下划线或末尾，避免将 `FizzPiercingStrike` 误判为被动。游戏目录还能从本地技能表识别“狂风绝息斩”等技能名。离线库只使用已保存的资料和词表，可用“亚索 大招”、R、原始事件名或媒体 ID 检索，不额外访问游戏目录。
+[搜索词表](lol_audio_unpack/web/search_terms.json)和[英雄别名](lol_audio_unpack/web/hero_keywords.json)由媒体库索引读取，前端构建时引用同一份数据。页面在当前对象下组合技能、动作、类型等条件。[技能标记](lol_audio_unpack/lookup/search.py)同时供 CLI 检索和事件分类使用。当前英雄名可直接接技能标记，也可先写主体再写技能段，如 `Play_vo_AnnieQ_cast3D` 和 `Play_sfx_Annie_AnnieQ_OnCast`。标记之后须为大写字母、数字、下划线或末尾，避免将 `FizzPiercingStrike` 误判为被动。游戏目录还能从本地技能表识别“狂风绝息斩”等技能名。离线库只使用已保存的资料和词表，可用“亚索 大招”、R、原始事件名或媒体 ID 检索，不额外访问游戏目录。
 
 音乐统一按媒体位置筛选，保留事件分组及未映射项。[预加载判断](lol_audio_unpack/web/music.py)只比较同号短 BNK 片段与未压缩 WPK 音乐的 RIFF 声明长度及完整片段字节，额外读取预算为 4 MiB。证据不足时保留两个位置。
 
@@ -115,7 +119,7 @@ result = run(request)
 
 工作台和 CLI 从 `app/paths.py` 读取同一存储位置，分别派生媒体库和默认导出目录。单条预览与实际交付通过 `layout.py` 共用目录和文件名规则。工作台默认保留目录结构并省略版本。另存默认平铺，版本和结构独立选择。单条预览可复用来源与位置仍有效的目录和命名依据，缺项时回到完整查询。CLI 沿用原有路径规则。
 
-切换根目录时 `app/migration.py` 先登记文件相对路径和摘要，逐文件迁移。同卷移动核实文件身份，跨卷回读校验临时文件后才发布并移除旧件。迁移与交付共用[独占发布](lol_audio_unpack/app/publish.py)，优先用系统提供的不覆盖改名，缺少该能力时用硬链接占用目标名。断点续传时复核已经到达目标的文件，最后切换设置，原有导出文件不动。
+切换根目录时 `app/migration.py` 先登记文件相对路径和摘要，逐文件迁移。同卷移动核实文件身份，跨卷回读校验临时文件后才发布并移除旧件。迁移与交付共用[防止覆盖已有文件的写入逻辑](lol_audio_unpack/app/publish.py)，优先用系统提供的不覆盖改名，缺少该能力时用硬链接占用目标名。独占改名成功后不再访问临时旧名，避免误删后来创建的文件。只创建链接、成品被合并或交付失败时仍需清理本次临时文件。断点续传时复核已经到达目标的文件，最后切换设置，原有导出文件不动。
 
 工作台同次导出共用[成品记录](lol_audio_unpack/app/products.py)。先按原件摘要复用本次处理，再按格式合并完整成品，WAV 摘要包含文件头和全部样本。按事件或来源分别保存时保留副本，加入版本号时分版本处理。跨任务只核实本次路径及一个可推导的摘要后缀候选。已有 WAV 仍需解码核对，手填文件名冲突不自动改名。仅重试失败项时复核已交付文件身份和摘要。
 
@@ -123,14 +127,20 @@ result = run(request)
 
 工作台服务按来源文件身份和请求范围在内存中复用序列化目录及事件，最多 48 项、32 MiB。[区间读取](lol_audio_unpack/lookup/ranges.py)复用已验证的未压缩 WPK 条目偏移和 BNK 区间，每批按需打开文件并核对身份，BNK 的 DATA 边界由解析器读取。压缩、恢复和大厅资源仍走原解析入口。额外的位置缓存限 24 个范围、65536 个位置，保存用的原始事件关联限 12 个范围、合计 65536 条声明及关联。流参数按来源凭据、媒体 ID 与容器缓存最多 8192 项。页面在当前客户端与语言下保留最近 6 个符合大小限制、无警告的英雄原皮目录。切回时先检查来源身份，未变化就复用事件关系和已有参数。切换时保留上一次完整视图，取消过期请求，超过 230 毫秒再显示进度。查询得到的文件句柄和解码流只在请求内使用。只在浏览中合并声明、诊断和播放位置均相同的多皮肤事件，保留声明皮肤。
 
-[媒体库浏览](lol_audio_unpack/web/library.py)只读自动版本的登记信息，按版本和语言筛选、按对象分组，每页最多 100 个位置。关键词检索需要遍历选定版本的索引，最多复用 8 MiB 命中行号，版本或索引变化后失效。检索和用量统计单独串行，不占两个播放通道。[单版索引](lol_audio_unpack/web/library_index.py)按批取得事件关联，按原顺序组装位置与首选事件。离线命名和交付共用本次请求读取的清单。切换库先检查占用，依次取得目录读取权、全部播放通道和设置锁后复核任务与保存队列。试听在播放通道内按设置锁、队列锁的顺序入队，避免反向等待。首次登记时间只记录新位置，旧数据不补造日期。用量按登记摘要去重，不包含固定基线独有内容、独立导出或文件系统开销。
+[媒体库浏览](lol_audio_unpack/web/library.py)只读自动版本的登记信息，按版本和语言筛选、按对象分组，每页最多 100 个位置。关键词检索需要遍历选定版本的索引，最多复用 8 MiB 命中行号，版本或索引变化后失效。检索和用量统计单独串行，不占两个播放通道。[单版索引](lol_audio_unpack/web/library_index.py)按批取得事件关联，按原顺序组装位置与首选事件。离线命名和交付共用本次请求读取的清单。切换库先检查占用，依次取得目录读取权、全部播放通道和设置锁后复核任务与保存队列。试听在播放通道内按设置锁、队列锁的顺序入队，避免反向等待。首次登记时间只记录新位置，旧数据不补造日期。用量按登记摘要去重，不包含仅由 `--collect` 保存的原件、独立导出或文件系统开销。
 
-工作台由 [profile.py](lol_audio_unpack/web/profile.py) 按偏好键和单条收藏写入本机 SQLite。主题 `theme` 和清爽的 `color_mode` 分开记录，首页底色和偏好加载共用同一套解释。旧 `dark` 保持海克斯，旧 `auto` 转为清爽跟随系统。设置弹窗的草稿在写入成功后合并，避免音量和设备等即时保存带入未确认的外观。与客户端、语言和存储位置设置共用 [配置目录](lol_audio_unpack/app/paths.py)，独立于媒体库迁移。首次引导完成后，客户端切换和存储位置调整分别保存。收藏以范围、来源凭据、媒体 ID 和位置区分，目录分组不改变身份或清单。两个入口用已核实的目标来源、对象、编号和实际位置匹配同一收藏。大厅还需核对资产包，缺少证据时保留原身份。确认收藏前先保存原件及其自动版本记录。收藏按相对版本名定位，试听时读取对应位置并核对摘要，导出复用离线命名与交付逻辑，无需原客户端。
+工作台由 [profile.py](lol_audio_unpack/web/profile.py) 按偏好键和单条收藏写入本机 SQLite。主题 `theme` 和清爽的 `color_mode` 分开记录。首页底色和偏好加载共用同一套规则，未保存主题时使用海克斯。旧 `dark` 保持海克斯，旧 `auto` 转为清爽跟随系统。设置弹窗的草稿在写入成功后合并，避免音量和设备等即时保存带入未确认的外观。与客户端、语言和存储位置设置共用 [配置目录](lol_audio_unpack/app/paths.py)，独立于媒体库迁移。首次引导完成后，客户端切换和存储位置调整分别保存。收藏以范围、来源凭据、媒体 ID 和位置区分，目录分组不改变身份或清单。两个入口用已核实的目标来源、对象、编号和实际位置匹配同一收藏。大厅还需核对资产包，缺少证据时保留原身份。确认收藏前先保存原件及其自动版本记录。收藏按相对版本名定位，试听时读取对应位置并核对摘要，导出复用离线命名与交付逻辑，无需原客户端。
 
-[任务记录](lol_audio_unpack/web/exports_history.py)在配置数据库保留最近 20 次任务的范围、选项与汇总，包括取消和失败。批量页左侧进入[任务记录页](lol_audio_unpack/web/static/tasks/TaskHistory.tsx)，当前任务可查看逐项结果、下载报告或重试。可重新执行的批量导出按容器压缩保存实际位置，重跑使用对应媒体库版本，不依赖客户端或旧任务报告。另存时重新选择目录。独立的[诊断日志](lol_audio_unpack/app/diagnostics.py)以请求编号串联网页与后台错误。默认警告级别记录错误、冲突和部分完成。信息级别增加任务起止和重要操作，调试级别额外记录请求耗时和处理阶段。成功轮询、请求正文和音频不写日志。
+[任务记录](lol_audio_unpack/web/exports_history.py)在配置数据库保留最近 20 次任务的范围、选项与汇总，包括取消和失败。批量页左侧进入[任务记录页](frontend/src/tasks/TaskHistory.tsx)，当前任务可查看逐项结果、下载报告或重试。可重新执行的批量导出按容器压缩保存实际位置，重跑使用对应媒体库版本，不依赖客户端或旧任务报告。另存时重新选择目录。独立的[诊断日志](lol_audio_unpack/app/diagnostics.py)以请求编号串联网页与后台错误。默认警告级别记录错误、冲突和部分完成。信息级别增加任务起止和重要操作，调试级别额外记录请求耗时和处理阶段。成功轮询、请求正文和音频不写日志。
 
-恢复固定基线时重新查表和读取原始字节，按完整内容核对已写文件。比对另一版本时先枚举本版选择，再把 ID 与来源对应到旧清单。全量核对会列出只在一侧出现的目标。原始媒体、媒体关联和逐条事件声明分开报告。任何一侧有缺失媒体或未核实声明时，比较结果为部分完成，不改写已经核实的内容结论。未决声明可能影响媒体的反向关联，其他声明仍可按动作与选中范围内的目标独立核对。
+继续执行中断的 `--collect` 任务时重新查表和读取原始字节，按完整内容核对已写文件。比对另一版本时先枚举本版选择，再把 ID 与来源对应到旧清单。全量核对会列出只在一侧出现的目标。原始媒体、媒体关联和逐条事件声明分开报告。任何一侧有缺失媒体或未核实声明时，比较结果为部分完成，不改写已经核实的内容结论。未决声明可能影响媒体的反向关联，其他声明仍可按动作与选中范围内的目标独立核对。
 
-**调度不应改变答案。** 物理工作可合并，权限、优先级和最终目标按请求判断。恢复时只补允许补的目标，同时参考原任务的有效来源。对真正的耗时再选择线程、进程或其他执行方式。
+**调度不应改变答案。** 物理工作可合并，权限、优先级和最终目标按请求判断。恢复时只补允许补的目标，同时参考原任务的有效来源。[批量文件处理](lol_audio_unpack/app/file_jobs.py)在目标内按至多 48 个位置或导出项、32 MiB 原始输入分组，超限单条独占一组。独立读写最多 12 个线程，[旧版原件核对](lol_audio_unpack/app/comparison.py)最多 4 个线程，少于 8 项时直接执行。`--jobs` 单独控制固定库来源摘要。核对时先确认选择一致，再同时处理两侧。旧库按组派发，每路一次只取一个原件，按位置保留错误。当前来源和旧库都完成后才按媒体 ID 与来源归并，任一侧不能恢复的位置保持未核实。
+
+请求线程独占 WAD 游标和 SQLite 连接，按选择顺序汇总结果与提交登记。后台只处理独立文件、私有的解码请求及摘要。写库时同组同摘要的原件操作依次执行，避免发布期间并发回读同一文件。工作台 WEM 自动名同组同内容先发起第一份，后续按原序核对凭据。WAV 的成品摘要需要解码才能确定，工作台保留按序合并。组内工作结束才更新进度，失败不发布完整基线清单。退出时取消排队项并等待在途文件收尾，恢复仍核对已有原件。
+
+CLI 与 Python API 共用 `execute_request`。命令行与工作台服务在启动入口明确允许大批 WAV 使用解码进程。一次任务最多建立一组，按首个符合条件的目标确定上限，返回前收回所有进程。嵌入式 Python API 不要求调用方设置多进程入口保护。具体分档见[保存和复用](docs/architecture.md#保存和复用)。
+
+命令行独立导出时，进程各自检查来源并分块写盘，返回路径、字节数、格式与帧数。工作台批量导出还要裁决成品归属。进程准备 PCM 不超过 2 MiB 的 WAV 和含文件头的完整摘要。请求线程按原序将同组首份交给文件线程独立核实与发布，收到结果后才向后续位置提供合并凭据。超限时子进程在首块后停止，请求线程沿用流式写入。每组至多 48 份，待合并的 PCM 上限为 96 MiB，进程和传输另占内存。含大厅的工作台任务、精确选择和单条试听不走这条调度路径。
 
 **宿主和格式能力分开。** Python 适合组织本地操作。解析方应尽量说明需要哪些数据和读到什么结果，宿主掌握文件权限、读取、内存、取消和交付。保留将来共享解析能力的可能，暂不规定跨语言接口和浏览器方案。
