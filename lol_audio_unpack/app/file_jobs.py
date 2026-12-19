@@ -1,7 +1,6 @@
 """在一个目标内重叠独立文件操作，由请求线程按选择顺序领取结果。"""
 
 import os
-import sys
 from contextlib import contextmanager
 from functools import partial
 
@@ -93,8 +92,6 @@ class Decoders:
         # 少量 WAV 的进程启动和传输成本高于收益。保留一个逻辑处理器给请求线程。
         limit = min(8 if count >= 1024 else 4, (os.process_cpu_count() or 1) - 1)
         if count < 512 or limit < 2:
-            return None
-        if getattr(sys, "frozen", False) or "__compiled__" in globals():
             return None
         from concurrent.futures import ProcessPoolExecutor
         from multiprocessing import get_context
