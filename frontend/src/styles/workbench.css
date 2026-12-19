@@ -55,6 +55,10 @@ input:checked + .common-icon { color: var(--primary); }
 }
 #roster .roster-item { min-height: 40px; }
 .roster-item .muted { font-size: 11px; max-width: 45%; text-align: right; }
+.roster-wrap { container: roster / inline-size; }
+@container roster (max-width: 224px) {
+  .roster-item .muted { display: none; }
+}
 .entry-name { font-size: 13px; color: var(--text); }
 .active .entry-name { color: var(--primary); }
 .entry-name small { display: block; font-size: 10.5px; color: var(--text-3); }
@@ -171,7 +175,6 @@ input[type="checkbox"] { accent-color: var(--primary); }
   #hero { flex-wrap: wrap; }
   .mid-hero-hd, #result-summary, #results { padding-inline: 12px; }
   .right-scroll, .right-foot { padding-inline: 10px; }
-  .roster-item .muted { display: none; }
 }
 @media (max-width: 995px) {
   #selection-bar { padding-inline: 8px; flex-wrap: wrap; gap: 2px; }
