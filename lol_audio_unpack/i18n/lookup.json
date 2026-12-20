@@ -1,0 +1,218 @@
+{
+  "audio_locale_required": {
+    "zh": "找到多个音频包，请选择游戏音频语言。可选 {available}。",
+    "en": "Multiple audio packs are available. Choose a game audio language from {available}."
+  },
+  "audio_locale_unavailable": {
+    "zh": "当前来源没有 {requested} 音频包，请核对已安装的语言包（{available}）。",
+    "en": "This source has no {requested} audio pack. Check the installed packs ({available})."
+  },
+  "audio_locale_invalid": {
+    "zh": "音频语言代码 {requested} 无效，请使用 zh_CN 或 en_US 这样的代码。",
+    "en": "Invalid game audio language code {requested}. Use a code such as zh_CN or en_US."
+  },
+  "audio_packs_missing": {
+    "zh": "该客户端没有可用的音频语言包，请检查游戏安装目录。",
+    "en": "No game audio packs were found. Check the game installation folder."
+  },
+  "source_changed": {
+    "zh": "查询期间来源发生变化，请重新查询。",
+    "en": "The source changed during the search. Search again."
+  },
+  "game_archive_missing": {
+    "zh": "找不到资源包 {archive}，请检查客户端目录和所选对象。",
+    "en": "Could not find {archive}. Check the game folder and your selection."
+  },
+  "game_data_folder_missing": {
+    "zh": "客户端中缺少 rcp-be-lol-game-data 资料目录。",
+    "en": "The client is missing the rcp-be-lol-game-data folder."
+  },
+  "game_data_folder_ambiguous": {
+    "zh": "客户端中有多个 rcp-be-lol-game-data 目录，无法确定要读取哪一份。",
+    "en": "The client has multiple rcp-be-lol-game-data folders. The game data source is ambiguous."
+  },
+  "champion_archives_missing": {
+    "zh": "本地英雄名单中没有对应的资源包，请检查客户端文件。",
+    "en": "No local champion archives match the roster. Check the game files."
+  },
+  "champion_not_found": {
+    "zh": "本地名单中没有找到英雄 {requested}。",
+    "en": "No champion in the local roster matches {requested}."
+  },
+  "champion_ambiguous": {
+    "zh": "{requested} 对应多个英雄，请用内部名选择。可选 {available}。",
+    "en": "{requested} matches multiple champions. Choose an internal name from {available}."
+  },
+  "champion_details_mismatch": {
+    "zh": "{champion} 的英雄详情与本地名单不符。",
+    "en": "The champion details for {champion} do not match the local roster."
+  },
+  "prime_champion_unverified": {
+    "zh": "无法核实 {champion} 对应的普通英雄及其资源包。",
+    "en": "Could not verify the standard champion or game archive linked to {champion}."
+  },
+  "skin_unavailable": {
+    "zh": "当前英雄的皮肤名单中没有序号 {skins}。",
+    "en": "Skin selection {skins} is unavailable for this champion."
+  },
+  "skin_id_out_of_range": {
+    "zh": "皮肤 ID {skin_id} 超出英雄 {champion} 的编号范围。",
+    "en": "Skin ID {skin_id} is outside the valid range for {champion}."
+  },
+  "skin_id_duplicate": {
+    "zh": "英雄详情中的皮肤 ID {skin_id} 重复。",
+    "en": "Skin ID {skin_id} appears more than once in the champion details."
+  },
+  "base_skin_missing": {
+    "zh": "{champion} 的英雄详情中没有原皮肤。",
+    "en": "The champion details for {champion} have no base skin."
+  },
+  "skin_audio_missing": {
+    "zh": "皮肤 {skin_id} 没有可核实的音频声明。",
+    "en": "No audio declarations could be verified for skin {skin_id}."
+  },
+  "skin_category_missing": {
+    "zh": "皮肤 {skins} 未声明分类 {category}。",
+    "en": "Category {category} is missing from the declarations for skin numbers {skins}."
+  },
+  "bin_audio_missing": {
+    "zh": "BIN 文件中没有可用的音频声明。",
+    "en": "The BIN file has no usable audio declarations."
+  },
+  "category_unavailable": {
+    "zh": "BIN 文件未声明分类 {requested}，请从当前对象的分类中选择。",
+    "en": "The BIN file has no declaration for {requested}. Choose a category listed for this object."
+  },
+  "declared_media_missing": {
+    "zh": "所选声明范围内未找到音频。",
+    "en": "No audio was found for the selected declarations."
+  },
+  "event_bank_missing": {
+    "zh": "{event} 的声明中缺少事件库。",
+    "en": "The declaration for {event} has no event bank."
+  },
+  "event_bank_ambiguous": {
+    "zh": "{event} 对应多个事件库，无法确定应读取哪一份。候选为 {paths}。",
+    "en": "More than one event bank matches {event}. The candidates are {paths}."
+  },
+  "event_bank_invalid": {
+    "zh": "无法解析事件库 {path}，请检查游戏文件。",
+    "en": "Could not read event bank {path}. Check the game files."
+  },
+  "event_bank_conflict": {
+    "zh": "不同资源包中的同路径事件库 {path} 内容不同。",
+    "en": "The event banks at {path} have different contents across game archives."
+  },
+  "event_bank_media_mismatch": {
+    "zh": "无法逐项核实独立声明的事件库 {path} 与媒体目录的对应关系。",
+    "en": "Could not verify a one-to-one match between the separately declared event bank {path} and its media index."
+  },
+  "companion_bank_unverified": {
+    "zh": "未能核实 {event} 关联的其他事件库。",
+    "en": "Could not verify the other event banks linked to {event}."
+  },
+  "event_not_declared": {
+    "zh": "BIN 文件未声明事件 {event}，请核对完整事件原名。",
+    "en": "The BIN file has no declaration for {event}. Check the full original event name."
+  },
+  "event_category_required": {
+    "zh": "{event} 有多份声明，请选择分类。可选 {available}。",
+    "en": "{event} has multiple declarations. Choose a category from {available}."
+  },
+  "event_not_playable": {
+    "zh": "事件 {event} 没有可导出的播放候选，解析状态为 {status}。",
+    "en": "Event {event} has no playable candidates to export. Its resolution status is {status}."
+  },
+  "play_event_unresolved": {
+    "zh": "未能展开 {event} 的全部 PlayEvent 引用，请检查目标库及 league-tools 版本。",
+    "en": "Some PlayEvent references for {event} could not be resolved. Check the target banks and league-tools version."
+  },
+  "playback_unresolved": {
+    "zh": "未能解析 {event} 的全部播放引用，状态为 {status}。",
+    "en": "Some playback references for {event} could not be resolved. Their status is {status}."
+  },
+  "media_id_unavailable": {
+    "zh": "媒体 ID {media_id} 不在当前候选中。",
+    "en": "Media ID {media_id} is outside the current selection."
+  },
+  "media_candidate_missing": {
+    "zh": "找不到候选 ID {media_id} 对应的音频。",
+    "en": "No audio was found for candidate ID {media_id}."
+  },
+  "media_source_required": {
+    "zh": "媒体 ID {media_id} 对应多个来源，请选择其中一个。可选 {available}。",
+    "en": "Media ID {media_id} matches multiple sources. Choose one of {available}."
+  },
+  "media_source_unavailable": {
+    "zh": "媒体 ID {media_id} 没有来源 {requested}。可选 {available}。",
+    "en": "Source {requested} is unavailable for media ID {media_id}. Choose one of {available}."
+  },
+  "media_source_duplicate": {
+    "zh": "来源 {source} 中有多份媒体 ID {media_id}，无法唯一选择。",
+    "en": "Source {source} has multiple entries for media ID {media_id}. The selection is ambiguous."
+  },
+  "media_not_verifiable": {
+    "zh": "无法核对 {path} 中媒体 ID {media_id} 的完整内容。",
+    "en": "Could not verify the full contents of media ID {media_id} in {path}."
+  },
+  "media_index_missing": {
+    "zh": "未找到可核对的媒体目录。",
+    "en": "No media index was found for comparison."
+  },
+  "media_recovery_candidates": {
+    "zh": "媒体 ID {media_id} 有 {count} 种符合分包边界的还原方案，无法唯一恢复。",
+    "en": "Media ID {media_id} could not be uniquely recovered ({count} reconstructions fit the packet boundaries)."
+  },
+  "media_recovery_failed": {
+    "zh": "无法唯一恢复媒体 ID {media_id} 的原始内容，请检查游戏文件。",
+    "en": "Could not uniquely recover the original bytes for media ID {media_id}. Check the game files."
+  },
+  "media_size_mismatch": {
+    "zh": "来源 {source} 的音频为空或长度与目录不符。",
+    "en": "The audio in {source} is empty or its length differs from the media index."
+  },
+  "media_truncated": {
+    "zh": "音频条目不完整，请检查游戏文件。",
+    "en": "The audio entry is truncated. Check the game files."
+  },
+  "wad_media_out_of_range": {
+    "zh": "音频范围超出已核实的 WAD 条目。",
+    "en": "The audio range extends beyond the verified WAD entry."
+  },
+  "wad_reader_outdated": {
+    "zh": "当前 league-tools 缺少 WAD 查询接口，请按 README 更新本地构建。",
+    "en": "This version of league-tools lacks WAD lookup support. Follow the README to update the local build."
+  },
+  "wad_path_collision": {
+    "zh": "资源包 {archive} 中的路径 {path} 存在哈希冲突。",
+    "en": "The path {path} has a hash collision in {archive}."
+  },
+  "wad_entry_missing": {
+    "zh": "所选对象和语言包中缺少 {path}。",
+    "en": "The selected object and audio pack do not contain {path}."
+  },
+  "wad_entry_ambiguous": {
+    "zh": "无法确定路径 {path} 的来源。对应的资源包有 {archives}。",
+    "en": "The source of {path} is ambiguous. Matching archives include {archives}."
+  },
+  "bnk_reader_outdated": {
+    "zh": "当前 league-tools 缺少 BNK 恢复接口，请按 README 更新本地构建。",
+    "en": "This version of league-tools lacks BNK recovery support. Follow the README to update the local build."
+  },
+  "bnk_data_missing": {
+    "zh": "BNK 文件 {path} 有 DIDX 目录，但缺少 DATA 段。",
+    "en": "BNK file {path} contains a DIDX index but lacks the DATA section."
+  },
+  "lobby_locale_required": {
+    "zh": "请先选择游戏音频语言，再读取大厅语音。",
+    "en": "Choose a game audio language before loading lobby voices."
+  },
+  "lobby_ogg_invalid": {
+    "zh": "大厅音频缺少 OGG 文件头。",
+    "en": "The lobby audio is missing its OGG header."
+  },
+  "lobby_audio_missing": {
+    "zh": "没有找到 {champion} 的 {locale} 大厅音频。",
+    "en": "No {locale} lobby audio was found for {champion}."
+  }
+}

@@ -4,35 +4,21 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import { Button } from 'react-aria-components';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { Icon } from '../shared/Icon';
-import { followPlayback } from '../player/player';
-import { basename, size, types } from './catalog';
+import { t as tr, useLanguage } from '../shared/i18n';
+import { label } from '../shared/labels';
+import { SoundRow, type SoundView } from './SoundRow';
 import { GroupHeading } from './GroupHeading';
 import { overlayScroll, revealChange, type SoundHighlight } from '../shared/interaction';
-import { choice } from './sound-selection';
 
 import type { Track, Row, Group, EventInfo } from '../shared/track-types';
-import { TrackDuration } from './AudioInfo';
 import { animateDensity, measureLines } from './row-density';
 
-type Props = {
+type Props = SoundView & {
   list: Group[];
   rows: Row[];
-  review: boolean;
   offset: number;
-  selected?: Row;
-  playing?: string;
-  chosen: ReadonlySet<string>;
-  multi: boolean;
-  hideBase: boolean;
   dense: boolean;
-  parameters: { observe: (node: HTMLElement, track: Track) => void; unobserve: (node: HTMLElement) => void };
-  label: (row: Row, index: number) => string;
-  isFavorite: (track: Track) => boolean;
-  onChoose: (row: Row) => void;
-  onFavorite: (row: Row) => void;
-  onPlay: (row: Row) => void;
   onGroup: (tracks: Track[], event?: EventInfo) => void;
-  onMenu: (event: React.MouseEvent<HTMLElement>, row: Row, checked: boolean) => void;
   onReveal: () => void;
 };
 type Entry = { head: Group; index: number } | { row: Row; offset: number };
@@ -58,125 +44,20 @@ function structure(groups: Group[], rows: Row[]) {
   return { entries, anchors, positions };
 }
 
-type SoundProps = { row: Row; offset: number; view: Props; highlight?: SoundHighlight };
-
-function Sound({ row, offset, view, highlight }: SoundProps) {
-  const ref = useRef<HTMLDivElement>(null);
-  const { t, index } = row,
-    { parameters } = view;
-  useLayoutEffect(() => {
-    const el = ref.current!;
-    parameters.observe(el, t);
-    return () => parameters.unobserve(el);
-  }, [parameters, t, row]);
-  const active = view.selected?.index === index;
-  useLayoutEffect(() => {
-    if (active) return highlight?.(ref.current!);
-  }, [active, highlight]);
-  const activeKey = active ? view.selected?.t.key : undefined;
-  const playing = active && view.playing === activeKey;
-  useLayoutEffect(() => {
-    if (activeKey) return followPlayback(ref.current!, activeKey);
-  }, [activeKey]);
-  // 搜索和共享过滤都会改变可见行号，声音序号始终来自事件原始关联。
-  const ordinal = row.e ? row.e.tracks.indexOf(t) : offset;
-  const title = view.label(row, ordinal);
-  const liked = view.isFavorite(t);
-  const checked = view.chosen.has(choice(t));
-  const caption =
-    row.e && !t.lobby ? (types[t.type] || '声音') + ' ' + String(ordinal + 1).padStart(2, '0') : title;
-  const info = [
-    t.fragment ? '预加载片段' : '',
-    t.multiple && !t.lobby ? basename(t.source) : '',
-    t.mode || (t.inherited || t.ordinary || (t.base && view.hideBase) ? '共用' : ''),
-    view.multi && t.skins?.length ? '皮肤 ' + t.skins.join('、') : '',
-  ]
-    .filter(Boolean)
-    .join(' · ');
-  return (
-    <div
-      ref={ref}
-      data-sound={index}
-      onClick={() => {
-        if (!t.issue) view.onPlay(row);
-      }}
-      onContextMenu={(event) => view.onMenu(event, row, checked)}
-      className={[
-        'sound-row',
-        active ? 'selected' : '',
-        playing ? 'playing' : '',
-        t.issue ? 'missing-row' : '',
-      ].join(' ')}
-    >
-      <input
-        type="checkbox"
-        aria-label={(view.review ? '移除 ' : '勾选 ') + (t.title || t.id)}
-        checked={checked}
-        disabled={!!t.issue}
-        onClick={(event) => event.stopPropagation()}
-        onChange={() => view.onChoose(row)}
-      />
-      <button className="play-btn" aria-label={(playing ? '暂停 ' : '试听 ') + title} disabled={!!t.issue}>
-        <Icon name={playing ? 'pause' : 'play'} size={14} />
-      </button>
-      <button
-        className="quick-favorite"
-        data-action="favorite"
-        onClick={(event) => {
-          event.stopPropagation();
-          view.onFavorite(row);
-        }}
-        aria-pressed={liked}
-        disabled={!!t.issue}
-        aria-label={(liked ? '取消收藏 ' : '收藏 ') + title}
-        data-tip={liked ? '取消收藏' : '加入收藏'}
-      >
-        <Icon name="heart" size={16} filled={liked} />
-      </button>
-      <b title={title}>{caption}</b>
-      <small className="row-source" title={info}>
-        {info}
-      </small>
-      <small className="media-number">
-        {t.lobby ? '英雄 ' : ''}
-        {t.id}
-      </small>
-      {t.issue ? <span className="error">{t.issue}</span> : <TrackDuration track={t} />}
-      {view.review ? (
-        <button
-          className="btn btn-ghost btn-xs"
-          data-action="remove-choice"
-          disabled={!!t.issue}
-          onClick={(event) => {
-            event.stopPropagation();
-            view.onChoose(row);
-          }}
-          aria-label={'从清单移除 ' + title}
-        >
-          移除
-        </button>
-      ) : (
-        <small className="file-size">
-          {size(t.bytes)} · {t.source.split('.').at(-1)?.toUpperCase()}
-        </small>
-      )}
-    </div>
-  );
-}
-
 let scrollToRow: ((i: number, highlight?: SoundHighlight) => void) | undefined;
 export function reveal(index: number, highlight?: SoundHighlight) {
   scrollToRow?.(index, highlight);
 }
-type Empty = { message: string; reveal: boolean };
+type Empty = { message: () => string; reveal: boolean };
 function EmptyResults({ message, reveal, onReveal }: Empty & Pick<Props, 'onReveal'>) {
+  useLanguage();
   return (
     <div className="empty">
-      {message}
+      {message()}
       {reveal && (
         <div>
           <button className="btn btn-sec btn-sm" data-action="reveal" onClick={onReveal}>
-            显示共享声音
+            {tr('显示共享声音', 'Show shared audio')}
           </button>
         </div>
       )}
@@ -185,6 +66,7 @@ function EmptyResults({ message, reveal, onReveal }: Empty & Pick<Props, 'onReve
 }
 
 function Results(view: Props) {
+  useLanguage();
   const { entries, anchors, positions } = useMemo(() => structure(view.list, view.rows), [view.list, view.rows]);
   const scroll = useRef<HTMLDivElement>(null);
   const [target, setTarget] = useState<{ row: Row; highlight: SoundHighlight }>();
@@ -267,7 +149,7 @@ function Results(view: Props) {
   };
   return (
     <div className="result-layout">
-      <div ref={scroll} className="sound-scroll" role="region" aria-label="声音列表">
+      <div ref={scroll} className="sound-scroll" role="region" aria-label={tr('声音列表', 'Sound list')}>
         <div className="virtual-space" style={{ height: virtual.getTotalSize() }}>
           {virtual.getVirtualItems().map((v) => {
             const entry = entries[v.index];
@@ -281,7 +163,7 @@ function Results(view: Props) {
                 data-index={v.index}
               >
                 {'row' in entry ? (
-                  <Sound
+                  <SoundRow
                     {...entry}
                     view={view}
                     highlight={target?.row === entry.row ? target.highlight : undefined}
@@ -317,7 +199,12 @@ function Results(view: Props) {
             }}
           >
             {!dock && (
-              <Button className="toc-toggle" aria-label="声音目录" aria-expanded={open} onPress={() => show(true)}>
+              <Button
+                className="toc-toggle"
+                aria-label={tr('声音目录', 'Sound index')}
+                aria-expanded={open}
+                onPress={() => show(true)}
+              >
                 <Icon name="tree" />
                 {anchors.map((a) => (
                   <span key={a.at} className={a === active ? 'here' : ''} />
@@ -334,9 +221,9 @@ function Results(view: Props) {
                   transition={{ duration: reduce ? 0 : 0.14 }}
                 >
                   <div className="toc-title">
-                    <b>声音目录</b>
+                    <b>{tr('声音目录', 'Index')}</b>
                     <Button
-                      aria-label={dock ? '取消固定' : '固定目录'}
+                      aria-label={dock ? tr('取消固定', 'Unpin index') : tr('固定目录', 'Pin index')}
                       onPress={() => {
                         show(true);
                         pin(!pinned);
@@ -344,13 +231,13 @@ function Results(view: Props) {
                     >
                       <Icon name={dock ? 'unpin' : 'pin'} />
                     </Button>
-                    <Button aria-label="关闭目录" onPress={close}>
+                    <Button aria-label={tr('关闭目录', 'Close index')} onPress={close}>
                       <Icon name="close" />
                     </Button>
                   </div>
                   {anchors.map((a, i) => (
                     <div key={a.at}>
-                      {a.group !== anchors[i - 1]?.group && <strong>{a.group}</strong>}
+                      {a.group !== anchors[i - 1]?.group && <strong>{label(a.group)}</strong>}
                       <Button
                         className={a === active ? 'here' : ''}
                         onPress={() => {
@@ -359,7 +246,7 @@ function Results(view: Props) {
                           show(false);
                         }}
                       >
-                        {a.tag}
+                        {label(a.tag)}
                         <small>{a.count}</small>
                       </Button>
                     </div>

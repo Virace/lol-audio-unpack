@@ -3,6 +3,7 @@
 from contextlib import nullcontext
 
 from ..app import diagnostics, paths
+from ..messages import current_language, error
 from . import (
     audio,
     batch,
@@ -20,9 +21,15 @@ from . import (
 
 def dispatch(server, route, data):
     setup = server.setup
+    # 新任务固定页面解析后的语言。重试和历史重跑直接读取原任务，不能套用当前页的选择。
+    if (
+        route in {"start", "save-single", "export-preview"}
+        and data.get("action", "export") == "export"
+    ):
+        data = dict(data, naming_language=current_language())
     match route:
         case "migration":
-            return setup.state
+            return setup.snapshot()
         case "diagnostics":
             return diagnostics.settings(data)
         case "release":
@@ -39,16 +46,16 @@ def dispatch(server, route, data):
                 return _request(server, route, data)
     if route == "init":
         return {"moving": True}
-    raise ValueError("正在迁移，请等待完成")
+    raise error("migration_running")
 
 
 def _submit(server, route, data):
     setup, jobs = server.setup, server.jobs
     with setup.lock:
         if setup.state.get("status") == "running":
-            raise ValueError("正在迁移，请等待完成")
+            raise error("migration_running")
         if setup.state.get("status") == "paused":
-            raise ValueError("请继续迁移")
+            raise error("migration_unfinished")
         if route in {"retry", "retry-failed"}:
             return jobs.control(route, data["id"])
         if route == "repeat":
@@ -110,7 +117,11 @@ def _request(server, route, data):
         case "library-usage":
             return library.usage()
         case "export-preview":
-            return selection.preview(data)
+            return (
+                batch.preview(data)
+                if data.get("kind") == "batch"
+                else selection.preview(data)
+            )
         case "pcm" | "preview" | "preview-save" | "waveform" | "parameters":
             return _audio(server.previews, route, data)
         case "pick":
@@ -138,9 +149,7 @@ def _settings(server, route, data):
         case "inspect-client":
             return sources.inspect_client(data["path"])
         case "open":
-            if not data.get("locale"):
-                raise ValueError("请选择音频语言")
-            source = sources.open_source(data["path"], data["locale"])
+            source = sources.open_source(data["path"], data.get("locale"))
             sources.cache_portraits(server.setup, source)
             return source
 
@@ -201,4 +210,4 @@ def _catalog(route, data):
         case "locate":
             return browse.locate(data["scope"], data["id"])
         case _:
-            raise ValueError("未识别的操作")
+            raise error("unknown_route")

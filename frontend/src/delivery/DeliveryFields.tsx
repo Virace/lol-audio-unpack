@@ -1,5 +1,6 @@
 import { formats, samples, type ExportFormat, type SampleFormat } from './formats';
 import { settings } from '../settings/preferences';
+import { t, useLanguage } from '../shared/i18n';
 
 export type DeliveryPreferences = {
   format: ExportFormat;
@@ -53,11 +54,12 @@ export function DeliveryFields({
   organized = true,
   alongside = false,
 }: Props) {
+  useLanguage();
   return (
     <div className="export-options">
       <SelectBox
         id="format"
-        label={exporting ? '保存格式' : '默认导出格式'}
+        label={exporting ? t('保存格式', 'Format') : t('默认导出格式', 'Default export format')}
         labels={formats}
         value={values.format}
         onChange={(format) => onChange({ ...values, format })}
@@ -65,14 +67,14 @@ export function DeliveryFields({
       <div id="samples" hidden={values.format === 'wem'}>
         <SelectBox
           id="sampling"
-          label="WAV 采样格式"
+          label={t('WAV 采样格式', 'WAV sample format')}
           labels={samples}
           value={values.sample_format}
           onChange={(sample_format) => onChange({ ...values, sample_format })}
         />
       </div>
       <div className="line wrap" hidden={!organized}>
-        <span>输出分组</span>
+        <span>{t('输出分组', 'Group by')}</span>
         <label>
           <input
             type="checkbox"
@@ -81,7 +83,7 @@ export function DeliveryFields({
             disabled={!organized}
             onChange={(event) => onChange({ ...values, group_type: event.target.checked })}
           />
-          按音频类型
+          {t('按音频类型', 'Audio type')}
         </label>
         <label hidden={alongside}>
           <input
@@ -91,7 +93,7 @@ export function DeliveryFields({
             disabled={!organized || alongside}
             onChange={(event) => onChange({ ...values, group_event: event.target.checked })}
           />
-          按事件
+          {t('按事件', 'Event')}
         </label>
       </div>
       <div id="link-option" hidden={values.format === 'wav' || alongside}>
@@ -102,9 +104,14 @@ export function DeliveryFields({
             checked={values.hardlink}
             onChange={(event) => onChange({ ...values, hardlink: event.target.checked })}
           />
-          原件使用硬链接
+          {t('原件使用硬链接', 'Use hard links for originals')}
         </label>
-        <small>仅限同一卷。原地修改会同时改动库内原件，WAV 始终独立保存。</small>
+        <small>
+          {t(
+            '仅限同一卷。原地修改会同时改动库内原件，WAV 始终独立保存。',
+            'Both folders must be on the same volume. Editing a linked file in place also changes the library original. WAV files are always separate.',
+          )}
+        </small>
       </div>
     </div>
   );

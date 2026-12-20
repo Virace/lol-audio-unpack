@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN" data-startup="hextech">
+<html lang="en" data-startup="hextech" data-language="auto">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -30,7 +30,7 @@
     <div class="resize resize-right"></div>
     <section id="favorites" class="col" hidden></section>
     <aside class="col col-right" id="inspector">
-      <div class="right-hd"><b>当前试听</b><span id="position" class="muted"></span></div>
+      <div class="right-hd"><b id="now-playing"></b><span id="position" class="muted"></span></div>
       <div class="right-scroll">
         <div id="cover" hidden></div>
         <div id="player"></div>
@@ -43,8 +43,8 @@
   <main id="batch" class="app-area" hidden></main>
   <div id="welcome" class="onboard-wrap" hidden></div>
   <dialog id="dialog"></dialog>
-  <div id="track-menu" popover="auto" role="menu" aria-label="音频操作"></div>
-  <div id="notice" role="status" class="toast" hidden></div>
+  <div id="track-menu" popover="auto" role="menu"></div>
+  <div id="notice" role="status" class="toast" popover="manual" hidden></div>
   <div id="source-dial"></div>
 </body>
 </html>

@@ -1,0 +1,6 @@
+{
+  "ability_champion_required": {"zh": "技能查找需要指定英雄。其他来源可按事件原名查找。", "en": "Choose a champion to search by ability. For other sources, search by raw event name."},
+  "ability_no_match": {"zh": "已识别技能，当前范围内没有相应的事件。", "en": "This ability is recognized, but no events match it in the selected range."},
+  "ability_unknown": {"zh": "未识别这个技能。请输入技能键、大招、被动或本地技能名。", "en": "Unknown ability. Try an ability key, ultimate, passive, or a local ability name."},
+  "library_position_mismatch": {"zh": "媒体库索引与原件位置不符。", "en": "The library index points to a different original."}
+}

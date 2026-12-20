@@ -1,8 +1,10 @@
-import { ServiceDisconnected, errorText } from '../shared/http';
+import { ServiceDisconnected, errorText, localizedError, type ErrorRecord } from '../shared/http';
+import { t } from '../shared/i18n';
 import type { BatchContext, Source } from './batch-model';
 import type { Skin } from '../skins/skin-model';
 
-type MusicRow = { skins: Skin[]; error?: never } | { error: string; skins?: never };
+type MusicResult = { skins: Skin[]; error?: never } | (ErrorRecord & { error: string; skins?: never });
+type MusicRow = { skins: Skin[]; error?: never } | { error: () => string; skins?: never };
 
 // 缓存每个模式的音乐皮肤。勾选、切换类型或调整皮肤时只需重新取交集。
 export function batchMusic(api: BatchContext['api'], source: Source, changed: () => void) {
@@ -40,17 +42,20 @@ export function batchMusic(api: BatchContext['api'], source: Source, changed: ()
         const targets = ids.map((id) => ({ id }));
         const result = (await api('batch-music', { scope, source_stamp, targets }, signal)) as Record<
           string,
-          MusicRow
+          MusicResult
         >;
         if (signal.aborted) return;
         for (const id of ids) {
           const row = result[id];
-          rows.set(id, row?.error || Array.isArray(row?.skins) ? row : { error: '未返回音乐查找结果' });
+          // 缓存保留结构化失败原因，语言变化时只重绘提示，不重新读取客户端。
+          if (row?.error) rows.set(id, { error: () => localizedError(row) });
+          else if (Array.isArray(row?.skins)) rows.set(id, { skins: row.skins });
+          else rows.set(id, { error: () => t('未返回音乐查找结果', 'No music search results were returned.') });
         }
       } catch (error) {
         if (signal.aborted) return;
         if (error instanceof ServiceDisconnected) return stop();
-        for (const id of pending.slice(i).flat()) rows.set(id, { error: errorText(error) });
+        for (const id of pending.slice(i).flat()) rows.set(id, { error: () => errorText(error) });
         changed();
         return;
       }

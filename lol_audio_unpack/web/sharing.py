@@ -7,6 +7,7 @@ from ..app.layout import media_kind
 from ..lookup.exclusive import MediaIndex
 from ..lookup.ownership import read_units, signature, skin_path
 from ..lookup.resources import EVENT_BANK, media
+from ..messages import error
 
 
 def _independent(client, skins, declarations, index=None):
@@ -126,6 +127,6 @@ def ordinary_matches(client, catalog, args, alias, locations):
         for clip in clips
     }
     if len(set(selected.values())) != sum(map(len, locations.values())):
-        raise ValueError("同一容器含重复的媒体 ID，无法唯一标注共用位置")
+        raise error("shared_position_ambiguous")
     unique = index.classic_difference(set(selected), alias, skins, args.skin_ids)
     return {value for key, value in selected.items() if key not in unique}

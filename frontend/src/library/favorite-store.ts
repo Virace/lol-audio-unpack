@@ -1,8 +1,9 @@
-import { ServiceDisconnected } from '../shared/http';
-import { api } from '../shared/common';
-import { types } from '../find/catalog';
+import { api, ServiceDisconnected } from '../shared/http';
+import { t as text } from '../shared/i18n';
+import { label, labelId } from '../shared/labels';
+import { detailId, entryName, tagId } from '../shared/track-labels';
 import { heroKeywords } from '../shared/hero-search';
-import { libraryQuery } from '../shared/sound-query';
+import { libraryQuery, matchesLabel, type Word } from '../shared/sound-query';
 import { editionKey, locationKey, type Edition, type Filters } from './library-query';
 import type { Track } from '../shared/track-types';
 
@@ -30,6 +31,8 @@ function favoriteRecord(track: Track) {
     category,
     group,
     tag,
+    detail,
+    mode,
     event,
   } = track;
   return {
@@ -52,6 +55,8 @@ function favoriteRecord(track: Track) {
     category,
     group,
     tag,
+    detail,
+    mode,
     event,
   };
 }
@@ -93,7 +98,13 @@ export class Favorites {
   async save(track: Track, active: boolean) {
     const favorite = favoriteRecord(track);
     const result = await api('profile-update', { favorite, active });
-    if (active && !result.favorite?.scope.library) throw new Error('当前服务未支持收藏入库，请重启 lau-web。');
+    if (active && !result.favorite?.scope.library)
+      throw new Error(
+        text(
+          '当前服务未支持收藏入库，请重启 lau-web。',
+          'Restart lau-web to enable saving favorites to the library.',
+        ),
+      );
     const rest = this.items.filter((item) => item.key !== track.key);
     this.replace(active ? [result.favorite, ...rest] : rest);
   }
@@ -117,17 +128,43 @@ export class Favorites {
   }
 }
 
-function directoryKey(t: Track, order: string) {
-  if (order === 'hero') return t.scope.champion ? 'hero:' + t.scope.champion.toLowerCase() : t.object || '其他';
-  if (t.lobby) return '大厅';
-  return [...new Set([t.group, t.tag].filter(Boolean))].join(' · ') || t.event || t.preferred || '未关联事件';
+function groupId(t: Track) {
+  const group = labelId(t.group || '');
+  return group === 'music' && tagId(t) === 'music_sfx' ? 'music_sfx' : group;
 }
 
-function matches(t: Track, label: string, terms: string[]) {
-  if (!terms.length) return true;
-  const slot = t.tag && /^[PQWER]$/.test(t.tag) ? t.tag + '技能' : '';
-  const text = [
-    slot,
+function directoryKey(t: Track, order: string) {
+  if (order === 'hero') return t.scope.champion ? 'hero:' + t.scope.champion.toLowerCase() : t.object || 'other';
+  if (t.lobby) return 'lobby';
+  const ids = [groupId(t), tagId(t)].filter(Boolean);
+  return [...new Set(ids)].join(' · ') || t.event || t.preferred || 'unlinked_events';
+}
+
+function directoryName(track: Track, name: string, order: string) {
+  if (order !== 'hero')
+    return name
+      .split(' · ')
+      .map((part) => label(part))
+      .join(' · ');
+  if (!track.object && !track.scope.champion) return label('other');
+  return entryName({
+    name,
+    group: track.scope.champion ? 'champion' : 'map',
+    number: track.scope.map,
+    id: track.scope.champion,
+  });
+}
+
+// 旧收藏缺少 detail。只还原已确认的事件说明，保留未知值及原始收藏凭据。
+function identifiers(t: Track) {
+  if (t.lobby) return ['lobby', 'champion_select', t.lobby];
+  const ids = [groupId(t), tagId(t), detailId(t)];
+  if (t.scope.skin_ids?.includes(0) || t.owner?.endsWith(' · 原皮肤')) ids.push('base_skin');
+  return ids;
+}
+
+function searchText(t: Track, name: string, ids: string[]) {
+  return [
     t.version,
     t.context,
     t.object,
@@ -135,21 +172,36 @@ function matches(t: Track, label: string, terms: string[]) {
     t.title,
     t.event,
     t.preferred,
+    t.source,
     t.id,
-    t.group,
-    t.tag,
-    label,
+    name,
+    ...ids.flatMap((id) => [label(id, 'zh'), label(id, 'en')]),
+    t.mode && label(t.mode, 'zh'),
+    t.mode && label(t.mode, 'en'),
     t.scope.champion,
+    t.scope.map != null ? 'map ' + t.scope.map : '',
     heroKeywords(t.scope.champion),
     t.scope.locale,
     t.category,
-    types[t.type],
+    label(t.type, 'zh'),
+    label(t.type, 'en'),
   ]
     .join(' ')
     .toLowerCase();
+}
+
+function matches(t: Track, name: string, terms: Word[]) {
+  if (!terms.length) return true;
+  let ids: string[] | undefined, words: string | undefined;
   return terms.every((term) => {
-    const id = term.match(/^id:(\d+)$/) || (terms.length === 1 && term.match(/^(\d+)$/));
-    return id ? t.id === Number(id[1]) : text.includes(term);
+    if (term.kind === 'id') return t.id === Number(term.value);
+    if (term.kind === 'type') return t.type === term.value;
+    ids ??= identifiers(t);
+    if (term.kind === 'text') {
+      words ??= searchText(t, name, ids);
+      return words.includes(term.value);
+    }
+    return matchesLabel(term, ids);
   });
 }
 
@@ -158,12 +210,13 @@ export function filterFavorites(items: Track[], versions: Edition[], filters: Fi
   const terms = libraryQuery(search);
   const members = new Set(versions.filter((v) => editionKey(v) === version).map((v) => v.id));
   // 不同语言的同一英雄共用一组，保留每条记录的原始显示名。
-  const labels = new Map<string, string>();
+  const labels = new Map<string, { name: string; track: Track }>();
   const tracks = items.map((t) => {
     const key = directoryKey(t, order);
     if (order === 'hero' && t.scope.champion) {
-      if (!labels.has(key) || t.scope.locale === 'zh_CN') labels.set(key, t.object || t.scope.champion);
-    } else labels.set(key, key);
+      if (!labels.has(key) || t.scope.locale === 'zh_CN')
+        labels.set(key, { name: t.object || t.scope.champion, track: t });
+    } else labels.set(key, { name: key, track: t });
     return { t, key };
   });
   const group = labels.has(filters.group) ? filters.group : '';
@@ -173,20 +226,45 @@ export function filterFavorites(items: Track[], versions: Edition[], filters: Fi
     if ((version && (!t.scope.library || !members.has(t.scope.library))) || (locale && t.scope.locale !== locale))
       return false;
     if (kind !== 'ALL' && t.type !== kind) return false;
-    if (tag && (t.lobby ? '大厅' : t.tag) !== tag) return false;
-    if (!matches(t, labels.get(key)!, terms)) return false;
+    if (tag && (t.lobby ? 'lobby' : tagId(t)) !== labelId(tag)) return false;
+    if (!matches(t, labels.get(key)!.name, terms)) return false;
     counts.set(key, (counts.get(key) || 0) + 1);
     return true;
   });
   const groups = [...counts]
-    .map(([key, count]) => ({ key, label: labels.get(key)!, count }))
-    .sort((a, b) => a.label.localeCompare(b.label, 'zh-CN', { numeric: true }));
-  groups.unshift({ key: '', label: '全部收藏', count: filtered.length });
+    .map(([key, count]) => {
+      const { name, track } = labels.get(key)!;
+      return {
+        key,
+        get label() {
+          return directoryName(track, name, order);
+        },
+        count,
+      };
+    })
+    .sort((a, b) => labels.get(a.key)!.name.localeCompare(labels.get(b.key)!.name, 'zh-CN', { numeric: true }));
+  groups.unshift({
+    key: '',
+    get label() {
+      return text('全部收藏', 'All favorites');
+    },
+    count: filtered.length,
+  });
   // 只记录过游戏位置的旧收藏，等连接游戏后再补存，离线页不回查游戏。
   const rows = filtered
     .filter((item) => !group || item.key === group)
     .map(({ t }, index) => ({
-      t: t.scope.library ? t : { ...t, issue: '尚未入库，请连接游戏目录后补存' },
+      t: t.scope.library
+        ? t
+        : {
+            ...t,
+            get issue() {
+              return text(
+                '尚未入库，请连接游戏目录后补存',
+                'Connect the game folder to save this favorite to your library.',
+              );
+            },
+          },
       index,
     }));
   return { group, groups, rows };

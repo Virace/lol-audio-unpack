@@ -17,7 +17,8 @@ from ..lookup.events import declarations
 from ..lookup.exclusive import MediaIndex
 from ..lookup.ownership import read_units, skin_path
 from ..lookup.query import discover, query
-from ..lookup.resources import Client
+from ..lookup.resources import Client, recovery_error
+from ..messages import error, error_fields, localized
 from . import cache, music
 from .interactions import annotate
 from .media_reads import listen, parameters, remember_links, retain, selected_media
@@ -29,6 +30,7 @@ from .media_scope import (
     scope_stamp,
 )
 from .sharing import ordinary_matches, shared_skins
+from .warnings import warning, warning_fields
 
 __all__ = (
     "browse",
@@ -74,7 +76,7 @@ def skin_sharing(scope):
 def locate(scope, number):
     """按用户明确请求逐个对象搜索 ID。只读目录，保留所有命中的皮肤和位置。"""
     if type(number) is not int or not 0 <= number <= 0xFFFFFFFF:
-        raise ValueError("媒体 ID 超出范围")
+        raise error("media_id_out_of_range")
     request = game_request(scope)
     args = prepare(replace(request, all_skins=bool(request.champion)))
     result = {}
@@ -83,7 +85,7 @@ def locate(scope, number):
         locations, _ = query(args, client, result)
         client.check()
         if result.get("unresolved"):
-            raise ValueError("该对象的媒体来源不完整")
+            raise error("target_sources_incomplete")
         return [
             {"source": clip.location["source"], "skins": clip.location.get("skins", [])}
             for clip in locations.get(number, [])
@@ -128,7 +130,7 @@ def _tracks(locations, base_paths, shared_media, comparison, client, result):
                 if key in loc:
                     row[key] = loc[key]
             if issue := loc.get("recovery_issue"):
-                row["issue"] = issue["reason"]
+                row["issue_detail"] = error_fields(recovery_error(issue))
             else:
                 if loc.get("wad") in archives and loc["bytes"]:
                     row["position"] = position_id(number, clip, path)
@@ -137,7 +139,9 @@ def _tracks(locations, base_paths, shared_media, comparison, client, result):
             if "file" in loc:
                 path = Path(loc["file"])
                 if not path.is_file() or path.stat().st_size != loc["bytes"]:
-                    row["issue"] = "库内文件缺失或长度异常"
+                    row["issue_detail"] = error_fields(error("library_file_damaged"))
+            if "issue_detail" in row:
+                row["issue"] = row["issue_detail"]["error"]
             yield row
 
 
@@ -173,7 +177,13 @@ def directory_response(scope, *, relations=False):
         return cached
     result = browse(scope, relations=relations, combined=combined, stamp=stamp)
     body = encode(result)
-    if result["stamp"] == stamp and not result["warnings"]:
+    # 成功目录与页面语言无关。失败说明随请求变化，不能让其他标签页复用旧文案。
+    if (
+        result["stamp"] == stamp
+        and not result["warnings"]
+        and not any("issue" in row for row in result.get("tracks", ()))
+        and not any("error" in row for row in result.get("events", ()))
+    ):
         cache.directories.put(key, body)
     return body
 
@@ -199,7 +209,7 @@ class _Comparison:
                 try:
                     digest = self.index.digest(key) if len(positions) > 1 else None
                 except (OSError, EOFError, ValueError) as exc:
-                    warnings.append(f"无法核实共用声音，保留各来源。{exc}")
+                    warnings.append(warning("shared_audio_unverified", exc))
                     continue
                 if digest not in digests:
                     digests[digest] = group
@@ -216,18 +226,20 @@ def family_media(data):
         for mode in ("champion", "classic")
     ]
     if any(not s["skin_ids"] for s in scopes):
-        raise ValueError("请选择两种模式各自的皮肤")
+        raise error("family_skins_required")
     with ExitStack() as stack:
         client = Client(stack)
         catalog = Catalog(client, Path(base["client"]).resolve(), base["locale"])
         classic = catalog.find(data["classic"])
         if classic.get("prime_alias") != data["champion"]:
-            raise ValueError("普通与经典英雄的对应关系已变化，请重新选择")
+            raise error("family_changed")
         comparison = _Comparison(client)
         results = [
             browse(scope, combined=True, comparison=comparison) for scope in scopes
         ]
-        comparison.mark(results[0]["warnings"])
+        issues = results[0]["warning_details"]
+        comparison.mark(issues)
+        results[0].update(warning_fields(issues))
         client.check()
         for scope, result in zip(scopes, results, strict=True):
             checked_request(scope, result["stamp"])
@@ -264,8 +276,10 @@ def _events(args, client, catalog, result, locations, links, base_events):
         catalog,
         result.get("versions", {}),
     )
-    for event in events:
+    for index, event in enumerate(events):
         event["base"] = (event["category"], event["name"], event["hash"]) in base_events
+        if "error_code" in event:
+            events[index] = localized(event)
     return events, links
 
 
@@ -286,14 +300,13 @@ def browse(scope, *, relations=False, combined=False, stamp=None, comparison=Non
         if args.champion and is_special_alias(args.champion):
             catalog = Catalog(client, args.client.resolve(), args.locale)
         locations, links = query(args, client, result, catalog)
+        warnings = result.get("unresolved_details", [])
         prime = result.get("champion", {}).get("prime_alias")
         if prime and not args.lobby and not relations and comparison is None:
             try:
                 shared_media = ordinary_matches(client, catalog, args, prime, locations)
             except (ValueError, OSError, EOFError) as exc:
-                result.setdefault("unresolved", []).append(
-                    f"普通版共享关系未核实 {exc}"
-                )
+                warnings.append(warning("ordinary_sharing_unverified", exc))
         if (
             args.champion
             and any(args.skin_ids)
@@ -306,12 +319,10 @@ def browse(scope, *, relations=False, combined=False, stamp=None, comparison=Non
                 base_paths = {p.casefold() for unit in base for p in unit.bank_path}
                 base_events = {(d.category, d.name, d.hash) for d in declarations(base)}
             except (ValueError, OSError, EOFError) as exc:
-                result.setdefault("unresolved", []).append(f"原皮共享关系未核实 {exc}")
-        response = {"stamp": stamp, "warnings": result.get("unresolved", [])}
-        if result.get("lobby_missing"):
-            response["warnings"].append(
-                "本地未找到" + "、".join(result["lobby_missing"])
-            )
+                warnings.append(warning("base_sharing_unverified", exc))
+        response = {"stamp": stamp}
+        for kind in result.get("lobby_missing_kinds", ()):
+            warnings.append(error_fields(error(f"lobby_{kind}_missing")))
         if not relations:
             response["tracks"] = list(
                 _tracks(locations, base_paths, shared_media, comparison, client, result)
@@ -326,19 +337,19 @@ def browse(scope, *, relations=False, combined=False, stamp=None, comparison=Non
                 if not combined:
                     raise
                 response["events"] = []
-                response["warnings"].append(f"事件读取失败，已保留媒体目录。{exc}")
+                warnings.append(warning("event_directory_unavailable", exc))
         client.check()
-        if not response["warnings"]:
+        if not warnings:
             positions = ranges.positions(client, locations)
     if stamp != scope_stamp(args):
-        raise ValueError("读取期间来源已变化，请刷新")
-    if not response["warnings"]:
+        raise error("source_changed")
+    if not warnings:
         cache.positions.put(key, positions)
         if relations or combined:
             remember_links(key, locations, links, result)
     else:
         cache.relations.discard(key)
-    return response
+    return {**response, **warning_fields(warnings)}
 
 
 def ownership(scope):

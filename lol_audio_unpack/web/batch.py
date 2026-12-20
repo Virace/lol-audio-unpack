@@ -14,12 +14,13 @@ from ..app.products import Products
 from ..app.report import compact, failure, totals
 from ..app.run import execute as execute_target
 from ..app.run import prepare
+from ..app.tasks import ordered_targets, run_targets, targets
 from ..app.tasks import request as target_request
-from ..app.tasks import run_targets
 from ..lookup.catalog import Catalog, is_special_alias
 from ..lookup.ownership import parse_units, skin_path
 from ..lookup.query import discover
 from ..lookup.resources import Client, find_media
+from ..messages import current_language, error, error_fields
 from . import cache
 from .browse import scope_stamp
 from .delivery import (
@@ -28,6 +29,7 @@ from .delivery import (
     export_options,
     multiple_heroes,
     output_plan,
+    preview_paths,
 )
 from .positions import failed_files
 from .source_stamp import client_stamp
@@ -35,7 +37,7 @@ from .source_stamp import client_stamp
 
 def _check_stamp(payload, stamp):
     if payload.get("source_stamp", stamp) != stamp:
-        raise ValueError("批量选择的本地来源已变化，请刷新目录并重新选择对象")
+        raise error("batch_source_changed")
 
 
 def bind_source(payload):
@@ -53,46 +55,48 @@ def _groups(targets):
         if name.startswith("map:") and name[4:].isascii() and name[4:].isdigit():
             name = f"map-{int(name[4:])}"
             if skins is not None:
-                raise ValueError("地图不能选择皮肤")
+                raise error("batch_map_skins")
             skins = []
         elif not (name.isascii() and name.isalnum() or is_special_alias(name)):
-            raise ValueError("目标需要英雄内部名或地图编号")
+            raise error("batch_object_invalid")
         elif skins is not None and (
             not isinstance(skins, list)
             or not skins
             or any(type(i) is not int or i < 0 for i in skins)
         ):
-            raise ValueError("请选择有效皮肤，不允许空范围")
+            raise error("batch_skins_invalid")
         if name in groups:
-            raise ValueError(f"目标重复 {name}")
+            raise error("batch_target_duplicate", target=name)
         groups[name] = skins
     if not groups:
-        raise ValueError("至少选择一个对象")
+        raise error("batch_target_required")
     return groups
 
 
 def _client_scope(scope):
     client = local_path(scope["client"])
     if scope.get("offline") or not client.is_dir() or not scope.get("locale"):
-        raise ValueError("批量处理仅支持英雄联盟客户端目录")
+        raise error("batch_client_required")
     return client, scope["locale"]
 
 
 def _scope(payload):
     groups = _groups(payload["targets"])
     client, locale = _client_scope(payload["scope"])
-    args = Request(client=client, locale=locale, media=True)
+    args = Request(
+        client=client, locale=locale, media=True, language=current_language()
+    )
     content = payload.get("filter", "all")
     kind = None
     if content == "category":
         args.category = payload["category"].strip()
         if not args.category:
-            raise ValueError("请填写原始分类")
+            raise error("batch_category_required")
         if args.category == "Lobby" and any(n.startswith("map-") for n in groups):
-            raise ValueError("大厅分类不能用于地图")
+            raise error("batch_map_lobby")
     elif content != "all":
         if payload.get("action") == "audit" or content not in ("VO", "SFX", "MUS"):
-            raise ValueError("当前操作不支持此音频类型")
+            raise error("batch_audio_type_invalid")
         kind = content
     args.lobby = bool(
         payload.get("lobby") and any(not n.startswith("map-") for n in groups)
@@ -108,13 +112,13 @@ def _music_banks(client, alias, skins):
         with entry.open() as stream:
             data = stream.read()
         if len(data) != entry.record.size:
-            raise EOFError(f"皮肤声明不完整 {path}")
+            raise error("music_declaration_incomplete", EOFError, asset=path)
         # 当前两种音乐容器名都含 MUS_。原始字节只用于排除，不能据此判定命中。
         if b"mus_" not in data.lower():
             continue
         units = parse_units(data, path)
         if not units:
-            raise ValueError(f"无法核实皮肤音频声明 {path}")
+            raise error("music_declaration_unverified", asset=path)
         for unit in units:
             for bank in unit.bank_path:
                 if media_kind({"path": bank}) == "MUS":
@@ -139,7 +143,7 @@ def _music_skins(options, hero, catalog):
         row = {"sources": []}
         find_media(client, banks, locations, None, row)
         if row.get("unresolved"):
-            raise ValueError(row["unresolved"][0])
+            raise error("music_sources_incomplete")
         found = {
             number
             for clips in locations.values()
@@ -149,7 +153,7 @@ def _music_skins(options, hero, catalog):
         client.check()
     catalog.archives.check()
     if key[0] != scope_stamp(options, hero=hero):
-        raise ValueError("查找期间来源已变化，请重试")
+        raise error("batch_source_changed")
     result = [skins[n].describe() for n in sorted(found)]
     cache.music_skins.put(key, result)
     return result
@@ -159,7 +163,7 @@ def music_skins(payload):
     """一次返回每个英雄来源含音乐的皮肤，后续切换皮肤只需取交集。"""
     args, groups, _ = _scope(payload)
     if any(name.startswith("map-") for name in groups):
-        raise ValueError("只需查找英雄的音乐")
+        raise error("music_champions_only")
     result = {}
     with ExitStack() as stack:
         client = Client(stack)
@@ -171,7 +175,7 @@ def music_skins(payload):
                 options = target_request(args, hero["alias"], None)
                 result[name] = {"skins": _music_skins(options, hero, catalog)}
             except Exception as exc:  # noqa: BLE001  缺失或读取失败不能当成无音乐。
-                result[name] = {"error": str(exc)}
+                result[name] = error_fields(exc)
         client.check()
     return result
 
@@ -191,12 +195,12 @@ def _plan(payload, capture, merge_history):
     elif action == "audit":
         args.audit = True
     elif action != "archive":
-        raise ValueError("未知的批量操作")
+        raise error("batch_action_invalid")
 
     retries = {item["target"]: item for item in payload.get("retry", [])}
     if retries:
         if not retries.keys() <= groups.keys():
-            raise ValueError("失败对象不在本次范围内")
+            raise error("batch_retry_target_mismatch")
         groups = {name: groups[name] for name in retries}
         if all(name.startswith("map-") for name in groups):
             args.lobby = False
@@ -222,6 +226,33 @@ def _prime_hero(products, options, target, catalog):
         prime = catalog.find(target)["prime_alias"]
         return catalog.find(prime)
     return None
+
+
+def preview(payload):
+    """只解析交付顺序中的首个目标，筛选后为空时不遍历后续目标找例子。"""
+    if payload.get("action") != "export" or "retry" in payload:
+        raise error("batch_preview_export_only")
+    args, _, plan = _plan(payload, None, None)
+    args = prepare(args)
+    with ExitStack() as stack:
+        client = Client(stack)
+        root = args.client.resolve()
+        _check_stamp(payload, client_stamp(root, args.locale, client))
+        catalog = None
+        if any(not entry.startswith("map:") for entry in args.target):
+            catalog = Catalog(client, root, args.locale)
+        groups = targets(args, catalog)
+        name, skins = ordered_targets(groups, catalog, family_order=True)[0]
+        options = target_request(args, name, skins)
+        files = preview_paths(
+            options,
+            catalog=catalog,
+            kind=plan.kind,
+            unique_only=plan.unique_only and bool(options.champion),
+            prime_hero=_prime_hero(plan.products, options, name, catalog),
+        )
+        client.check()
+        return files
 
 
 @dataclass

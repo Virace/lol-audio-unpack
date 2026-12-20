@@ -1,0 +1,10 @@
+{
+  "favorite_invalid": {"zh": "声音收藏无效", "en": "Invalid favorite. Select the sound again."},
+  "preferences_invalid": {"zh": "工作台偏好无效", "en": "The workbench settings are invalid."},
+  "profile_link": {"zh": "工作台配置文件不能是链接", "en": "The workbench profile file cannot be a link."},
+  "profile_request_invalid": {"zh": "工作台配置请求无效", "en": "Invalid workbench profile request."},
+  "profile_update_conflict": {"zh": "请只提交一组偏好或一条声音收藏", "en": "Send one set of preferences or one favorite at a time."},
+  "request_size_invalid": {"zh": "请求大小无效，请缩小选择范围", "en": "Invalid request size. Try a smaller selection."},
+  "startup_page_unavailable": {"zh": "无法读取工作台页面，请检查安装文件后重启 lau-web。排查编号 {number}", "en": "Could not load the workbench. Check the application files and restart lau-web. Request ID {number}"},
+  "unknown_route": {"zh": "未识别的操作", "en": "Unknown workbench action."}
+}

@@ -8,18 +8,28 @@ from uuid import uuid4
 
 from ..app import paths
 from ..app.library import encode
+from ..lookup.labels import label
 from ..lookup.lobby import PARTS
+from ..messages import current_language, error, message
 from . import profile
-from .positions import SavedSelection, group_positions, retry_groups
+from .positions import (
+    RestoredSelection,
+    SavedSelection,
+    group_key,
+    group_positions,
+    retry_groups,
+)
+from .progress import display_overall
 from .sources import build_label, map_label
 
 _LIMIT = 20
-_LOBBY_TITLES = {folder: title for _, folder, title in PARTS}
+_LOBBY_KINDS = {folder: kind for kind, folder, _ in PARTS}
 _OPTIONS = (
     "label",
     "format",
     "sample_format",
     "filename",
+    "naming_language",
     "hardlink",
     "organized",
     "include_version",
@@ -65,6 +75,8 @@ def _batch(payload, rows):
             if target.get("skins"):
                 scope["skin_ids"] = target["skins"]
         items.append((scope, sources))
+        if "_multiple_ids" in row:
+            items.multiple_ids[group_key(scope)] = row["_multiple_ids"]
     return items, omitted
 
 
@@ -86,18 +98,21 @@ def _fields(data, keys):
 
 def _selection(payload, rows, *, replay):
     """保留当时选中的声音。找不到原件库的组只供查看，不会通过客户端补查。"""
-    versions = {row["group"]: _version(row) for row in rows} if replay else {}
+    executed = {row["group"]: row for row in rows} if replay else {}
     groups = group_positions(payload["items"])
-    items = []
+    items = RestoredSelection()
     omitted = 0
     for key, retry in retry_groups(groups, payload.get("retry")):
         scope, stamp, selected = groups[key]
         saved = _fields(scope, _SCOPE)
         entry = {"scope": saved}
         if replay:
-            if version := scope.get("library") or versions.get(key):
+            row = executed.get(key, {})
+            if version := scope.get("library") or _version(row):
                 saved["library"] = version
                 entry["stamp"] = stamp
+                if "_multiple_ids" in row:
+                    items.multiple_ids[group_key(saved, stamp)] = row["_multiple_ids"]
             else:
                 omitted += 1
         pairs = selected
@@ -160,6 +175,8 @@ def _objects(targets, items):
 
 def _options(payload, rows, items):
     options = _fields(payload, _OPTIONS)
+    if payload["action"] == "export":
+        options.setdefault("naming_language", current_language())
     if (
         options.get("filename")
         and Path(options["filename"]).name != options["filename"]
@@ -167,14 +184,14 @@ def _options(payload, rows, items):
         options.pop("filename")
     scope = payload.get("scope", {})
     editions = {
-        (build_label(row["versions"]), row.get("locale") or "通用")
+        (build_label(row["versions"]), row.get("locale"))
         for row in rows
         if row.get("versions")
     }
     if len(editions) == 1:
         options["version"], options["locale"] = editions.pop()
     elif editions:
-        options["version"] = f"{len(editions)} 种版本或语言"
+        options["edition_count"] = len(editions)
     else:
         if payload.get("builds"):
             options["version"] = build_label(payload["builds"])
@@ -218,11 +235,32 @@ def _totals(result):
     return summary
 
 
-def _lobby_title(item):
+def _lobby_kind(item):
     # 同一英雄的三种大厅声音共用编号和文件名，只有来源目录能区分。
     if item["source"].endswith(".ogg"):
         folder = item["source"].rpartition("/")[0].rpartition("/")[2]
-        return _LOBBY_TITLES.get(folder)
+        return _LOBBY_KINDS.get(folder)
+
+
+def _sources(summary):
+    """最近任务只读摘要。旧记录仅有拼好的文字时原样保留，避免误译游戏专名。"""
+    if "source_names" not in summary:
+        return summary
+    names = summary["source_names"]
+    language = current_language()
+    title = ("、" if language == "zh" else ", ").join(names)
+    if summary["object_count"] > len(names):
+        title += "等" if language == "zh" else "…"
+    parts = [title]
+    if kind := summary.get("source_lobby"):
+        parts.append(label(kind, language))
+    elif "source_media_id" in summary:
+        parts.append(f"ID {summary['source_media_id']}")
+    if count := summary.get("edition_count"):
+        parts.append(message("task_editions_count", count=count))
+    else:
+        parts += [summary.get("version"), summary.get("locale")]
+    return dict(summary, sources=" · ".join(filter(None, parts)))
 
 
 def _record(payload, task, *, finished):
@@ -251,17 +289,14 @@ def _record(payload, task, *, finished):
         count = sum("library" in i["scope"] for i in items) if available else 0
     options = _options(payload, rows, items)
     names = _objects(targets, items)
-    parts = ["、".join(list(names.values())[:3]) + ("等" if len(names) > 3 else "")]
-    if len(items) == 1:
-        parts.append(_lobby_title(items[0]) or f"ID {items[0]['id']}")
-    parts += [options.get("version"), options.get("locale")]
     summary = {
         "task_id": task["id"],
         "kind": "batch" if batch else "selection",
         "action": payload["action"],
         "label": payload["label"],
         "format": options.get("format"),
-        "sources": " · ".join(filter(None, parts)),
+        "source_names": list(names.values())[:3],
+        **_fields(options, ("naming_language", "version", "locale", "edition_count")),
         "at": task["at"],
         "status": task["status"],
         "elapsed": task.get("elapsed", 0),
@@ -273,6 +308,10 @@ def _record(payload, task, *, finished):
         "omitted": omitted,
         **{key: bool(options.get(key)) for key in _FLAGS},
     }
+    if len(items) == 1:
+        summary["source_media_id"] = items[0]["id"]
+        if kind := _lobby_kind(items[0]):
+            summary["source_lobby"] = kind
     record = {
         "options": options,
         "targets": targets,
@@ -281,9 +320,19 @@ def _record(payload, task, *, finished):
         "totals": _totals(result),
         "overall": _fields(
             task.get("overall", {}),
-            ("total", "completed", "unit", "object_id", "object_name", "mode"),
+            (
+                "total",
+                "completed",
+                "unit",
+                "unit_id",
+                "object_id",
+                "object_name",
+                "mode",
+            ),
         ),
     }
+    if available:
+        record["multiple_ids"] = (picked if batch else items).multiple_ids
     return summary, record
 
 
@@ -301,6 +350,7 @@ def remember(payload, result, *, task=None):
     finally:
         for row in result.get("targets", ()):
             row.pop("_picked", None)
+            row.pop("_multiple_ids", None)
     packed = zlib.compress(encode(record), level=1)
     with profile.database() as db:
         # 在同一条写语句中判重，避免并行的单条另存和主任务先读后写相互阻塞。
@@ -331,7 +381,7 @@ def _read(seq, raw):
             retry_failed=False,
             elapsed=None,
         )
-    return dict(summary, id=seq)
+    return dict(_sources(summary), id=seq)
 
 
 def recent():
@@ -346,13 +396,13 @@ def recent():
 
 def _load(record_id):
     if type(record_id) is not int or record_id < 1:
-        raise ValueError("任务记录编号无效")
+        raise error("task_record_id_invalid")
     with profile.database() as db:
         row = db.execute(
             "SELECT summary,selection FROM exports WHERE seq=?", (record_id,)
         ).fetchone()
     if not row:
-        raise ValueError("这条任务记录已不存在，请刷新列表")
+        raise error("task_record_missing")
     summary = _read(record_id, row[0])
     record = json.loads(zlib.decompress(row[1]))
     if "options" not in record:
@@ -381,11 +431,12 @@ def _detail(summary, record):
         for item in record["items"]
     ]
     for item in items:
-        if title := _lobby_title(item):
-            item["title"] = title
+        if kind := _lobby_kind(item):
+            item.update(lobby=kind, title=label(kind, current_language()))
     return {
         **summary,
-        **_fields(record, ("options", "targets", "totals", "overall")),
+        **_fields(record, ("options", "targets", "totals")),
+        "overall": display_overall(record.get("overall", {})),
         "items": items,
     }
 
@@ -398,30 +449,35 @@ def task_detail(payload, task):
     if task.get("record_id"):
         return detail(task["record_id"])
     summary, record = _record(payload, task, finished=False)
-    return _detail(dict(summary, id=None), record)
+    return _detail(dict(_sources(summary), id=None), record)
 
 
 def restore(record_id, output=None):
     """仅从本机记录恢复。始终使用当前默认位置或这次明确选中的另存目录。"""
     summary, record = _load(record_id)
     if not summary["repeatable"]:
-        raise ValueError("这条任务记录不能重新导出")
+        raise error("task_record_not_repeatable")
     request = _fields(record["options"], _OPTIONS)
+    # 只在重新执行时补齐旧规则，详情里保留字段缺失的事实，供确认页说明。
+    request.setdefault("naming_language", "zh")
     if request.get("save_as"):
         if not isinstance(output, str) or not Path(output).is_absolute():
-            raise ValueError("请重新选择另存目录")
+            raise error("task_repeat_output_required")
     else:
         default = paths.layout()["output"]
         if output is not None and Path(output) != Path(default):
-            raise ValueError("默认导出目录已变化，请刷新后再确认")
+            raise error("task_repeat_output_changed")
         output = default
     if record["picked"]:
-        request["items"] = SavedSelection(record["picked"])
+        request["items"] = SavedSelection(record["picked"], record.get("multiple_ids"))
         request["targets"] = record["targets"]
     else:
-        request["items"] = [i for i in record["items"] if i["scope"].get("library")]
+        request["items"] = RestoredSelection(
+            (i for i in record["items"] if i["scope"].get("library")),
+            record.get("multiple_ids"),
+        )
     if not request["items"]:
-        raise ValueError("这条任务记录没有可重跑的原件")
+        raise error("task_repeat_no_originals")
     return dict(request, kind="selection", action="export", output=output)
 
 

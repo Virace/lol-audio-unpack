@@ -3,6 +3,9 @@ import { memo, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Portrait } from '../shared/Portrait';
 import { Segments } from '../shared/Segments';
 import { revealChange } from '../shared/interaction';
+import { formatNumber, t, useLanguage } from '../shared/i18n';
+import { label } from '../shared/labels';
+import { entryName, skinName } from '../shared/track-labels';
 import {
   onlyLobby,
   onlyMusic,
@@ -12,7 +15,8 @@ import {
   type ObjectRange,
   type Patch,
 } from './batch-model';
-import { scopeLabel, selectObjects, selectPreset, type BatchRange, type Music } from './batch-range';
+import { selectObjects, selectPreset, type BatchRange, type Music } from './batch-range';
+import { scanSummary, scopeLabel, type ScanResult } from './batch-labels';
 
 type TargetProps = {
   draft: BatchDraft;
@@ -33,9 +37,9 @@ function scopeOptions({ groups, state, entries, range, music }: TargetProps) {
   const heroes = [...groups.values()].filter(([e]) => e.group === 'champion');
   const maps = onlyLobby(state) ? 0 : range.maps;
   const classics = entries.filter((e) => e.special);
-  const choices: [string, string][] = [['all', '全部']];
-  if (heroes.length) choices.push(['champion', '英雄']);
-  if (maps) choices.push(['map', '地图']);
+  const choices: [string, string, string][] = [['all', label('ALL'), t('全部对象', 'All targets')]];
+  if (heroes.length) choices.push(['champion', t('英雄', 'Champions'), t('全部英雄', 'All champions')]);
+  if (maps) choices.push(['map', label('map'), t('全部地图', 'All maps')]);
 
   // 快捷选择重设整个范围。未查过的分组不预报数量，也不为了显示数量发起额外查询。
   function musicCount(items: Entry[][]) {
@@ -49,55 +53,59 @@ function scopeOptions({ groups, state, entries, range, music }: TargetProps) {
     champion: heroCount,
     map: maps,
   };
-  const presets = choices.map(([id, label]) => ({
+  const presets = choices.map(([id, , label]) => ({
     id,
-    label: id === 'all' ? '全部对象' : '全部' + label,
+    label,
     count: counts[id],
   }));
   if (classics.length)
-    presets.push({ id: 'classic', label: '仅经典模式', count: musicCount(classics.map((e) => [e])) });
+    presets.push({
+      id: 'classic',
+      label: t('仅经典模式', 'Classic only'),
+      count: musicCount(classics.map((e) => [e])),
+    });
   const tabs: [string, string][] = choices.map(([id, label]) => {
     const count = range.available.filter(({ group }) => id === 'all' || group[0].group === id).length;
     const unknown = onlyMusic(state) && id !== 'map' && !range.pending && range.incomplete;
-    return [id, label + ' (' + (unknown ? '…' : count) + ')'];
+    return [id, label + ' (' + (unknown ? '…' : formatNumber(count)) + ')'];
   });
-  tabs.push(['selected', '已选 (' + range.selected.length + ')']);
+  tabs.push(['selected', t('已选', 'Selected') + ' (' + formatNumber(range.selected.length) + ')']);
   return { presets, tabs, hasClassics: !!classics.length };
 }
 
 function ScanNotice({ state, range, retry }: Pick<TargetProps, 'state' | 'range' | 'retry'>) {
   const { pending, requests, found, hidden, failures, maps } = range;
   const total = requests.length;
-  const [notice, setNotice] = useState('');
+  const [notice, setNotice] = useState<ScanResult | null>(null);
   const previous = useRef({ filter: '', pending: 0 });
   const filter = state.action === 'audit' ? '' : state.filter;
   useLayoutEffect(() => {
     const before = previous.current;
-    if (pending || failures.length) setNotice('');
-    else if (before.pending && filter === 'MUS' && total)
-      setNotice('找到 ' + found + ' 位有音乐的英雄 · 已隐藏 ' + hidden + ' 位');
-    else if (before.filter !== filter)
-      setNotice(filter === 'onlyLobby' && maps ? '仅选人已隐藏 ' + maps + ' 个地图及公共资源' : '');
+    if (pending || failures.length) setNotice(null);
+    else if (before.pending && filter === 'MUS' && total) setNotice({ found, hidden });
+    else if (before.filter !== filter) setNotice(filter === 'onlyLobby' && maps ? { maps } : null);
     previous.current = { filter, pending };
   }, [filter, pending, failures.length, total, found, hidden, maps]);
   useLayoutEffect(() => {
     if (!notice) return;
-    const timer = setTimeout(() => setNotice(''), 3800);
+    const timer = setTimeout(() => setNotice(null), 3800);
     return () => clearTimeout(timer);
   }, [notice]);
   const error = !pending && failures.length > 0;
+  const summary = scanSummary(range, notice);
   return (
     <div id="batch-scan" role="status" data-filter={filter} hidden={!pending && !error && !notice}>
-      <span data-tip={error ? failures.map((f) => f.id + ' · ' + f.error).join('\n') : undefined}>
-        {pending
-          ? '正在查找英雄音乐 · ' + (total - pending) + '/' + total + ' · 已找到 ' + found + ' 位'
-          : error
-            ? failures.length + ' 个来源读取失败，未计入本次范围'
-            : notice}
+      <span data-tip={error ? failures.map((f) => f.id + ' · ' + f.error()).join('\n') : undefined}>
+        {summary}
       </span>
-      <progress aria-label="查找英雄音乐" max={total || 1} value={total - pending} hidden={!pending} />
+      <progress
+        aria-label={t('查找英雄音乐', 'Checking champion music')}
+        max={total || 1}
+        value={total - pending}
+        hidden={!pending}
+      />
       <button className="btn btn-ghost btn-xs" data-b="recheck" hidden={!error} onClick={retry}>
-        重试
+        {t('重试', 'Retry')}
       </button>
     </div>
   );
@@ -109,12 +117,13 @@ function Tile({ item, state, music, patch, chooseSkins }: TileProps) {
   const { group, targets } = item;
   const [entry, classic] = group;
   const map = entry.group === 'map';
+  const name = entryName(entry);
   const info = [
-    entry.name,
+    name,
     map && entry.title,
-    entry.special,
+    entry.special && label(entry.special),
     entry.id !== entry.name && entry.id,
-    classic && '含经典模式 ' + classic.id,
+    classic && t('含经典模式 ', 'Includes Classic mode ') + classic.id,
     entry.number != null && '#' + entry.number,
   ]
     .filter(Boolean)
@@ -124,7 +133,8 @@ function Tile({ item, state, music, patch, chooseSkins }: TileProps) {
     !map && onlyMusic(state)
       ? targets.flatMap((t) => music.get(t.id)?.skins?.filter((s) => t.skins?.includes(s.skin)) ?? [])
       : null;
-  const label = songs ? songs.map((s) => '#' + s.skin).join('、') : scopeLabel(group, state.selected);
+  const scope = songs ? songs.map((s) => '#' + s.skin).join(t('、', ', ')) : scopeLabel(group, state.selected);
+  const chooseLabel = t('选择' + name + '的皮肤', 'Choose skins for ' + name) + ' · ' + scope;
   return (
     <div className={map ? 'batch-tile map' : 'batch-tile'}>
       <label data-tip={info}>
@@ -132,19 +142,19 @@ function Tile({ item, state, music, patch, chooseSkins }: TileProps) {
           type="checkbox"
           data-b="toggle"
           data-value={entry.id}
-          aria-label={entry.name}
+          aria-label={name}
           checked={selected}
           onChange={(event) => patch(selectObjects(state.selected, [item], event.currentTarget.checked))}
         />
         <Portrait entry={entry} size={56} />
-        <span className="batch-name">{map && entry.number === 0 ? '公共资源' : entry.name}</span>
+        <span className="batch-name">{map && entry.number === 0 ? label('common_map') : name}</span>
         {!map && (
           <span
             className="batch-music"
             hidden={!songs}
-            data-tip={songs?.map((s) => s.name + ' #' + s.skin).join(' · ')}
+            data-tip={songs?.map((s) => skinName(s.name, s.skin) + ' #' + s.skin).join(' · ')}
           >
-            {songs?.map((s) => s.name).join('\n')}
+            {songs?.map((s) => skinName(s.name, s.skin)).join('\n')}
           </span>
         )}
       </label>
@@ -154,11 +164,11 @@ function Tile({ item, state, music, patch, chooseSkins }: TileProps) {
           data-b="skins"
           data-value={entry.id}
           hidden={!selected}
-          aria-label={entry.name + ' ' + label}
-          data-tip={'选择' + entry.name + '的皮肤 · ' + label}
+          aria-label={chooseLabel}
+          data-tip={chooseLabel}
           onClick={() => chooseSkins(group)}
         >
-          {label}
+          <span>{scope}</span>
           <Icon name="chevronDown" />
         </button>
       )}
@@ -215,13 +225,18 @@ function TargetGrid({ state, range, draft, resetKey, patch, chooseSkins, music }
           />
         ))
       ) : (
-        <div className="batch-label">{range.pending ? '正在查找有音乐的英雄…' : '没有符合条件的对象'}</div>
+        <div className="batch-label">
+          {range.pending
+            ? t('正在查找有音乐的英雄…', 'Looking for champions with music…')
+            : t('没有符合条件的对象', 'No matching targets')}
+        </div>
       )}
     </div>
   );
 }
 
 export const BatchTargets = memo(function BatchTargets(props: TargetProps) {
+  useLanguage();
   const { state, entries, range, patch, retry, paste, historyLink } = props;
   const { tabs, presets, hasClassics } = scopeOptions(props);
   function preset(value: string) {
@@ -231,10 +246,10 @@ export const BatchTargets = memo(function BatchTargets(props: TargetProps) {
     <>
       <aside className="col col-left">
         <div className="right-hd">
-          <b>选择范围</b>
+          <b>{t('选择范围', 'Scope')}</b>
         </div>
         <div className="roster-scroll">
-          <div className="batch-label">快速选择</div>
+          <div className="batch-label">{t('快速选择', 'Quick selection')}</div>
           <div id="batch-presets">
             {presets.map(({ id, label, count }) => (
               <button
@@ -246,17 +261,23 @@ export const BatchTargets = memo(function BatchTargets(props: TargetProps) {
                 onClick={() => preset(id)}
               >
                 <span>{label}</span>
-                <span className="mono">{count ?? (range.pending ? '…' : '')}</span>
+                <span className="mono">{count != null ? formatNumber(count) : range.pending ? '…' : ''}</span>
               </button>
             ))}
           </div>
           <div className="batch-label" id="batch-preset-hint" hidden={!onlyMusic(state) && !hasClassics}>
             {onlyMusic(state)
-              ? '快捷选择会重选完整范围。只勾选当前音乐结果，请用「全选当前」。'
-              : '有经典模式时，勾选整位英雄会一并选上。点头像下的皮肤按钮可单独选择。'}
+              ? t(
+                  '快捷选择会重选完整范围。只勾选当前音乐结果，请用「全选当前」。',
+                  'Quick selection replaces your entire selection. Use “Select shown” for the current music results only.',
+                )
+              : t(
+                  '有经典模式时，勾选整位英雄会一并选上。点头像下的皮肤按钮可单独选择。',
+                  'Selecting a champion includes Classic mode when available. Use the skin button below the portrait to pick individual skins or modes.',
+                )}
           </div>
           <button className="btn btn-sec btn-sm batch-paste" data-b="paste" onClick={paste}>
-            粘贴多个 ID…
+            {t('粘贴多个 ID…', 'Paste IDs…')}
           </button>
           <div className="history-nav">{historyLink}</div>
         </div>
@@ -266,13 +287,13 @@ export const BatchTargets = memo(function BatchTargets(props: TargetProps) {
       <section className="col col-mid">
         <div className="mid-hero-hd">
           <div className="hero-row">
-            <b>选择对象</b>
+            <b>{t('选择对象', 'Targets')}</b>
             <div className="batch-line">
               <input
                 className="input"
                 type="search"
-                aria-label="搜索批量对象"
-                placeholder="搜英雄、外号或地图…"
+                aria-label={t('搜索批量对象', 'Search champions, nicknames or maps')}
+                placeholder={t('搜英雄、外号或地图…', 'Champion or map…')}
                 data-field="search"
                 value={state.search}
                 onChange={(event) => patch({ search: event.currentTarget.value })}
@@ -283,7 +304,7 @@ export const BatchTargets = memo(function BatchTargets(props: TargetProps) {
                 disabled={!!range.pending}
                 onClick={() => patch(selectObjects(state.selected, range.visible, true))}
               >
-                全选当前
+                {t('全选当前', 'Select shown')}
               </button>
               <button
                 className="btn btn-ghost btn-xs"
@@ -291,7 +312,7 @@ export const BatchTargets = memo(function BatchTargets(props: TargetProps) {
                 disabled={!!range.pending}
                 onClick={() => patch(selectObjects(state.selected, range.visible, false))}
               >
-                取消当前
+                {t('取消当前', 'Deselect shown')}
               </button>
               <button
                 className="btn btn-ghost btn-xs"
@@ -299,12 +320,12 @@ export const BatchTargets = memo(function BatchTargets(props: TargetProps) {
                 data-value="clear"
                 onClick={() => preset('clear')}
               >
-                清空全部
+                {t('清空全部', 'Clear all')}
               </button>
             </div>
           </div>
           <div className="batch-tools">
-            <div className="filter-bar" id="batch-tabs">
+            <div className="filter-bar" id="batch-tabs" role="group" aria-label={t('筛选对象', 'Filter targets')}>
               <Segments
                 options={tabs}
                 value={state.tab}

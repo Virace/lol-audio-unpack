@@ -9,7 +9,15 @@ from pathlib import Path
 from time import perf_counter
 
 from environment import Build
-from evidence import HEROES, comparison, dump, fixed_check, input_check, visible
+from evidence import (
+    HEROES,
+    KNOWN_BUILDS,
+    comparison,
+    dump,
+    fixed_check,
+    input_check,
+    visible,
+)
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -326,6 +334,15 @@ def main():
             for row in trial(build, folder, args):
                 if "output" in row:
                     key = "wem" if row["task"] == "indexed" else row["task"]
+                    # 只有两代各自核过完整 PCM 摘要时，才能按不同规则对照同一批帧。
+                    if key == "wav" and args.v3_src and args.build in KNOWN_BUILDS:
+                        layout = row["output"]["layout"]
+                        if expected.setdefault("wav_layout", layout) != layout:
+                            raise ValueError(
+                                f"两代 WAV 的编号、重数或音频参数不同 {folder}"
+                            )
+                        if build.old:
+                            key = "wav_v3"
                     if expected.setdefault(key, row["output"]) != row["output"]:
                         raise ValueError(f"产物差异 {folder} {key}")
                 if "fixed" in row:

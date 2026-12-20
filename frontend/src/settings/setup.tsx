@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { api, errorText } from '../shared/http';
+import { api, errorText, errorWithId, type ErrorRecord } from '../shared/http';
+import { t, useLanguage } from '../shared/i18n';
+import { sourceLabel } from '../shared/track-labels';
 import { cleanPath, directories } from '../shared/paths';
 import { clearProblem, closeDialog, DialogFooter, PathField, problem, showDialog } from '../shared/dialog';
 import { useTaskBlocked } from '../tasks/ExportButton';
@@ -21,20 +23,21 @@ export type Boot = {
   default: string;
   custom: string;
   outputError: string;
+  output_error?: ErrorRecord | null;
   stored: boolean;
   task: Task | null;
 };
 type Apply = (path: string, locale: string, root?: string) => Promise<void>;
 
-const languages: Record<string, string> = {
-  zh_CN: '简体中文',
-  zh_TW: '繁体中文',
-  en_US: '英语',
-  ja_JP: '日语',
-  ko_KR: '韩语',
+const languages: Record<string, [string, string]> = {
+  zh_CN: ['简体中文', 'Simplified Chinese'],
+  zh_TW: ['繁体中文', 'Traditional Chinese'],
+  en_US: ['英语', 'English'],
+  ja_JP: ['日语', 'Japanese'],
+  ko_KR: ['韩语', 'Korean'],
 };
-const lang = (code: string) => (languages[code] ? languages[code] + ' · ' + code : code);
-type Preview = { value: string; paths?: Boot['paths']; moving?: boolean; error?: string };
+const lang = (code: string) => (Object.hasOwn(languages, code) ? t(...languages[code]) + ' · ' + code : code);
+type Preview = { value: string; paths?: Boot['paths']; moving?: boolean; error?: unknown };
 
 // 仅在输入改变后查询。旧请求返回时不能用旧库路径或迁移提示确认新选择。
 export function useOutput(boot: Boot, input: string) {
@@ -50,7 +53,7 @@ export function useOutput(boot: Boot, input: string) {
         const result = await api('storage-preview', { root: value }, signal);
         if (!signal.aborted) setChecked({ value, ...result });
       } catch (error) {
-        if (!signal.aborted) setChecked({ value, error: errorText(error) });
+        if (!signal.aborted) setChecked({ value, error });
       }
     }, 250);
     return () => {
@@ -66,13 +69,19 @@ export function useOutput(boot: Boot, input: string) {
       : undefined;
   const moving = !!preview?.moving;
   const note = !preview
-    ? '正在检查存储位置…'
-    : preview.error ||
-      (value === boot.custom && boot.outputError) ||
+    ? t('正在检查存储位置…', 'Checking storage…')
+    : (preview.error ? errorText(preview.error) : '') ||
+      (value === boot.custom && (boot.output_error ? errorWithId(boot.output_error) : boot.outputError)) ||
       (moving
-        ? '保存时会自动迁移已保存的原件，期间暂停使用。已导出的文件留在原目录。'
+        ? t(
+            '保存时会自动迁移已保存的原件，期间暂停使用。已导出的文件留在原目录。',
+            'Saving will move the originals. The workbench will pause during the move. Existing exports stay in place.',
+          )
         : boot.onboarding
-          ? '收藏和导出会保留原件，游戏更新后仍可使用。'
+          ? t(
+              '收藏和导出会保留原件，游戏更新后仍可使用。',
+              'Favorites and exports keep a copy of the original, even after game updates.',
+            )
           : '');
   return { value, invalid: !preview?.paths, moving, paths: preview?.paths, note };
 }
@@ -89,7 +98,7 @@ export function OutputField({ boot, value, onChange, output }: OutputProps) {
   return (
     <div className="storage-paths">
       <PathField
-        label="存储位置"
+        label={t('存储位置', 'Storage location')}
         id="output"
         value={value}
         hint={boot.default}
@@ -98,10 +107,10 @@ export function OutputField({ boot, value, onChange, output }: OutputProps) {
       />
       <small id="output-note">{output.note}</small>
       <dl>
-        <dt>本地媒体库</dt>
-        <dd id="library-path">{output.paths?.library || '待选择'}</dd>
-        <dt>默认导出目录</dt>
-        <dd id="exports-path">{output.paths?.output || '待选择'}</dd>
+        <dt>{t('本地媒体库', 'Local library')}</dt>
+        <dd id="library-path">{output.paths?.library || t('待选择', 'Choose a folder')}</dd>
+        <dt>{t('默认导出目录', 'Default export folder')}</dt>
+        <dd id="exports-path">{output.paths?.output || t('待选择', 'Choose a folder')}</dd>
       </dl>
     </div>
   );
@@ -125,11 +134,19 @@ function initialClient(boot: Boot) {
 type Inspection = 'idle' | 'checking' | 'failed';
 
 function clientNote({ active, locale }: Selection, usable: boolean, status: Inspection) {
-  if (status === 'checking') return '正在检查客户端…';
+  if (status === 'checking') return t('正在检查客户端…', 'Checking the client…');
   if (status === 'failed') return '';
-  if (!active) return usable ? '请选择一个客户端。' : '请输入游戏目录，确认后会记住此客户端。';
-  if (!active.locales.length) return '请选择已安装音频语言包的客户端。';
-  if (!locale) return '请从已安装的语言中选择一种试听语言。';
+  if (!active)
+    return usable
+      ? t('请选择一个客户端。', 'Choose a client.')
+      : t(
+          '请输入游戏目录，确认后会记住此客户端。',
+          'Enter your game folder. This client will be saved when you confirm.',
+        );
+  if (!active.locales.length)
+    return t('请选择已安装音频语言包的客户端。', 'Choose a client with an audio pack installed.');
+  if (!locale)
+    return t('请从已安装的语言中选择一种试听语言。', 'Choose one of the installed game audio languages.');
   return '';
 }
 
@@ -145,12 +162,12 @@ function ClientOption({ client, index, active, locale, choose }: OptionProps) {
         onClick={() => choose(select(client, current ? locale : undefined))}
       >
         <b>
-          {client.edition} · {versionLabel(client.version)}
+          {sourceLabel(client.edition)} · {versionLabel(sourceLabel(client.version))}
         </b>
         <small className="mono">{client.path}</small>
       </button>
       <div className="line wrap">
-        <span className="muted">音频语言</span>
+        <span className="muted">{t('音频语言', 'Audio language')}</span>
         {client.locales.length ? (
           client.locales.map((code) => {
             const selected = current && code === locale;
@@ -169,7 +186,7 @@ function ClientOption({ client, index, active, locale, choose }: OptionProps) {
             );
           })
         ) : (
-          <small>未找到音频语言包</small>
+          <small>{t('未找到音频语言包', 'No audio packs found')}</small>
         )}
       </div>
     </div>
@@ -177,6 +194,7 @@ function ClientOption({ client, index, active, locale, choose }: OptionProps) {
 }
 
 function ClientPicker({ boot, apply }: { boot: Boot; apply: Apply }) {
+  useLanguage();
   const [clients, setClients] = useState(boot.clients);
   const [selection, setSelection] = useState(() => initialClient(boot));
   const [root, setRoot] = useState(boot.custom);
@@ -264,9 +282,11 @@ function ClientPicker({ boot, apply }: { boot: Boot; apply: Apply }) {
   return (
     <>
       <div className="line space">
-        <b>游戏客户端</b>
+        <b>{t('游戏客户端', 'Game client')}</b>
         <button className="btn btn-ghost btn-sm" id="manual" hidden={!usable && manual} onClick={expand}>
-          {directories.desktop ? '选择其他目录…' : '输入其他目录…'}
+          {directories.desktop
+            ? t('选择其他目录…', 'Browse for another folder…')
+            : t('输入其他目录…', 'Enter another folder…')}
         </button>
       </div>
       <div id="clients">
@@ -276,12 +296,12 @@ function ClientPicker({ boot, apply }: { boot: Boot; apply: Apply }) {
       </div>
       <div id="manual-path" hidden={!manual} ref={field}>
         <PathField
-          label="游戏客户端目录"
+          label={t('游戏客户端目录', 'Game client folder')}
           id="path"
           kind="client"
           value={path}
           onChange={inspect}
-          hint="输入客户端根目录或 Game 目录的完整路径"
+          hint={t('输入客户端根目录或 Game 目录的完整路径', 'Full path to the client or its Game folder')}
         />
       </div>
       <small id="client-note" role="status">
@@ -290,16 +310,20 @@ function ClientPicker({ boot, apply }: { boot: Boot; apply: Apply }) {
       {boot.onboarding && <OutputField boot={boot} value={root} onChange={setRoot} output={output} />}
       <DialogFooter>
         <button id="cancel-client" className="btn btn-sec" onClick={closeDialog}>
-          取消
+          {t('取消', 'Cancel')}
         </button>
         <button
           id="load"
           className="btn btn-primary"
           onClick={submit}
           disabled={disabled}
-          title={blocked ? '请等待当前任务结束' : ''}
+          title={blocked ? t('请等待当前任务结束', 'Wait for the current task to finish') : ''}
         >
-          {boot.onboarding ? (output.moving ? '保存并迁移' : '进入工作台') : '应用切换'}
+          {boot.onboarding
+            ? output.moving
+              ? t('保存并迁移', 'Save and move')
+              : t('进入工作台', 'Open workbench')
+            : t('应用切换', 'Switch client')}
         </button>
       </DialogFooter>
     </>
@@ -308,11 +332,22 @@ function ClientPicker({ boot, apply }: { boot: Boot; apply: Apply }) {
 
 export function chooseClient(boot: Boot, apply: Apply, message = '') {
   if (typeof boot.onboarding !== 'boolean') {
-    showDialog('请重启本机服务', <p>当前页面和服务版本不一致。请重启 lau-web 后刷新页面。</p>);
+    showDialog(
+      () => t('请重启本机服务', 'Restart the local service'),
+      <p>
+        {t(
+          '当前页面和服务版本不一致。请重启 lau-web 后刷新页面。',
+          'The page and service versions differ. Restart lau-web and refresh the page.',
+        )}
+      </p>,
+    );
     return;
   }
   showDialog(
-    boot.onboarding ? '连接游戏目录' : '选择客户端与音频语言',
+    () =>
+      boot.onboarding
+        ? t('连接游戏目录', 'Connect a game client')
+        : t('选择客户端与音频语言', 'Choose client and audio language'),
     <ClientPicker boot={boot} apply={apply} />,
   );
   if (message) problem(new Error(message));

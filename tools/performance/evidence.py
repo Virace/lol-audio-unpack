@@ -6,10 +6,12 @@ from collections import Counter
 from hashlib import sha256
 
 HEROES = {"Annie": 1, "Zilean": 26, "Rammus": 33, "Trundle": 48}
-# 16.24.8458005 四轮归档的独立摘要。16.24.8476386 已全量跨修订核对。
+KNOWN_BUILDS = {"16.24.8458005", "16.24.8476386"}
+# 两次修订的 WEM 已核对一致。V3 保留历史 PCM16，V4 由 wem-reference 独立量化。
 KNOWN = {
     "wem": "f4f1023c539e152671ed77e2a00fe5bafd088d52d2f69e49a8137a81a393d283",
-    "wav": "b2efa74feb32cf189bf830ec70547d8058d31ad04e752195de48a6a8deeb6b77",
+    "wav_v3": "b2efa74feb32cf189bf830ec70547d8058d31ad04e752195de48a6a8deeb6b77",
+    "wav": "333ce3a87f2f24e915c6b7d9f14df51ef7b77143dacbabe92e5fc661db45f468",
 }
 
 
@@ -84,13 +86,15 @@ def visible(folder, generation, kind, build):
     if set(counts) != expected:
         raise ValueError(f"对象范围不同 {root} {counts}")
     checksum = digest(sorted(facts.items()))
-    if build in {"16.24.8458005", "16.24.8476386"} and checksum != KNOWN[kind]:
-        raise ValueError(f"与历史完整内容不符 {root} {checksum} {counts}")
+    reference = "wav_v3" if generation == 3 and kind == "wav" else kind
+    if build in KNOWN_BUILDS and checksum != KNOWN[reference]:
+        raise ValueError(f"与 {reference} 完整内容基准不符 {root} {checksum} {counts}")
     return {
         "count": facts.total(),
         "bytes": size,
         "per_hero": counts,
         "sha256": checksum,
+        "layout": digest(sorted(key[:3] for key in facts.elements())),
     }
 
 
@@ -136,6 +140,6 @@ def fixed_check(folder, build):
                 raise ValueError(f"固定库原件与清单不同 {path} {key}")
             facts[hero, item["id"], (), key] += 1
     checksum = digest(sorted(facts.items()))
-    if build in {"16.24.8458005", "16.24.8476386"} and checksum != KNOWN["wem"]:
+    if build in KNOWN_BUILDS and checksum != KNOWN["wem"]:
         raise ValueError(f"固定库和历史原件不同 {edition}")
     return {"wem": checksum, "manifests": manifests}

@@ -11,6 +11,14 @@ lau <library_or_version_or_target_dir> [<champion> | --map <id>] --offline [quer
 
 Examples below use PowerShell with the standalone portable executable `.\lau.exe` (`./lau` on Linux / macOS; replace with `uv run --locked lau` when running from source). Set `$client` to your League of Legends root directory (or its `Game` subfolder, or `League of Legends.app` on macOS — `lau` validates the layout and resolves the client root automatically). Offline paths are interpreted directly as a V4 library root, version directory, or single-target directory. Run `lau --help` to view built-in flag descriptions.
 
+## Message language
+
+Both `lau` and `lau-web` read `LAU_CLI_LANG` at startup. Set `$env:LAU_CLI_LANG = 'en'` in PowerShell or `export LAU_CLI_LANG=en` in Bash or zsh. Use `zh` for Simplified Chinese, `en` for English, or `auto` for automatic selection. An empty, unset or unrecognized value also selects automatic mode.
+
+Windows uses the user's display language list. macOS uses the preferred language list. Linux takes the first nonempty value of `LC_ALL`, `LC_MESSAGES`, and `LANG`. With a regular message locale, it checks the `LANGUAGE` list first, then the message locale. The C, C.UTF-8 and POSIX locales, or a missing or invalid locale, select English. The first supported variant of `zh` or `en` wins, with English as the fallback.
+
+This language also controls automatic names in `lau`. A bare `--export` generates descriptive names. With an explicit directory, `--export` keeps media IDs as file names. Your `--filename`, `--wav` and `--wem` choices stay intact. The [workbench language](../workbench.md#language-and-game-audio) is independent of the terminal. `--locale` selects the game audio pack. The result's `metadata_locale` indicates which local text pack was available.
+
 ## Scope Selection
 
 | Argument | Behavior & Constraints |
@@ -29,7 +37,7 @@ Examples below use PowerShell with the standalone portable executable `.\lau.exe
 | --- | --- |
 | `--champions [keyword]` | Search the local champion roster (omit `keyword` to list all available champions). Cannot be combined with a positional `<champion>` |
 | `--skins` | List skins, chromas, and parent skin relationships for the specified champion |
-| `--search <ability>` | Match raw event names by ability slot (`Q`, `W`, `E`, `R`, `P`, `passive`, `大招`) or localized ability name. Returns `search` and `events` |
+| `--search <ability>` | Search by slot (`Q`, `W`, `E`, `R`, `P`), alias (`ult`, `ultimate`, `大招`, `passive`, `被动`), or local ability name. Quote multiword names such as `"Last Breath"`. Returns `search` and `events` |
 | `--events [substring]` | Case-insensitive substring filter over raw event names (omit `substring` to list every declared event) |
 | `--event <exact_name>` | Exact raw event lookup; traverses Wwise play actions to return playable `candidates`. Disambiguate duplicate event names across banks with `--category` |
 | `--media` | List declared audio tracks directly without requiring event graph traversal |
@@ -100,6 +108,15 @@ Playing or exporting from a live game client incrementally archives the selected
 `--audit`, `--collect`, `--compare`, and `--offline` are mutually exclusive. Multi-target `--export <dir>` creates one subdirectory per target under `<dir>`.
 
 ## Reading Results and Exit Codes
+
+For automation, use the English identifiers. Errors include a readable `error` message, a stable `error_code` and its `error_params`. For batch jobs also check `targets[]` and individual failures such as `export_errors[]` and `archive_errors[]`.
+
+| Error code | How to respond |
+| --- | --- |
+| `audio_locale_required` | `choice="locale"`. Pass a value from `error_params.available` to `--locale` |
+| `audio_locale_unavailable` | The requested pack in `error_params.requested` is unavailable. Check `available`. This case has no missing-choice flag |
+| `media_source_required` | `choice="source"`. Pass the chosen location's `source` to `--source` |
+| `source_changed` | Run the query again and check the new candidates |
 
 Once `lau` enters application execution, `stdout` always contains one JSON object. Parse it (e.g., `ConvertFrom-Json` in PowerShell or `jq`) and check `$LASTEXITCODE` immediately; keep `stdout` and `stderr` separate when `--progress` is enabled.
 

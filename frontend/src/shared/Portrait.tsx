@@ -1,4 +1,5 @@
 import { Icon } from './Icon';
+import { label } from './labels';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useOnline } from './http';
 import { portraitUrl, portraitGeneration } from './portraits';
@@ -83,7 +84,12 @@ export function Portrait({ entry, size = 28 }: { entry: Entry; size?: number }) 
       );
     const key = prefix + 'map:' + entry.number;
     return (
-      <span key={key + generation} className="av mode-icon" style={style} title={'Map ' + entry.number}>
+      <span
+        key={key + generation}
+        className="av mode-icon"
+        style={style}
+        title={label('map_number') + ' ' + entry.number}
+      >
         <ImageSlot name={key} fallback={<Icon name="map" size={Math.round(size * 0.75)} />} />
         <ImageSlot name={key + ':active'} />
       </span>

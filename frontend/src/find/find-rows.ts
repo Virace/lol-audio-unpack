@@ -1,4 +1,7 @@
-import { basename, types, orderEvents, groups } from './catalog';
+import { basename, orderEvents, groups, eventLabel } from './catalog';
+import { formatNumber, t as tr, type Language } from '../shared/i18n';
+import { label } from '../shared/labels';
+import { trackName } from '../shared/track-labels';
 import { available, choice } from './sound-selection';
 import type { Group, Row, Track } from '../shared/track-types';
 import type { Model } from './filter-results';
@@ -24,24 +27,42 @@ export function flattenGroups(model: Search, source: Omit<Group, 'start'>[]) {
       : 0;
   const events = list.filter((g) => g.e).length;
   const interrupted = model.interrupted && !model.review && !rows.length;
-  const summary = interrupted
-    ? ''
-    : (events ? events + ' 个事件 · ' : '') +
-      count +
-      (model.mixed ? ' 份音频' : ' 个媒体位置') +
-      (hidden ? ' · 已隐藏 ' + hidden + ' 条共享' : '');
+  const summary = () =>
+    interrupted
+      ? ''
+      : (events ? formatNumber(events) + tr(' 个事件 · ', events === 1 ? ' event · ' : ' events · ') : '') +
+        formatNumber(count) +
+        (model.mixed
+          ? tr(' 份音频', count === 1 ? ' sound' : ' sounds')
+          : tr(' 个媒体位置', count === 1 ? ' location' : ' locations')) +
+        (hidden
+          ? tr(
+              ` · 已隐藏 ${formatNumber(hidden)} 条共享`,
+              ` · ${formatNumber(hidden)} shared sound${hidden === 1 ? '' : 's'} hidden`,
+            )
+          : '');
   const empty = {
-    message: model.review
-      ? '清单已空。可以撤销选择或返回查找。'
-      : model.busy || interrupted
-        ? ''
-        : model.view === 'events' && !model.events.length
-          ? '没有可用事件关系，请切换到按媒体浏览。'
-          : hidden
-            ? model.noIndependent
-              ? '这款皮肤没有独立音频。'
-              : '当前匹配的声音均为共用音频。'
-            : '当前筛选没有命中，换个关键词或清除筛选。',
+    message: () =>
+      model.review
+        ? tr(
+            '清单已空。可以撤销选择或返回查找。',
+            'Your selection is empty. Undo the last change or return to search.',
+          )
+        : model.busy || interrupted
+          ? ''
+          : model.view === 'events' && !model.events.length
+            ? tr(
+                '没有可用事件关系，请切换到按媒体浏览。',
+                'No event links are available. Switch to Media to browse sounds.',
+              )
+            : hidden
+              ? model.noIndependent
+                ? tr('这款皮肤没有独立音频。', 'This skin has no unique audio.')
+                : tr('当前匹配的声音均为共用音频。', 'All matching sounds are shared.')
+              : tr(
+                  '当前筛选没有命中，换个关键词或清除筛选。',
+                  'No matches. Try another term or clear the filters.',
+                ),
     reveal: !model.busy && !interrupted && hidden > 0,
   };
   return { list: indexed, rows, available: available(rows), summary, empty };
@@ -61,10 +82,11 @@ export function retainFocus(rows: Row[], target: Row | undefined, keepStream: bo
   return rows.find((row) => !row.t.issue);
 }
 
-export function trackTitle({ t, e }: Pick<Row, 't' | 'e'>, index: number) {
-  if (t.title) return t.title;
-  const group = e?.label || e?.category || basename(t.source).replace(/_audio\w*\.(bnk|wpk)$/i, '');
-  return group + (e ? ' · ' + types[t.type] + ' #' + (index + 1) : ' · ' + t.id);
+export function trackTitle({ t, e }: Pick<Row, 't' | 'e'>, index: number, lang?: Language) {
+  if (t.title) return lang === 'zh' ? t.title : trackName(t);
+  const group =
+    (e && eventLabel(e, lang)) || e?.category || basename(t.source).replace(/_audio\w*\.(bnk|wpk)$/i, '');
+  return group + (e ? ' · ' + label(t.type, lang) + ' #' + (index + 1) : ' · ' + t.id);
 }
 
 export function exportTrack({ t, e }: Row): Track {

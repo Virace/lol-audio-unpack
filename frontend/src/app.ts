@@ -1,4 +1,6 @@
-import { ServiceDisconnected, errorText } from './shared/http';
+import { ServiceDisconnected, errorText, type ErrorRecord } from './shared/http';
+import { languagePreference, setLanguage, t } from './shared/i18n';
+import { namingNote, restoreLanguage } from './shared/LanguagePicker';
 import { directories } from './shared/paths';
 import type { Task } from './tasks/task-types';
 import type { Source } from './shared/game-source';
@@ -22,8 +24,8 @@ import { setFavorites, archiveFavorites, refreshLibrary, prepareLibrary, library
 import { revealChange } from './shared/interaction';
 import './shared/controls';
 
-let connecting = false,
-  message = '';
+let connecting = false;
+let message: ErrorRecord | undefined;
 let boot: Boot & { moving?: boolean }, profileDirectory: string;
 const host = {
   source: null as Source | null,
@@ -197,7 +199,12 @@ async function connectGame() {
     if (token === pendingSource) attach(source);
   } catch (error) {
     if (token !== pendingSource || error instanceof ServiceDisconnected) return;
-    toast(errorText(error, '原客户端不可用，请重新选择。'));
+    toast(
+      errorText(
+        error,
+        t('原客户端不可用，请重新选择。', 'The previous client is unavailable. Choose another client. '),
+      ),
+    );
     await choose();
   } finally {
     connecting = false;
@@ -238,7 +245,7 @@ function openBatch() {
   switchMode('batch');
 }
 async function init(): Promise<void> {
-  message = '';
+  message = undefined;
   render();
   try {
     boot = await api('init', { discover: false });
@@ -246,7 +253,9 @@ async function init(): Promise<void> {
     Object.assign(directories, boot.directories);
     const profile = await api('profile');
     profileDirectory = profile.directory;
-    loadSettings(profile.settings);
+    const { ui_language, ...savedSettings } = profile.settings;
+    restoreLanguage(ui_language);
+    loadSettings(savedSettings);
     appearance(settings);
     setFavorites(profile.favorites);
     save();
@@ -258,7 +267,7 @@ async function init(): Promise<void> {
     const preferred = settings.startup_source === 'last' ? settings.last_source : settings.startup_source;
     if (boot.outputError) {
       $('welcome').hidden = false;
-      message = boot.outputError;
+      message = boot.output_error ?? { error: boot.outputError };
       render();
       if (!boot.onboarding) return preferences('delivery');
       return;
@@ -273,7 +282,12 @@ async function init(): Promise<void> {
         return attach(source);
       } catch (error) {
         if (error instanceof ServiceDisconnected) throw error;
-        toast(errorText(error, '客户端打开失败，仍可使用媒体库。'));
+        toast(
+          errorText(
+            error,
+            t('客户端打开失败，仍可使用媒体库。', 'Could not open the client. You can still use the library. '),
+          ),
+        );
       }
     }
     mountFind(ctx);
@@ -287,5 +301,10 @@ async function init(): Promise<void> {
     delete document.documentElement.dataset.startup;
   }
 }
+
+window.addEventListener('languagechange', () => {
+  if (languagePreference() === 'auto' && setLanguage('auto')) toast(namingNote());
+});
+window.addEventListener('language-save-error', (event) => toast((event as CustomEvent<string>).detail));
 
 init();

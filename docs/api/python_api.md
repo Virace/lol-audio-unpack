@@ -6,7 +6,7 @@ V4 当前的 Python 调用入口是 [`lol_audio_unpack.app`](../../lol_audio_unp
 
 ## 从技能名查到首块 PCM
 
-在项目环境中运行。把 `client` 改成本机客户端根目录或它的 `Game` 子目录。示例选定国服 16.24 的一条录音，先从查询结果确认它仍然存在。整个例子不播放、不导出、不入库。
+在项目环境中运行。把 `client` 改成本机客户端根目录或它的 `Game` 子目录。示例选定国服 16.24 的一条录音，媒体 ID 可能随游戏版本或音频语言变化，请先核对查询结果。整个例子不播放、不导出、不入库。
 
 ~~~python
 from dataclasses import replace
@@ -59,7 +59,8 @@ print(probe["pcm"])
 
 | 目的 | 字段与示例 |
 | --- | --- |
-| 指定来源 | `client=Path(...)` 必填。`offline=True` 时该路径指向已保存的库、版本或目标 |
+| 指定来源 | `client=Path(...)` 必填。`offline=True` 时该路径指向已保存的库、版本或目标。音频语言由库决定，省略 `locale`，从客户端请求切换时用 `locale=None` |
+| 选择语言 | `language="en"` 选择英文提示，`naming_language="en"` 选择英文自动命名。两项分别接受 `"zh"` 和 `"en"`，各自默认 `"zh"`，不读取浏览器、系统或 `LAU_CLI_LANG` |
 | 选单个对象 | `champion="Yasuo", skin_ids=[0], locale="zh_CN"` 或 `map=11` |
 | 查名单或皮肤 | `champions=""` 列全部，`champions="亚索"` 搜名单，`champion="Yasuo", skins=True` 查皮肤 |
 | 查名称或候选 | `search="大招"`、`events="YasuoR"`、`event=完整原名`、`media=True` 四选一。`events=""` 列出全部事件名，`None` 表示未选此模式 |
@@ -73,6 +74,8 @@ print(probe["pcm"])
 
 参数冲突和范围限制与 [CLI](cli_api.md) 共用。脚本传 `skin_ids`、`select_ids` 和 `target`，不要把结果中的派生字段 `skin`、`select` 或整份 `request` 直接当构造参数。
 
+例如 `run(replace(hero, language="en", search="大招"))` 使用英文提示，仍查国服中文音频。若需要按目录整理并使用描述性文件名，在导出请求中同时传 `organized=True, descriptive=True, naming_language="en"`。本地资料语言见 `metadata_locale`，可能是 `default`。
+
 ## run 的返回值与异常
 
 ~~~text
@@ -80,6 +83,8 @@ run(request, on_progress=None, *, wav_buffer=None, on_pcm=None)
 ~~~
 
 [`run`](../../lol_audio_unpack/app/run.py) 同步执行，返回字典。先检查 `status`，再按任务读字段。返回值中可能有 `Path`，如需序列化可用 `json.dumps(result, ensure_ascii=False, default=str)`。
+
+项目标记的校验异常带有 `exc.error_code` 和 `exc.error_params`。进入执行流程后，同名字段与可读的 `error` 一起出现在失败结果或逐项明细中。例如多个音频包缺选时返回 `audio_locale_required` 和 `choice="locale"`，指定的音频包不存在时返回 `audio_locale_unavailable`。按错误码判断，具体参数见[命令行返回值](cli_api.md#读取结果)。技能查询还要检查 `search.status`，其中 `unknown` 表示未识别输入，`no_match` 表示识别了技能但没有相应事件。
 
 | 情况 | 调用方如何处理 |
 | --- | --- |

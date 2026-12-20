@@ -7,6 +7,7 @@ from threading import Lock
 
 from ..lookup.catalog import Catalog
 from ..lookup.resources import Client, identity
+from ..messages import error
 from . import diagnostics
 from .library import encode, fingerprint, versions
 
@@ -74,7 +75,7 @@ def map_icons(root, stamps):
         client = Client(stack)
         catalog = Catalog(client, root, None)
         if dict(stamps) != client.stamps:
-            raise FileNotFoundError("读取图标时资料包已变化")
+            raise error("icon_assets_changed", FileNotFoundError)
         for number, mode in map_modes(catalog).items():
             assets = mode.get("assets")
             if not number or not isinstance(assets, dict):
@@ -103,7 +104,7 @@ def _portraits(root, stamps):
         client = Client(stack)
         catalog = Catalog(client, root, None)
         if dict(stamps) != client.stamps:
-            raise FileNotFoundError("读取头像时资料包已变化")
+            raise error("portrait_assets_changed", FileNotFoundError)
         for hero in catalog.search(""):
             path = f"{_PREFIX}v1/champion-icons/{hero['id']}.png"
             if image := read_image(catalog, path, ".png"):
@@ -122,7 +123,7 @@ def live(client, alias, number, state):
 
 def _connect(path, mode):
     if path.is_symlink() or path.is_junction():
-        raise ValueError("图标缓存不能是链接")
+        raise error("icon_cache_link")
     return sqlite3.connect(f"{path.as_uri()}?mode={mode}", uri=True)
 
 

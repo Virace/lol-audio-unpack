@@ -1,4 +1,7 @@
 import { errorText } from '../shared/http';
+import { formatNumber, t as tr, uiLocale, useLanguage } from '../shared/i18n';
+import { subjectName } from '../shared/labels';
+import { trackContext, trackName } from '../shared/track-labels';
 import { Icon } from '../shared/Icon';
 import { useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -14,26 +17,29 @@ type Owner = { path: string; owner: string; declared_by: number[] };
 
 function Ownership({ track }: { track: Track }) {
   const [checking, setChecking] = useState(false);
-  const [result, setResult] = useState('');
+  const [result, setResult] = useState<Owner | null>();
   async function check() {
     setChecking(true);
     try {
       const owners: Owner[] = await api('ownership', track.scope);
       const owner = owners.find((o) => track.source.endsWith('/' + o.path));
-      setResult(
-        owner ? '归属 ' + owner.owner + ' · 声明 ' + owner.declared_by.join('、') : '该来源没有可核实的归属记录',
-      );
+      setResult(owner ?? null);
     } catch (error) {
       setChecking(false);
       toast(errorText(error));
     }
   }
+  if (result === null)
+    return tr('该来源没有可核实的归属记录', 'No ownership record could be verified for this source.');
+  if (result)
+    return tr(
+      `归属 ${result.owner} · 声明 ${result.declared_by.join('、')}`,
+      `Owner ${result.owner} · Declared by ${result.declared_by.join(', ')}`,
+    );
   return (
-    result || (
-      <button className="btn btn-sec btn-xs" id="owner" disabled={checking} onClick={check}>
-        核对皮肤归属
-      </button>
-    )
+    <button className="btn btn-sec btn-xs" id="owner" disabled={checking} onClick={check}>
+      {tr('核对皮肤归属', 'Check skin ownership')}
+    </button>
   );
 }
 
@@ -47,63 +53,73 @@ function Field({ label, children, mono }: { label: string; children: ReactNode; 
 }
 
 function Details({ row, mixed }: { row: Row; mixed: boolean }) {
+  useLanguage();
   const { t, e } = row;
   const event = e?.name || t.preferred;
   const category = e?.category || t.category;
-  const version = versionLabel(t.context);
+  const context = trackContext(t);
+  const version = versionLabel(context);
   return (
     <div className="info-card">
       {!!e?.subjects.length && (
-        <Field label="关联对象">
+        <Field label={tr('关联对象', 'Related to')}>
           {e.subjects
             .map((subject) =>
-              subject.kind === '特定皮肤'
+              subject.kind === 'specific_skin'
                 ? [subject.name + ' #' + subject.number, ...(subject.series || [])].join(' · ')
-                : subject.name,
+                : subjectName(subject.name),
             )
-            .join('、')}
+            .join(tr('、', ', '))}
         </Field>
       )}
       {event && (
-        <Field label="原始事件名" mono>
+        <Field label={tr('原始事件名', 'Original event')} mono>
           {event}
         </Field>
       )}
       {event && category && (
-        <Field label="原始分类" mono>
+        <Field label={tr('原始分类', 'Original category')} mono>
           {category}
         </Field>
       )}
-      <Field label={t.lobby ? '英雄 ID / 大小' : '媒体 ID / 大小'} mono>
+      <Field
+        label={t.lobby ? tr('英雄 ID / 大小', 'Champion ID / size') : tr('媒体 ID / 大小', 'Media ID / size')}
+        mono
+      >
         {t.id} · {size(t.bytes)}
       </Field>
       {t.lobby && (
-        <Field label="大厅原件">
-          {t.title} · 来源英雄 {t.asset_id}
+        <Field label={tr('大厅原件', 'Lobby file')}>
+          {trackName(t)} · {tr('来源英雄 ', 'Source champion ')}
+          {t.asset_id}
         </Field>
       )}
       <div className="kv">
-        <div className="kv-k">音频参数</div>
+        <div className="kv-k">{tr('音频参数', 'Audio details')}</div>
         <TrackSpecs track={t} />
       </div>
       {!!t.skins?.length && ((t.scope.skin_ids?.length ?? 0) > 1 || mixed) && (
-        <Field label="本次选择中的声明皮肤">{t.skins.join('、')}</Field>
+        <Field label={tr('本次选择中的声明皮肤', 'Selected skins using this sound')}>
+          {t.skins.join(tr('、', ', '))}
+        </Field>
       )}
-      <Field label="取自">{version}</Field>
+      <Field label={tr('取自', 'Source')}>{version}</Field>
       {!!t.saved_at && (
-        <Field label="保存时间">{new Date(t.saved_at).toLocaleString('zh-CN', { hour12: false })}</Field>
+        <Field label={tr('保存时间', 'Saved')}>
+          {new Date(t.saved_at).toLocaleString(uiLocale(), { hour12: false })}
+        </Field>
       )}
       <details>
-        <summary>查看来源</summary>
-        {version !== t.context && <Field label="完整来源">{t.context}</Field>}
-        <Field label="文件" mono>
+        <summary>{tr('查看来源', 'View source')}</summary>
+        {version !== context && <Field label={tr('完整来源', 'Full source')}>{context}</Field>}
+        <Field label={tr('文件', 'File')} mono>
           {t.source}
         </Field>
         {t.scope.champion && !t.scope.library && !t.lobby && <Ownership track={t} />}
       </details>
       {!!t.events?.length && (
         <details>
-          <summary>关联事件（{t.events.length}）</summary>
+          <summary>{tr(`关联事件（${t.events.length}）`, `Linked events (${t.events.length})`)}</summary>
           {t.events.map((item, index) => (
             <p className="mono" key={index}>
               {item.name}
@@ -115,13 +131,13 @@ function Details({ row, mixed }: { row: Row; mixed: boolean }) {
       )}
       {e && (
         <details>
-          <summary>解析依据</summary>
+          <summary>{tr('解析依据', 'Event details')}</summary>
           <div className="mono">
             {[
-              e.slot && '技能标记 ' + e.slot,
-              '事件哈希 ' + e.hash,
-              '动作 ' + (e.actions || []).map((a) => '0x' + a.toString(16)).join(', '),
-              '播放关系 ' + (e.play_status || e.status),
+              e.slot && tr('技能标记 ', 'Ability key ') + e.slot,
+              tr('事件哈希 ', 'Event hash ') + e.hash,
+              tr('动作 ', 'Actions ') + (e.actions || []).map((a) => '0x' + a.toString(16)).join(', '),
+              tr('播放关系 ', 'Playback links ') + (e.play_status || e.status),
               describeEvent(e),
             ]
               .filter(Boolean)
@@ -136,9 +152,24 @@ function Details({ row, mixed }: { row: Row; mixed: boolean }) {
 const details = createRoot(document.getElementById('details')!);
 const actions = createRoot(document.getElementById('actions')!);
 
-export function renderDetails(row: Row | undefined, mixed: boolean, empty: string) {
+function EmptyDetails({ library }: { library: boolean }) {
+  useLanguage();
+  return (
+    <p className="empty">
+      {library
+        ? tr('选择已保存的声音，查看来源和试听。', 'Select a saved sound to see its source and play it.')
+        : tr('选择一条音频，查看来源和试听。', 'Select a sound to see its source and play it.')}
+    </p>
+  );
+}
+
+export function renderDetails(row: Row | undefined, mixed: boolean, library: boolean, busy: boolean) {
   details.render(
-    row ? <Details key={row.t.key} row={row} mixed={mixed} /> : empty && <p className="empty">{empty}</p>,
+    row ? (
+      <Details key={row.t.key} row={row} mixed={mixed} />
+    ) : (
+      (library || !busy) && <EmptyDetails library={library} />
+    ),
   );
 }
 
@@ -153,31 +184,37 @@ type ExportProps = {
   onExport(): void;
 };
 
-export function renderActions({ library, index, total, review, count, track, onReview, onExport }: ExportProps) {
+function Actions({ library, index, total, review, count, track, onReview, onExport }: ExportProps) {
+  useLanguage();
+  const picked = formatNumber(count);
   const position =
     index === undefined
       ? ''
       : index < 0
-        ? '不在当前结果'
-        : `${library ? '媒体库 · ' : ''}第 ${index + 1} / ${total} 行`;
+        ? tr('不在当前结果', 'Outside results')
+        : tr(
+            `${library ? '媒体库 · ' : ''}第 ${formatNumber(index + 1)} / ${formatNumber(total)} 行`,
+            `${library ? 'Library · ' : ''}${formatNumber(index + 1)} of ${formatNumber(total)}`,
+          );
   const scope = count ? (
     library ? (
-      '已选 ' + count + ' 条'
+      tr(`已选 ${picked} 条`, `${picked} selected`)
     ) : review ? (
-      '已选清单 · ' + count + ' 条'
+      tr(`已选清单 · ${picked} 条`, `Selection · ${picked}`)
     ) : (
       <button className="export-scope review" data-action="review" onClick={onReview}>
-        已勾选 {count} 条 · 查看清单 <Icon name="chevronRight" size={14} />
+        {tr(`已勾选 ${picked} 条 · 查看清单`, `${picked} selected · View list`)}{' '}
+        <Icon name="chevronRight" size={14} />
       </button>
     )
   ) : track ? (
-    '当前音频 · ' + (track.title || 'ID ' + track.id)
+    tr('当前音频 · ', 'Current · ') + (trackName(track) || 'ID ' + track.id)
   ) : library ? (
-    '勾选多条声音可以一起导出'
+    tr('勾选多条声音可以一起导出', 'Select sounds to export them together.')
   ) : (
-    '未选择音频'
+    tr('未选择音频', 'No sound selected')
   );
-  actions.render(
+  return (
     <>
       {createPortal(position, document.getElementById('position')!)}
       <div className="export-scope">{scope}</div>
@@ -187,8 +224,12 @@ export function renderActions({ library, index, total, review, count, track, onR
         count={count || (track ? 1 : 0)}
         onClick={onExport}
       >
-        {count ? '导出所选 ' + count + ' 条' : '导出当前音频'}…
+        {count ? tr(`导出所选 ${picked} 条`, `Export selected (${picked})`) : tr('导出当前音频', 'Export sound')}…
       </ExportButton>
-    </>,
+    </>
   );
+}
+
+export function renderActions(props: ExportProps) {
+  actions.render(<Actions {...props} />);
 }

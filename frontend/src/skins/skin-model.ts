@@ -1,3 +1,6 @@
+import { t } from '../shared/i18n';
+import { skinName } from '../shared/track-labels';
+
 export type Skin = { id?: number; skin: number; name: string; parent?: number | null };
 // 每个来源单独保存皮肤序号。null 表示整个来源，缺少键表示没有选中。
 export type SkinSelection = Map<string, number[] | null>;
@@ -43,8 +46,9 @@ export type SkinRow = {
 };
 type SkinNode = Pick<SkinRow, 'id' | 'items' | 'split' | 'link'> & { kids: SkinNode[]; folded: boolean };
 
-export const nameOf = (skin: Skin) => (skin.skin === 0 ? '原皮肤' : skin.name);
-export const modeName = (variant: Variant) => (variant.classic || variant.special ? '经典模式' : '普通模式');
+export const nameOf = (skin: Skin) => skinName(skin.name, skin.skin);
+export const modeName = (variant: Variant) =>
+  variant.classic || variant.special ? t('经典模式', 'Classic') : t('普通模式', 'Standard');
 
 // 显示和勾选使用完整 ID。只合并已核对关联且序号相同的款式，其他经典炫彩留在各自的主款下。
 function skinGroups({ ordinary, classic, links = [] }: Family) {
@@ -127,7 +131,8 @@ function matchesSkin(skin: Skin, query: string) {
     const number = Number(query.replace('#', ''));
     return skin.skin === number || skin.id === number;
   }
-  return (skin.name + ' ' + nameOf(skin)).toLowerCase().includes(query);
+  const aliases = skin.skin === 0 ? '原皮肤 base skin' : '皮肤 ' + skin.skin + ' skin ' + skin.skin;
+  return (skin.name + ' ' + aliases).toLowerCase().includes(query);
 }
 
 function skinTree(groups: Group[], mode: string, query: string) {
@@ -178,12 +183,21 @@ export function skinRows(
     const open = expanded.get(id) ?? (!collapse || !!query);
     if (show) {
       const count = !only && !query ? kids.filter((k) => k.folded).length : 0;
-      const fold = split ? (count ? '详情' : '模式') : count ? count + ' 款' + (items[0].skin ? '炫彩' : '') : '';
+      const fold = split
+        ? count
+          ? t('详情', 'details')
+          : t('模式', 'modes')
+        : count
+          ? count +
+            (items[0].skin
+              ? t(' 款炫彩', count === 1 ? ' chroma' : ' chromas')
+              : t(' 款', count === 1 ? ' skin' : ' skins'))
+          : '';
       const parent = parentOf(items[0])?.items[0];
       const hint = via.length
-        ? '匹配 ' + via.map((k) => k.items[0].name).join('、')
+        ? t('匹配 ', 'Matches ') + via.map((k) => nameOf(k.items[0])).join(t('、', ', '))
         : !child && parent?.skin
-          ? '主款 ' + parent.name
+          ? t('主款 ', 'Parent skin ') + nameOf(parent)
           : '';
       rows.push({ id, items, child, fold, open, split, link, hint });
       if (split && open) {

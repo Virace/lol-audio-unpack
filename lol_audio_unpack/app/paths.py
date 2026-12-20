@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from ..messages import error
 from .delivery import output
 from .library import directory, encode, read_json, versions
 
@@ -13,7 +14,7 @@ def local_path(value: str | Path) -> Path:
     """工作台只接受服务所在系统的完整本机路径，不能相对服务启动目录解析。"""
     path = Path(value)
     if not path.is_absolute() or ".." in path.parts or path.drive.startswith("\\\\"):
-        raise ValueError("请输入完整的本机路径，不要包含上级目录或网络共享")
+        raise error("local_path_required")
     return path
 
 
@@ -34,9 +35,7 @@ def client_root(path: Path, *, require_layout=True) -> Path:
         candidates.append(root / "Contents/LoL")
     matches = [p for p in candidates if (p / "Game/DATA/FINAL").is_dir()]
     if len(matches) != 1:
-        raise ValueError(
-            "请指定唯一包含 Game/DATA/FINAL 的客户端目录，或其 Game 子目录"
-        )
+        raise error("client_layout_invalid")
     return matches[0]
 
 
@@ -52,12 +51,12 @@ def config_dir():
     """配置随程序保存。显式指定目录时，与旧用户配置完全隔离。"""
     path = Path(os.environ.get("LAU_CONFIG_DIR", default_root().parent / "config"))
     if not path.is_absolute() or ".." in path.parts or path.drive.startswith("\\\\"):
-        raise ValueError("LAU_CONFIG_DIR 必须是完整的本机目录")
+        raise error("config_path_invalid")
     resolved = directory(path).resolve()
     if resolved.drive.startswith("\\\\"):
-        raise ValueError("配置目录不能指向网络路径")
+        raise error("config_network_path")
     if any((p / "library.json").is_file() for p in (resolved, *resolved.parents)):
-        raise ValueError("配置目录不能放在媒体库内")
+        raise error("config_inside_library")
     return resolved
 
 
@@ -66,9 +65,9 @@ def _check_writable(folder: Path):
     while not folder.exists() and folder.parent != folder:
         folder = folder.parent
     if not folder.is_dir():
-        raise ValueError(f"不是有效的本机目录 {folder}")
+        raise error("local_folder_invalid", path=str(folder))
     if not os.access(folder, os.W_OK | os.X_OK):
-        raise PermissionError(f"目录不可写，请另选位置 {folder}")
+        raise error("local_folder_read_only", PermissionError, path=str(folder))
 
 
 def ensure_config(folder: Path):
@@ -76,9 +75,7 @@ def ensure_config(folder: Path):
         _check_writable(folder)
         folder.mkdir(parents=True, exist_ok=True)
     except PermissionError as exc:
-        raise PermissionError(
-            f"配置目录不可写，可用 LAU_CONFIG_DIR 指定可写位置 {folder}"
-        ) from exc
+        raise error("config_not_writable", PermissionError, path=str(folder)) from exc
 
 
 def _check_move(config, folder):
@@ -86,7 +83,7 @@ def _check_move(config, folder):
     if job := config.get("moving"):
         for key in ("source", "destination"):
             if folder.is_relative_to(Path(job[key]).resolve()):
-                raise ValueError("配置目录不能放在待迁移的媒体库内")
+                raise error("config_inside_migration")
 
 
 def settings(*, adopt=False):
@@ -140,7 +137,7 @@ def default_root():
 def _configured_root():
     config = settings()
     if config.get("moving"):
-        raise ValueError("媒体库迁移尚未完成，请在工作台继续迁移")
+        raise error("library_migration_incomplete")
     return config.get("root", "")
 
 
@@ -150,10 +147,10 @@ def layout(root=None):
     value = str(root).strip().strip('"')
     root = local_path(value or default_root())
     if not value and root.drive.upper() == "C:":
-        raise ValueError("程序位于 C 盘，请主动选择存储位置")
+        raise error("storage_location_required")
     library = root if (root / "library.json").is_file() else root / "library"
     if config_dir().is_relative_to(library.resolve()):
-        raise ValueError("配置目录不能放在媒体库内，请另选存储位置")
+        raise error("storage_contains_config")
     return {"root": str(root), "library": str(library), "output": str(root / "exports")}
 
 
@@ -162,7 +159,7 @@ def validate(value, *, writable=False):
     for folder in paths.values():
         path = directory(Path(folder))
         if path.exists() and not path.is_dir():
-            raise ValueError(f"目录位置已被文件占用 {path}")
+            raise error("folder_path_occupied", path=str(path))
         if writable:
             _check_writable(path)
     library = Path(paths["library"])
@@ -176,7 +173,7 @@ def ensure_root(paths):
     try:
         root.mkdir(parents=True, exist_ok=True)
     except PermissionError as exc:
-        raise PermissionError(f"无法创建存储目录，请选择可写位置 {root}") from exc
+        raise error("storage_not_writable", PermissionError, path=str(root)) from exc
     return root
 
 

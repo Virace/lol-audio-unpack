@@ -1,12 +1,12 @@
 import { Icon } from '../shared/Icon';
 import { useEffect, useMemo, useState } from 'react';
-import { versionLabel } from '../settings/preferences';
-import { active } from './task-view';
+import { t, useLanguage } from '../shared/i18n';
+import { active, taskLabel } from './task-view';
 import { confirmAction } from './TaskConfirmation';
 import { Badge, TaskDetails } from './TaskDetails';
 import { TaskProgress } from './TaskProgress';
 import { errorText, useOnline } from '../shared/http';
-import { date } from './task-history';
+import { date, sourceSummary } from './task-history';
 import type { Task, TaskContext, TaskRecord, TaskSummary } from './task-types';
 import './task-history.css';
 
@@ -28,7 +28,7 @@ type Entries = {
 function useHistory({ ctx: { api }, task, refreshKey }: Props) {
   const [entries, setEntries] = useState<Entries>();
   const connected = useOnline();
-  const [error, setError] = useState('');
+  const [error, setError] = useState<unknown>();
   const [revision, setRevision] = useState(0);
   const { id, record_id, at, status, label } = task ?? {};
 
@@ -46,7 +46,7 @@ function useHistory({ ctx: { api }, task, refreshKey }: Props) {
           id && at && status && label != null && !record_id && !stored.some((row) => row.task_id === id)
             ? [{ task_id: id, at, status, label }, ...stored]
             : stored;
-        setError('');
+        setError(undefined);
         setEntries((previous) => {
           const follow = previous?.observed !== id && status && active({ status });
           const selected = follow ? id : previous?.selected?.task_id;
@@ -58,7 +58,7 @@ function useHistory({ ctx: { api }, task, refreshKey }: Props) {
           };
         });
       } catch (err) {
-        if (!signal.aborted) setError(errorText(err));
+        if (!signal.aborted) setError(err);
       }
     }
     void load();
@@ -66,7 +66,7 @@ function useHistory({ ctx: { api }, task, refreshKey }: Props) {
   }, [connected, api, id, record_id, at, status, label, refreshKey, revision]);
 
   const select = (row: TaskSummary) => setEntries((list) => list && { ...list, selected: { ...row } });
-  return { entries, error, select, refresh: () => setRevision((n) => n + 1) };
+  return { entries, error: error ? errorText(error) : '', select, refresh: () => setRevision((n) => n + 1) };
 }
 
 type DetailProps = Pick<Props, 'ctx' | 'task' | 'blocked'> & { row: TaskSummary };
@@ -74,7 +74,7 @@ type DetailProps = Pick<Props, 'ctx' | 'task' | 'blocked'> & { row: TaskSummary 
 function Detail({ row, ctx, task, blocked }: DetailProps) {
   const [detail, setDetail] = useState<TaskRecord>();
   const connected = useOnline();
-  const [error, setError] = useState('');
+  const [error, setError] = useState<unknown>();
   const { source, api } = ctx;
   const names = useMemo(() => new Map(source?.entries.map((entry) => [entry.id, entry.name])), [source]);
 
@@ -87,33 +87,37 @@ function Detail({ row, ctx, task, blocked }: DetailProps) {
         const query = row.id ? { id: row.id } : { task_id: row.task_id };
         const data = (await api('task-detail', query, signal)) as TaskRecord;
         if (signal.aborted) return;
-        setError('');
+        setError(undefined);
         setDetail(data);
       } catch (err) {
-        if (!signal.aborted) setError(errorText(err));
+        if (!signal.aborted) setError(err);
       }
     }
     void load();
     return () => controller.abort();
   }, [connected, api, row]);
 
-  if (error) return error;
-  if (!detail) return connected ? '正在读取任务详情…' : null;
+  if (error) return errorText(error);
+  if (!detail) return connected ? t('正在读取任务详情…', 'Loading task details…') : null;
   const current = task?.id === detail.task_id ? task : null;
   return <TaskDetails record={detail} task={current} ctx={ctx} blocked={blocked} names={names} />;
 }
 
 export function TaskHistory(props: Props) {
+  useLanguage();
   const { ctx, task, back, blocked } = props;
   const { entries, error, select, refresh } = useHistory(props);
   const selected = entries?.selected;
 
   async function clear() {
-    const confirmed = await confirmAction(
-      '清空任务记录？',
-      '清除历史选择和重新执行入口，保留媒体库、导出文件与诊断日志。',
-      '清空记录',
-    );
+    const confirmed = await confirmAction(() => ({
+      title: t('清空任务记录？', 'Clear task history?'),
+      body: t(
+        '清除历史选择和重新执行入口，保留媒体库、导出文件与诊断日志。',
+        'This removes saved selections and the option to repeat tasks. Your library, exported files and diagnostic logs will be kept.',
+      ),
+      accept: t('清空记录', 'Clear history'),
+    }));
     if (!confirmed || ctx.blocked()) return;
     try {
       await ctx.api('clear-exports');
@@ -128,7 +132,7 @@ export function TaskHistory(props: Props) {
     <div className="history-panel">
       <section className="col col-mid">
         <div className="right-hd">
-          <b>最近任务</b>
+          <b>{t('最近任务', 'Recent tasks')}</b>
           <button
             className="btn btn-ghost btn-xs"
             data-clear=""
@@ -136,13 +140,13 @@ export function TaskHistory(props: Props) {
             hidden={!entries?.saved}
             onClick={clear}
           >
-            清空记录
+            {t('清空记录', 'Clear history')}
           </button>
         </div>
-        <div className="record-list" aria-label="任务记录">
+        <div className="record-list" aria-label={t('任务记录', 'Task history')}>
           {error ||
             (entries?.rows.length === 0 ? (
-              <p className="empty">暂无任务记录</p>
+              <p className="empty">{t('暂无任务记录', 'No recent tasks')}</p>
             ) : (
               entries?.rows.map((row) => (
                 <button
@@ -153,10 +157,10 @@ export function TaskHistory(props: Props) {
                   onClick={() => select(row)}
                 >
                   <div className="record-line">
-                    <strong>{row.label}</strong>
+                    <strong>{taskLabel(task?.id === row.task_id && !row.id ? task : row)}</strong>
                     <Badge status={row.status} />
                   </div>
-                  {row.sources && <span>{versionLabel(row.sources)}</span>}
+                  {(row.sources || row.source_names) && <span>{sourceSummary(row)}</span>}
                   <time>{date(row.at)}</time>
                 </button>
               ))
@@ -165,10 +169,10 @@ export function TaskHistory(props: Props) {
       </section>
       <section className="col col-right">
         <div className="right-hd">
-          <b>任务详情</b>
+          <b>{t('任务详情', 'Task details')}</b>
           {ctx.source && (
             <button className="btn btn-sec btn-xs" data-back="" onClick={back}>
-              <Icon name="back" size={14} /> 返回选择对象
+              <Icon name="back" size={14} /> {t('返回选择对象', 'Back to targets')}
             </button>
           )}
         </div>
@@ -179,7 +183,14 @@ export function TaskHistory(props: Props) {
           {selected ? (
             <Detail row={selected} task={task} ctx={ctx} blocked={blocked} />
           ) : (
-            entries && <p className="empty">任务完成后可在这里查看选择和结果。</p>
+            entries && (
+              <p className="empty">
+                {t(
+                  '任务完成后可在这里查看选择和结果。',
+                  'Your selection and results will appear here when a task finishes.',
+                )}
+              </p>
+            )
           )}
         </div>
       </section>

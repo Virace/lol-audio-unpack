@@ -1,5 +1,6 @@
 import { errorText } from '../shared/http';
 import { api, toast } from '../shared/common';
+import { t } from '../shared/i18n';
 import type { ExportFormat, SampleFormat } from '../delivery/formats';
 
 type Preferences = {
@@ -110,7 +111,7 @@ export function persist(patch: Partial<Preferences> = {}) {
   const request = write(changes);
   queue = request.catch((error) => {
     for (const key of changed) if (saved[key] === changes[key]) delete saved[key];
-    toast(errorText(error, '本地设置未能保存 · '));
+    toast(errorText(error, t('本地设置未能保存 · ', 'Could not save local settings · ')));
   });
   return request;
 }

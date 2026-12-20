@@ -7,6 +7,7 @@ from pathlib import Path
 
 from ..formats import DEFAULT_SAMPLE_FORMAT, EXPORT_FORMATS, SAMPLE_FORMATS
 from ..lookup.catalog import is_special_alias
+from ..messages import LANGUAGES, error
 from .paths import client_root
 
 
@@ -23,6 +24,9 @@ class Request:
     target: Sequence[str] | None = None
     all_champions: bool = False
     locale: str | None = None
+    # 两项与游戏音频包独立。脚本调用不继承终端或工作台语言。
+    language: str = "zh"
+    naming_language: str = "zh"
     all_maps: bool = False
 
     category: str | None = None
@@ -54,6 +58,8 @@ class Request:
     descriptive: bool = False
     preferred_events: dict | None = None
     layout_skin_ids: Sequence[int] = ()
+    # 历史任务用当时的同号集合决定来源后缀。None 随当前来源，空集合明确不加后缀。
+    layout_multiple_ids: frozenset[int] | None = None
     prefix_lobby: bool = False
     lobby: bool = False
 
@@ -91,7 +97,7 @@ class Request:
 
 def _check_modes(args: Request) -> None:
     if not args.offline and args.client.is_file():
-        raise ValueError("请选择英雄联盟客户端目录，不支持独立音频包")
+        raise error("client_folder_required")
     modes = (
         args.champions is not None,
         args.skins,
@@ -101,7 +107,7 @@ def _check_modes(args: Request) -> None:
         args.media,
     )
     if sum(modes) > 1:
-        raise ValueError("一次只能选择一种查询方式")
+        raise error("query_mode_conflict")
     actions = (
         args.collect is not None,
         args.audit,
@@ -109,20 +115,20 @@ def _check_modes(args: Request) -> None:
         args.offline,
     )
     if sum(actions) > 1:
-        raise ValueError("入库、审计、核对和离线读取不能同时使用")
+        raise error("action_conflict")
 
 
 def _check_format(args: Request) -> None:
     if args.format is not None and args.format not in EXPORT_FORMATS:
-        raise ValueError("导出格式需为 wem、wav 或 both")
+        raise error("export_format_invalid")
     if args.sample_format not in SAMPLE_FORMATS:
-        raise ValueError("未知的 WAV 采样格式")
+        raise error("sample_format_invalid")
     if (args.group_type or args.group_event or args.filename) and not args.export:
-        raise ValueError("输出分组和文件名仅适用于独立导出")
+        raise error("grouping_requires_export")
     if args.hardlink and (not args.export or args.format == "wav"):
-        raise ValueError("硬链接只用于导出原始音频")
+        raise error("hardlink_originals_only")
     if args.filename and args.multiple:
-        raise ValueError("自定义文件名只适用于单个对象中的一条音频")
+        raise error("filename_multiple_targets")
 
 
 def _prepare_query(args: Request) -> None:
@@ -140,54 +146,48 @@ def _prepare_query(args: Request) -> None:
             or any(not t.lower().startswith("map:") for t in args.target or ())
         )
     ):
-        raise ValueError(
-            "大厅音频仅适用于客户端英雄的媒体查询，可用 --category Lobby 单独查看"
-        )
+        raise error("lobby_query_invalid")
     if args.lobby:
         args.media = True
     if args.search is not None:
         if not args.search.strip() or not (args.champion or args.offline):
-            raise ValueError(
-                "--search 需要指定英雄或读取媒体库中的英雄目录，技能关键词不能为空"
-            )
+            raise error("skill_query_invalid")
         args.events = ""
 
 
 def _prepare_task(args: Request) -> None:
     if args.format and not args.export:
-        raise ValueError("--format 只适用于 --export")
+        raise error("format_requires_export")
     if args.export:
         if args.collect or args.compare or args.audit or args.single_delivery:
-            raise ValueError("--export 不能与入库、核对、审计或单条交付同时使用")
+            raise error("export_action_conflict")
         args.format = args.format or "wem"
     if args.changes_only and (not args.compare or args.summary):
-        raise ValueError("--changes-only 需搭配 --compare，不能和 --summary 同用")
+        raise error("changes_only_invalid")
     if args.audit and (args.event or args.select_ids):
-        raise ValueError("--audit 检查所选对象或分类，不能限定事件或媒体 ID")
+        raise error("audit_scope_invalid")
     if args.batch and args.event is None and args.events is None:
         args.media = True
     if args.summary and not (args.batch or args.media):
-        raise ValueError("--summary 和 --progress 适用于批量任务或媒体目录")
+        raise error("summary_scope_invalid")
     if args.summary and (args.single_delivery or (args.offline and not args.export)):
-        raise ValueError("--summary 只用于本地媒体目录和批量任务")
+        raise error("summary_delivery_invalid")
     if args.snapshot is not None and (
         not (args.collect or args.compare or args.offline)
         or not re.fullmatch("[a-z0-9][a-z0-9_-]{0,63}", args.snapshot)
     ):
-        raise ValueError(
-            "--snapshot 用于入库、核对或离线读取，名称限 1 至 64 个小写字母、数字、短横线或下划线，以字母或数字开头"
-        )
+        raise error("snapshot_invalid")
 
 
 def _check_skins(args: Request) -> None:
     if args.skin is not None and args.skin < 0:
-        raise ValueError("皮肤序号不能为负")
+        raise error("skin_id_negative")
     if args.skin_ids and args.all_skins:
-        raise ValueError("不能同时指定 --skin 和 --all-skins")
+        raise error("skin_selection_conflict")
     if (len(args.skin_ids) > 1 or args.all_skins) and not args.media:
-        raise ValueError("多皮肤查询需用 --media")
+        raise error("multiple_skins_require_media")
     if (args.skins or args.ownership or args.all_skins) and not args.champion:
-        raise ValueError("需要指定英雄")
+        raise error("champion_required")
 
 
 def _check_roster(args: Request) -> None:
@@ -206,11 +206,11 @@ def _check_roster(args: Request) -> None:
             args.jobs is not None,
         )
     ):
-        raise ValueError("名单查询仅接受客户端、语言和相应的英雄或关键词")
+        raise error("roster_query_invalid")
     if args.champion and not (
         args.champion.isalnum() or is_special_alias(args.champion)
     ):
-        raise ValueError("请用英雄内部名查询")
+        raise error("champion_alias_required")
 
 
 def _check_targets(args: Request) -> None:
@@ -225,7 +225,7 @@ def _check_targets(args: Request) -> None:
             args.single_delivery,
         )
     ):
-        raise ValueError("请使用 --target 或全量选项，不能另选对象或单条媒体")
+        raise error("batch_target_conflict")
 
 
 def _prepare_target(args: Request) -> None:
@@ -239,7 +239,7 @@ def _prepare_target(args: Request) -> None:
             or args.ownership
             or args.all_skins
         ):
-            raise ValueError("--offline 请在已入库的范围内选择目标、皮肤或事件")
+            raise error("offline_scope_invalid")
         if args.event is None and args.events is None:
             args.media = True
 
@@ -249,48 +249,50 @@ def _prepare_target(args: Request) -> None:
             bool(args.champion) if args.offline else args.champion is not None
         )
         if args.map < 0 or has_champion or args.skin is not None:
-            raise ValueError("--map 需要非负地图编号，不能和英雄或皮肤一起使用")
+            raise error("map_selection_invalid")
     elif not args.offline:
         if not args.champion or not (
             args.champion.isalnum() or is_special_alias(args.champion)
         ):
-            raise ValueError("请使用英雄内部名或 --map 地图编号")
+            raise error("target_required")
         args.skin_ids = args.skin_ids or [0]
 
 
 def _check_selection(args: Request) -> None:
     if not args.media and args.event is None and args.events is None:
-        raise ValueError("请选择 --event、--events 或 --media")
+        raise error("query_mode_required")
     if args.event == "" or args.category == "" or args.source == "":
-        raise ValueError("事件名、分类和来源不能为空")
+        raise error("empty_query_field")
     if args.source and args.select is None:
-        raise ValueError("--source 需与 --select 一起使用")
+        raise error("source_requires_selection")
     if args.events is not None and (
         args.select_ids or args.collect or args.compare or args.audit or args.export
     ):
-        raise ValueError("--events 只查原名，请用 --event 或 --media 选择媒体")
+        raise error("event_list_read_only")
 
 
 def _prepare_delivery(args: Request) -> None:
     if args.collect or args.compare:
         if args.single_delivery:
-            raise ValueError("批量入库和核对不能与单条交付同时使用")
+            raise error("collection_delivery_conflict")
         if args.jobs is None:
             args.jobs = 1
         if not 1 <= args.jobs <= 8:
-            raise ValueError("--jobs 需为 1 至 8")
+            raise error("jobs_invalid")
     elif args.jobs is not None:
-        raise ValueError("--jobs 只适用于 --collect 或 --compare")
+        raise error("jobs_action_invalid")
     elif not args.export and len(args.select_ids) > 1:
-        raise ValueError("多条选择只适用于 --export、--collect 或 --compare")
+        raise error("multiple_media_invalid")
     elif not args.export and (args.select is not None) != args.single_delivery:
-        raise ValueError("--select 需与 --wem、--pcm、--play 或 --wav 一起使用")
+        raise error("selection_delivery_mismatch")
     if args.wem and args.wav and args.wem.resolve() == args.wav.resolve():
-        raise ValueError("WEM 与 WAV 需要不同的输出路径")
+        raise error("single_paths_conflict")
 
 
 def prepare(request: Request) -> Request:
     """每次构造独立的有效选项，补全默认值，不改动调用方或上一次的选择。"""
+    if request.language not in LANGUAGES or request.naming_language not in LANGUAGES:
+        raise error("invalid_language")
     args = replace(
         request,
         skin_ids=sorted(set(request.skin_ids or ())),

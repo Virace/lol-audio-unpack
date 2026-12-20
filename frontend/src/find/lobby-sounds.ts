@@ -1,4 +1,7 @@
-import { api, errorText, ServiceDisconnected } from '../shared/http';
+import { api, ServiceDisconnected } from '../shared/http';
+import { t } from '../shared/i18n';
+import { entryName } from '../shared/track-labels';
+import { warningFor, warningsFor, type Warning, type Warnings } from './warnings';
 import { choice } from './sound-selection';
 import type { RawTrack } from './catalog';
 import type { Track } from '../shared/track-types';
@@ -6,7 +9,7 @@ import type { Source, SourceModel } from './find-source';
 
 type Lobby = NonNullable<Track['lobby']>;
 type LobbyTrack = Track & { lobby: Lobby };
-type LobbyResponse = { stamp: string; tracks: RawTrack[]; warnings: string[] };
+type LobbyResponse = Warnings & { stamp: string; tracks: RawTrack[] };
 const order: Lobby[] = ['choose', 'ban', 'sfx'];
 
 // 大厅是英雄资产。原皮只决定是否展示，不能把皮肤编号写入大厅原件的查询凭据。
@@ -23,10 +26,11 @@ export async function loadLobby(model: SourceModel, source: Source) {
     heroes.map(async (hero) => {
       const scope = { ...source.scope, champion: hero.id, lobby: true, category: 'Lobby' };
       try {
-        const { stamp, tracks, warnings } = (await api('media', scope, signal)) as LobbyResponse;
+        const media: LobbyResponse = await api('media', scope, signal);
+        const { stamp, tracks } = media;
         const owner = hero.name + ' · 大厅';
         const context = source.label + ' · ' + owner;
-        const mode = selection ? (hero.special ? '经典' : '普通') : '';
+        const mode = selection ? (hero.special ? 'classic' : 'ordinary') : '';
         const sounds: LobbyTrack[] = [];
         for (const track of tracks) {
           if (!track.lobby) continue;
@@ -43,27 +47,31 @@ export async function loadLobby(model: SourceModel, source: Source) {
             key: JSON.stringify([scope, stamp, track.id, track.source]),
           });
         }
-        return { warnings, tracks: sounds };
+        return { warnings: warningsFor(media), tracks: sounds };
       } catch (error) {
         if (error instanceof ServiceDisconnected) {
           model.interrupted = true;
           return { tracks: [], warnings: [] };
         }
-        return { tracks: [], warnings: [errorText(error)] };
+        return { tracks: [], warnings: [warningFor(error)] };
       }
     }),
   );
   if (signal.aborted) return;
   const unique = new Map<string, LobbyTrack>();
-  const issues: string[] = [];
+  const issues: Warning[] = [];
   for (const [index, part] of parts.entries()) {
-    if (part.warnings?.length) issues.push(heroes[index].name + ' · ' + part.warnings.join('、'));
+    const warnings = part.warnings;
+    if (warnings.length)
+      issues.push(() => entryName(heroes[index]) + ' · ' + warnings.map((warn) => warn()).join(t('、', ', ')));
     for (const t of part.tracks) {
       const peer = unique.get(choice(t));
-      if (peer) peer.mode = '两模式共用';
+      if (peer) peer.mode = 'both_modes';
       else unique.set(choice(t), t);
     }
   }
   model.lobbyTracks = [...unique.values()].sort((a, b) => order.indexOf(a.lobby) - order.indexOf(b.lobby));
-  if (issues.length) model.lobbyWarning = '大厅声音 · ' + issues.join('、');
+  if (issues.length)
+    model.lobbyWarning = () =>
+      t('大厅声音 · ', 'Lobby audio · ') + issues.map((warn) => warn()).join(t('、', ', '));
 }

@@ -1,3 +1,7 @@
+import { formatNumber, t } from '../shared/i18n';
+import { localizedError, type ErrorRecord } from '../shared/http';
+import { label } from '../shared/labels';
+import { sourceLabel } from '../shared/track-labels';
 import type { ReportRow, TaskStatus, Totals } from './task-types';
 
 type Group = { key: string; name: string; positions: number; entries: { row: ReportRow; index: number }[] };
@@ -8,7 +12,7 @@ export function objectRows(rows: ReportRow[]) {
     const key = row.object_id || row.target;
     let group = groups.get(key);
     if (!group) {
-      group = { key, name: row.object_name || row.target, entries: [], positions: 0 };
+      group = { key, name: sourceLabel(row.object_name || row.target), entries: [], positions: 0 };
       groups.set(key, group);
     }
     group.entries.push({ row, index });
@@ -23,63 +27,100 @@ function groupStatus(group: Group): TaskStatus {
   return states.has('cancelled') ? 'cancelled' : states.size > 1 ? 'partial' : [...states][0];
 }
 
+const sections: Record<string, [string, string]> = {
+  relation_issues: ['关系未决', 'Unresolved links'],
+  missing_media: ['缺失媒体', 'Missing media'],
+  ownership_issues: ['归属问题', 'Ownership issues'],
+  unresolved: ['来源未决', 'Unresolved sources'],
+  export_errors: ['导出失败', 'Export errors'],
+  archive_errors: ['入库失败', 'Library errors'],
+  files: ['导出清单', 'Exported files'],
+};
+
+const issues: Record<string, [string, string]> = {
+  missing_target: ['目标缺失', 'Missing target'],
+  missing_bank: ['音频库缺失', 'Missing soundbank'],
+  missing_event: ['事件缺失', 'Missing event'],
+  play_event: ['关联事件未决', 'Unresolved linked event'],
+  empty_branch: ['分支为空', 'Empty branch'],
+  unsupported_node: ['节点暂不支持', 'Unsupported node'],
+  unsupported: ['暂不支持', 'Unsupported'],
+  failed: ['解析失败', 'Parse error'],
+  partial: ['部分未决', 'Partly unresolved'],
+  missing: ['缺失', 'Missing'],
+};
+
+export function sectionLabel(field: string) {
+  return Object.hasOwn(sections, field) ? t(...sections[field]) : field;
+}
+
+function issueLabel(id: string) {
+  return Object.hasOwn(issues, id) ? t(...issues[id]) : id;
+}
+
 export function resultInfo(row: Totals) {
   const b = row.batch;
   const r = row.relations;
-  const text: string[] = [];
-  if (b) text.push(`新增 ${b.written} · 复用 ${b.reused} · 失败 ${b.unavailable}`);
-  if (b?.decoded) text.push(`WAV 解码 ${b.decoded} 次`);
-  if (row.unstarted) text.push(`尚未开始处理 ${row.unstarted} 个来源`);
-  if (row.statuses?.failed) text.push(`处理失败 ${row.statuses.failed} 个来源`);
-  if (row.duplicate_positions) text.push(`已去掉 ${row.duplicate_positions} 个重复勾选`);
-  if (b?.merged) text.push(`已合并 ${b.merged} 个重复结果`);
-  if (b?.renamed) text.push(`${b.renamed} 个同名文件已换名保存`);
-  if (row.statuses?.skipped) text.push(`已跳过 ${row.statuses.skipped} 个无匹配来源`);
-  if (row.shared_positions) text.push(`已跳过 ${row.shared_positions} 个共用位置`);
-  if (row.lobby_positions) text.push(`选人阶段 · ${row.lobby_positions} 个来源位置`);
+  const lines: string[] = [];
+  const stat = (name: string, value: number) => name + ' ' + formatNumber(value);
+  if (b)
+    lines.push(
+      [
+        stat(t('新增', 'New'), b.written),
+        stat(t('复用', 'Reused'), b.reused),
+        stat(t('失败', 'Failed'), b.unavailable),
+      ].join(' · '),
+    );
+  if (b?.decoded) lines.push(stat(t('WAV 解码次数', 'WAV decodes'), b.decoded));
+  if (row.unstarted) lines.push(stat(t('未开始的来源', 'Sources not started'), row.unstarted));
+  if (row.statuses?.failed) lines.push(stat(t('处理失败的来源', 'Failed sources'), row.statuses.failed));
+  if (row.duplicate_positions)
+    lines.push(stat(t('已去掉的重复勾选', 'Duplicate selections removed'), row.duplicate_positions));
+  if (b?.merged) lines.push(stat(t('已合并的重复结果', 'Duplicates merged'), b.merged));
+  if (b?.renamed) lines.push(stat(t('已换名保存的同名文件', 'Files renamed to avoid conflicts'), b.renamed));
+  if (row.statuses?.skipped)
+    lines.push(stat(t('已跳过的无匹配来源', 'Sources skipped without matches'), row.statuses.skipped));
+  if (row.shared_positions)
+    lines.push(stat(t('已跳过的共用位置', 'Shared locations skipped'), row.shared_positions));
+  if (row.lobby_positions)
+    lines.push(stat(t('选人阶段的来源位置', 'Champion select locations'), row.lobby_positions));
   if (r && (!row.lobby_positions || r.events || r.issues || r.missing_media))
-    text.push(`事件 ${r.events} · 关系未决 ${r.issues} · 缺媒体 ${r.missing_media}`);
+    lines.push(
+      [
+        stat(t('事件', 'Events'), r.events),
+        stat(sectionLabel('relation_issues'), r.issues),
+        stat(t('缺媒体', 'Missing media'), r.missing_media),
+      ].join(' · '),
+    );
   if (row.issue_counts && Object.keys(row.issue_counts).length)
-    text.push(
+    lines.push(
       Object.entries(row.issue_counts)
-        .map(([id, n]) => `${issues[id] || id} ${n}`)
+        .map(([id, n]) => stat(issueLabel(id), n))
         .join(' · '),
     );
-  if (row.multiple_sources) text.push(`同号多来源 ${row.multiple_sources}`);
-  if (row.unavailable) text.push(`媒体不可用 ${row.unavailable}`);
-  if (row.lobby_missing) text.push(`选人音频缺失 · ${row.lobby_missing}`);
-  return text;
+  if (row.multiple_sources) lines.push(stat(t('同号多来源', 'IDs with multiple sources'), row.multiple_sources));
+  if (row.unavailable) lines.push(stat(t('媒体不可用', 'Unavailable media'), row.unavailable));
+  const missing = row.lobby_missing_kinds ?? row.lobby_missing;
+  if (missing?.length)
+    lines.push(
+      t('选人音频缺失 · ', 'Missing champion select audio · ') +
+        missing.map((value) => label(value)).join(t('、', ', ')),
+    );
+  return lines;
 }
-
-export const sections: Record<string, string> = {
-  relation_issues: '关系未决',
-  missing_media: '缺失媒体',
-  ownership_issues: '归属问题',
-  unresolved: '来源未决',
-  export_errors: '导出失败',
-  archive_errors: '入库失败',
-  files: '导出清单',
-};
-
-const issues: Record<string, string> = {
-  missing_target: '目标缺失',
-  missing_bank: '音频库缺失',
-  missing_event: '事件缺失',
-  play_event: '关联事件未决',
-  empty_branch: '分支为空',
-  unsupported_node: '节点暂不支持',
-  unsupported: '暂不支持',
-  failed: '解析失败',
-  partial: '部分未决',
-  missing: '缺失',
-};
 
 export function recordTitle(record: unknown) {
   if (typeof record !== 'object' || record === null) return String(record);
-  const { issue, id, name, file, source, error } = record as Record<string, unknown>;
+  const { issue, id, name, file, source } = record as Record<string, unknown>;
   return (
-    [issues[String(issue)] || issue, id != null && `ID ${id}`, name, file || source, error]
+    [
+      issue && issueLabel(String(issue)),
+      id != null && `ID ${id}`,
+      name,
+      file || source,
+      localizedError(record as ErrorRecord),
+    ]
       .filter(Boolean)
-      .join(' · ') || '查看记录'
+      .join(' · ') || t('查看记录', 'View record')
   );
 }

@@ -12,8 +12,9 @@ from ..app import Request, diagnostics, paths, portraits
 from ..app.portraits import map_modes
 from ..app.tasks import targets
 from ..lookup.catalog import Catalog
-from ..lookup.query import game_versions
+from ..lookup.query import audio_locale, game_versions
 from ..lookup.resources import Client
+from ..messages import error
 from .source_stamp import client_stamp
 
 
@@ -117,7 +118,7 @@ def _catalog(client, root, locale):
 
 def _root(path):
     if not isinstance(path, str) or not path.strip():
-        raise ValueError("请输入游戏客户端目录")
+        raise error("client_path_required")
     return paths.client_root(paths.local_path(path))
 
 
@@ -181,10 +182,9 @@ def open_source(path, locale=None):
     champions = game / "DATA/FINAL/Champions"
     maps = game / "DATA/FINAL/Maps/Shipping"
     locales = _locales(game)
-    if not locale and len(locales) == 1:
-        locale = locales[0]
-    if not locale or locale not in locales:
-        raise ValueError("请选择该客户端已安装的音频语言")
+    if locale is not None and not isinstance(locale, str):
+        raise error("audio_locale_invalid", requested="")
+    locale = audio_locale(locale or None, locales, required=True)
     with ExitStack() as stack:
         client = Client(stack)
         builds = game_versions(game, client)
@@ -218,7 +218,7 @@ def open_source(path, locale=None):
             )
         client.check()
     if not entries:
-        raise ValueError("没有可用的英雄或地图资源，请选择包含 Game 的客户端根目录")
+        raise error("client_audio_missing")
     version = build_label(builds) if builds else "版本未知"
     return {
         "scope": {"client": str(root), "locale": locale},
@@ -274,10 +274,10 @@ def portrait(scope):
     state = scope.get("state", "default")
     if number is not None:
         if type(number) is not int or number <= 0 or state not in ("default", "active"):
-            raise FileNotFoundError("没有对应的地图图标")
+            raise error("map_icon_missing", FileNotFoundError)
         alias = ""
     elif not isinstance(alias, str) or not alias:
-        raise FileNotFoundError("没有对应的英雄头像")
+        raise error("portrait_missing", FileNotFoundError)
     if scope.get("offline"):
         root = Path(paths.layout()["library"])
         image = portraits.saved(root, alias.casefold(), number, state)
@@ -286,5 +286,5 @@ def portrait(scope):
     else:
         image = None
     if not image:
-        raise FileNotFoundError("没有对应的本机图标")
+        raise error("local_icon_missing", FileNotFoundError)
     return image

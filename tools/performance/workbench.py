@@ -9,7 +9,7 @@ from inspect import signature
 from pathlib import Path
 from time import perf_counter
 
-from evidence import HEROES, KNOWN, digest, dump, saved_contents
+from evidence import HEROES, KNOWN, KNOWN_BUILDS, digest, dump, saved_contents
 from evidence import payload as read_audio
 from large_wav import inputs, verify
 
@@ -69,7 +69,7 @@ def request(payload, task):
 
 
 def confirm_wav(folder, rows, build, hero):
-    """按每个位置还原被合并的文件引用，再对照 CLI 与 V3 共用的完整 PCM 证据。"""
+    """还原每个位置的文件引用，再对照与 V4 CLI 共用的独立 PCM 基准。"""
     if hero == "Yasuo":
         _, numbers, wem = inputs(folder)
     else:
@@ -105,7 +105,7 @@ def confirm_wav(folder, rows, build, hero):
                 (HEROES[hero], f["id"], *facts[f["file"]][:2]) for f in files
             )
             checksum = digest(sorted(counts.items()))
-            if build in {"16.24.8458005", "16.24.8476386"} and checksum != KNOWN["wav"]:
+            if build in KNOWN_BUILDS and checksum != KNOWN["wav"]:
                 raise ValueError("合并后的 WAV 未还原出相同的 PCM")
         row["output"] = {
             "files": digest(facts),
@@ -117,7 +117,7 @@ def confirm_wav(folder, rows, build, hero):
 
 def confirm(folder, action, build):
     _, checksum, raw = saved_contents(folder)
-    if build in {"16.24.8458005", "16.24.8476386"} and checksum != KNOWN["wem"]:
+    if build in KNOWN_BUILDS and checksum != KNOWN["wem"]:
         raise ValueError("工作台保存的完整原件与历史归档不同")
     if action == "export":
         visible = {

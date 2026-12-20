@@ -1,10 +1,64 @@
 """按本版声明的分类、主体和动作段提供浏览线索，不改写原名或播放关系。"""
 
+import json
 import re
 from functools import lru_cache
+from pathlib import Path
 from typing import NamedTuple
 
 from .search import skill_marker
+
+# 自动导出和历史重试也依赖这里的中英文命名。调整显示用词前应核对已有相对路径。
+LABELS = json.loads(Path(__file__).with_name("labels.json").read_bytes())
+# 旧版的“音乐”是事件标签，不能据此把音效当作 MUS 媒体；“地图”也不指编号前缀。
+_LEGACY = {
+    texts["zh"]: key
+    for key, texts in LABELS.items()
+    if key not in {"MUS", "map_number"}
+}
+
+
+def label_id(value: str) -> str:
+    """还原已知的旧中文标签，不改写其他值或游戏专名。"""
+    return _LEGACY.get(value, value)
+
+
+def label(value: str, language: str = "zh") -> str:
+    """按稳定标识或旧标签取显示名。没有词条时保留原值，例如 SET 编号。"""
+    texts = LABELS.get(label_id(value))
+    if not texts:
+        return value
+    return texts.get(language) or texts.get("zh") or texts.get("en") or value
+
+
+_CHAMPION_GROUPS = {
+    "combat": ("attack", "kill", "assist"),
+    "ability": ("P", "Q", "W", "E", "R", "ability"),
+    "interaction": ("first_encounter", "dialogue", "interaction"),
+    "action": ("movement", "idle", "recall", "death", "respawn"),
+    "match": ("shop", "item", "ping", "level_up", "interface"),
+    "music": ("music",),
+}
+_MAP_GROUPS = {
+    "ui_alerts": ("interface", "announcer", "emote"),
+    "gameplay": ("item", "rune", "summoner_spell", "augment", "ultimate_ability"),
+    "scene": ("environment", "building", "minion", "map_unit", "music"),
+    "mode": ("unit", "arena", "trait", "set_mechanic", "event", "match", "mode"),
+}
+
+
+def _parents(groups):
+    return {tag: group for group, tags in groups.items() for tag in tags}
+
+
+_CHAMPION_PARENT = _parents(_CHAMPION_GROUPS)
+_MAP_PARENT = _parents(_MAP_GROUPS)
+
+
+def group_id(tag: str, champion: str | None) -> str:
+    """同一标签在英雄和地图中可归入不同分组，目录与离线库共用此规则。"""
+    parents = _CHAMPION_PARENT if champion else _MAP_PARENT
+    return parents.get(label_id(tag), "other")
 
 
 class Hint(NamedTuple):
@@ -14,25 +68,25 @@ class Hint(NamedTuple):
 
 
 _TFT = {
-    "champs": "棋子",
-    "arenaskin": "棋盘",
-    "traits": "羁绊",
-    "npc": "地图单位",
-    "items": "装备",
-    "mechanic": "赛季机制",
-    "eventspm": "活动",
-    "global": "对局",
+    "champs": "unit",
+    "arenaskin": "arena",
+    "traits": "trait",
+    "npc": "map_unit",
+    "items": "item",
+    "mechanic": "set_mechanic",
+    "eventspm": "event",
+    "global": "match",
 }
 
 
 def _interface(parts, category):
     if "voicechat" in category:
-        return Hint("界面", "语音聊天")
+        return Hint("interface", "voice_chat")
     if "pings" in parts or "ping" in parts:
-        return Hint("界面", "信号")
+        return Hint("interface", "ping")
     if "attackfail" in parts:
-        return Hint("界面", "攻击失败提示")
-    return Hint("界面", "聊天" if "chat" in parts else "")
+        return Hint("interface", "attack_failed")
+    return Hint("interface", "chat" if "chat" in parts else "")
 
 
 def _map(name, category):
@@ -50,103 +104,103 @@ def _map(name, category):
     ):
         return _interface(parts, category)
     if system == "announcer":
-        return Hint("系统播报")
+        return Hint("announcer")
     if system == "items":
-        return Hint("装备")
+        return Hint("item")
     if category.startswith("misc_emotes"):
-        return Hint("表情")
+        return Hint("emote")
     if system in {"mus", "music"} or parts[1:2] == ["mus"]:
-        return Hint("音乐")
+        return Hint("music")
     if system == "env":
-        return Hint("建筑" if "buildings" in category else "环境")
+        return Hint("building" if "buildings" in category else "environment")
     if system == "npc":
-        return Hint("小兵" if "minions" in category else "地图单位")
+        return Hint("minion" if "minions" in category else "map_unit")
     if system == "mode":
         if fields[1:2] == ["tft"]:
             group = fields[2] if len(fields) > 2 else ""
             if re.fullmatch(r"set\d+", group) and len(fields) > 3:
-                return Hint(_TFT.get(fields[3], "模式"), group.upper())
-            return Hint(_TFT.get(group, "模式"))
+                return Hint(_TFT.get(fields[3], "mode"), group.upper())
+            return Hint(_TFT.get(group, "mode"))
         if subject == "augment" or "augment" in parts:
-            return Hint("强化符文")
+            return Hint("augment")
         if "ultimates" in fields:
-            return Hint("终极技能")
+            return Hint("ultimate_ability")
         if subject == "env":
-            return Hint("环境")
-        return Hint("模式")
+            return Hint("environment")
+        return Hint("mode")
     if category == "misc_gameplay_sfx":
         if subject == "perks":
-            return Hint("符文")
+            return Hint("rune")
         if subject.startswith("summoner"):
-            return Hint("召唤师技能")
-        return Hint("对局")
+            return Hint("summoner_spell")
+        return Hint("match")
     if category.startswith("misc_event"):
-        return Hint("活动")
+        return Hint("event")
     if category == "misc_global_sfx" and subject == "practicedummy":
-        return Hint("地图单位")
-    return Hint("其他")
+        return Hint("map_unit")
+    return Hint("other")
 
 
 # 先匹配完整的动作段，再解释后面的对象。Chat 中引用的 Move、Attack 等仍然属于对话。
 _ACTIONS = {
-    "firstencounter": ("初遇", ""),
-    "kill": ("击杀", ""),
-    "killchampion": ("击杀", "英雄"),
-    "attack": ("攻击", ""),
-    "attackchampion": ("攻击", "英雄"),
-    "assist": ("助攻", ""),
-    "taunt": ("互动", "嘲讽"),
-    "tauntresponse": ("互动", "回应嘲讽"),
-    "joke": ("互动", "玩笑"),
-    "jokeresponse": ("互动", "回应玩笑"),
-    "joketauntresponse": ("互动", "回应玩笑或嘲讽"),
-    "masteryresponse": ("互动", "回应熟练度"),
-    "laugh": ("互动", "大笑"),
-    "dance": ("互动", "跳舞"),
-    "interaction": ("互动", ""),
-    "recall": ("回城", ""),
-    "respawn": ("复活", ""),
-    "death": ("死亡", ""),
-    "die": ("死亡", ""),
-    "homeguard": ("移动", "家园卫士"),
-    "firstmove": ("移动", "首次移动"),
-    "moveorder": ("移动", "移动指令"),
-    "move": ("移动", ""),
-    "ping": ("信号", ""),
-    "chat": ("对话", ""),
-    "shop": ("商店", ""),
-    "buyitem": ("装备", "购买"),
-    "useitem": ("装备", "使用"),
-    "spell": ("技能", ""),
-    "levelup": ("升级", ""),
-    "idle": ("待机", ""),
+    "firstencounter": ("first_encounter", ""),
+    "kill": ("kill", ""),
+    "killchampion": ("kill", "champion"),
+    "attack": ("attack", ""),
+    "attackchampion": ("attack", "champion"),
+    "assist": ("assist", ""),
+    "taunt": ("interaction", "taunt"),
+    "tauntresponse": ("interaction", "taunt_response"),
+    "joke": ("interaction", "joke"),
+    "jokeresponse": ("interaction", "joke_response"),
+    "joketauntresponse": ("interaction", "joke_taunt_response"),
+    "masteryresponse": ("interaction", "mastery_response"),
+    "laugh": ("interaction", "laugh"),
+    "dance": ("interaction", "dance"),
+    "interaction": ("interaction", ""),
+    "recall": ("recall", ""),
+    "respawn": ("respawn", ""),
+    "death": ("death", ""),
+    "die": ("death", ""),
+    "homeguard": ("movement", "homeguard"),
+    "firstmove": ("movement", "first_move"),
+    "moveorder": ("movement", "move_order"),
+    "move": ("movement", ""),
+    "ping": ("ping", ""),
+    "chat": ("dialogue", ""),
+    "shop": ("shop", ""),
+    "buyitem": ("item", "buy"),
+    "useitem": ("item", "use"),
+    "spell": ("ability", ""),
+    "levelup": ("level_up", ""),
+    "idle": ("idle", ""),
 }
 _DETAILS = {
-    "击杀": {
-        "Double": "双杀",
-        "Triple": "三杀",
-        "Quadra": "四杀",
-        "Penta": "五杀",
-        "First": "首次击杀",
-        "Ace": "团灭",
+    "kill": {
+        "Double": "double_kill",
+        "Triple": "triple_kill",
+        "Quadra": "quadra_kill",
+        "Penta": "penta_kill",
+        "First": "first_kill",
+        "Ace": "ace",
     },
-    "移动": {
-        "Long": "长距离",
-        "First": "首次移动",
-        "Standard": "常规",
-        "River": "河道",
-        "Jungle": "野区",
-        "RReady": "大招就绪",
+    "movement": {
+        "Long": "long_distance",
+        "First": "first_move",
+        "Standard": "standard",
+        "River": "river",
+        "Jungle": "jungle",
+        "RReady": "ultimate_ready",
     },
-    "信号": {
-        "AssistMe": "请求协助",
-        "Danger": "危险",
-        "EnemyMissing": "敌人消失",
-        "OnMyWay": "正在路上",
-        "Target": "目标",
+    "ping": {
+        "AssistMe": "assist_me",
+        "Danger": "danger",
+        "EnemyMissing": "enemy_missing",
+        "OnMyWay": "on_my_way",
+        "Target": "target",
     },
-    "技能": {"RankUpGeneral": "技能升级"},
-    "装备": {"GuardianAngelR": "守护天使"},
+    "ability": {"RankUpGeneral": "ability_rank_up"},
+    "item": {"GuardianAngelR": "guardian_angel"},
 }
 
 
@@ -164,45 +218,60 @@ def classify(name, category, champion):
     )
     if not match:
         if name.casefold().startswith(("play_sfx_hud_", "stop_sfx_hud_")):
-            return Hint("界面")
+            return Hint("interface")
         if name.lower().startswith(("play_mus_", "stop_mus_", "mus_")):
-            return Hint("音乐")
-        return Hint("其他")
+            return Hint("music")
+        return Hint("other")
     body = match[1].removeprefix("Base_")
     if body.partition("_")[0].casefold() in {"hud", "ui"}:
-        return Hint("界面")
+        return Hint("interface")
     if body.casefold().startswith(champion.casefold()):
         body = body[len(champion) :]
         # VO 后也可能是 AllyDeath 等动作。只有名单确认了英雄才能标成对话。
         if name.casefold().startswith("play_vo_") and (
             voice := re.fullmatch(r"VO([A-Za-z]+)_OnBuffCast", body)
         ):
-            return Hint("其他", target=voice[1])
+            return Hint("other", target=voice[1])
     if re.fullmatch(r"Idle(?:\d+|(?:In|Out)(?:[235]D)?)(?:_.*)?", body, re.IGNORECASE):
-        return Hint("待机")
+        return Hint("idle")
     # 只在本人动作开头接受 BasicAttackP1、BasicAttackTower 等复合词。
     attack = re.match(r"(?i:BasicAttack|CritAttack)(?=[A-Z0-9_]|$)", body)
     if attack:
-        return Hint("攻击", "暴击" if attack[0].casefold() == "critattack" else "普攻")
+        return Hint(
+            "attack",
+            "critical_strike"
+            if attack[0].casefold() == "critattack"
+            else "basic_attack",
+        )
     if re.match(r"(?:AttackP|RangedAttack\d*)(?:_|$)", body):
-        return Hint("攻击")
+        return Hint("attack")
     action = re.fullmatch(r"([A-Za-z]+)(?:[235]D(.*)|_.*)?", body)
     if not action or action[1].casefold() not in _ACTIONS:
-        return Hint("其他")
+        return Hint("other")
     tag, detail = _ACTIONS[action[1].casefold()]
     token = (action[2] or "").split("_")[0]
     if not token or token == "General":
-        return Hint(tag, detail or ("通用" if token else ""))
-    if tag == "对话":
+        return Hint(tag, detail or ("generic" if token else ""))
+    if tag == "dialogue":
         return Hint(tag, target=token.removesuffix("Near").removesuffix("Far"))
     if token in _DETAILS.get(tag, {}):
         return Hint(tag, _DETAILS[tag][token])
-    if tag == "移动" and (first := re.fullmatch(r"First(Ally|Enemy)(.+)", token)):
+    if tag == "movement" and (first := re.fullmatch(r"First(Ally|Enemy)(.+)", token)):
         return Hint(
-            tag, "首次移动 · " + ("友方" if first[1] == "Ally" else "敌方"), first[2]
+            tag,
+            "first_move_ally" if first[1] == "Ally" else "first_move_enemy",
+            first[2],
         )
-    if tag == "技能" and re.match(r"^[PQWER](?=[A-Z0-9]|$)", token):
-        return Hint(token[0], "技能升级" if token.endswith("RankOne") else "")
-    if tag in {"初遇", "击杀", "攻击", "助攻", "互动", "复活", "移动"}:
+    if tag == "ability" and re.match(r"^[PQWER](?=[A-Z0-9]|$)", token):
+        return Hint(token[0], "ability_rank_up" if token.endswith("RankOne") else "")
+    if tag in {
+        "first_encounter",
+        "kill",
+        "attack",
+        "assist",
+        "interaction",
+        "respawn",
+        "movement",
+    }:
         return Hint(tag, detail, token)
     return Hint(tag, detail)

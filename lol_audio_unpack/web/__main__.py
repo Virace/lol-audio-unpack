@@ -1,17 +1,12 @@
 """仅服务本机工作台。静态文件、浏览请求和写入任务使用独立入口。"""
 
-import argparse
 import json
-import webbrowser
+import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import BoundedSemaphore
 
-from ..app import diagnostics, paths
-from . import audio, profile, sources
-from .jobs import Jobs
-from .routes import dispatch
-from .setup import PLAYBACK_SLOTS, Setup
+from ..cli_language import cli_language
+from ..cli_parser import add_audio_locale, command_imports, command_parser, translator
 
 DIST = Path(__file__).with_name("dist")
 TYPES = {
@@ -53,6 +48,8 @@ class Handler(BaseHTTPRequestHandler):
         self.sent = True
 
     def _audio_range(self, size):
+        from . import audio
+
         requested = self.headers.get("Range")
         bounds = audio.byte_range(requested, size)
         if bounds is None:
@@ -71,6 +68,8 @@ class Handler(BaseHTTPRequestHandler):
         return start, end
 
     def _play(self, key):
+        from ..app import diagnostics
+
         if self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin":
             return self.send_error(403)
         with self.server.playback:
@@ -89,13 +88,16 @@ class Handler(BaseHTTPRequestHandler):
                 # WAV 传输中断时不能追加错误响应，页面从同源接口读取原因。
                 self.close_connection = True
                 diagnostics.http("stream", 400, exc)
-                clip.failed(f"{exc} · 编号 {self.request_id}")
+                clip.failed(exc, self.request_id)
                 if not getattr(self, "sent", False):
                     self.send_error(400)
             else:
                 diagnostics.http("stream", self.sent_status)
 
     def do_GET(self):
+        from ..app import diagnostics
+        from . import profile
+
         path = self.path.split("?", 1)[0]
         if self.headers.get("Host") != self.server.address:
             return self.send_error(404)
@@ -109,23 +111,42 @@ class Handler(BaseHTTPRequestHandler):
         try:
             content = asset.read_bytes()
         except OSError as exc:
+            from ..messages import message
+
             self.request_id = diagnostics.begin()
             diagnostics.http("static", 500, exc)
-            return self.send_error(500, f"Failed to load workbench ({self.request_id})")
+            # 页面脚本尚未运行，静态文件错误只能按已存偏好或浏览器随请求给出的语言说明。
+            _, language = profile.startup_preferences()
+            if language == "auto":
+                language = "en"
+                for item in self.headers.get("Accept-Language", "").split(","):
+                    tag, _, quality = item.partition(";")
+                    primary = tag.strip().replace("_", "-").partition("-")[0].lower()
+                    if primary in {"zh", "en"} and quality.strip() != "q=0":
+                        language = primary
+                        break
+            reason = message(
+                "startup_page_unavailable", language=language, number=self.request_id
+            )
+            return self._send(reason.encode(), "text/plain; charset=utf-8", 500)
         if asset.name == "index.html":
-            theme = profile.startup_theme()
+            theme, preference = profile.startup_preferences()
             content = content.replace(
                 b'data-startup="hextech"', f'data-startup="{theme}"'.encode(), 1
+            ).replace(
+                b'data-language="auto"', f'data-language="{preference}"'.encode(), 1
             )
         self._send(content, TYPES[asset.suffix] + "; charset=utf-8")
 
     def _portrait(self, data):
+        from . import sources
+
         if not data.get("offline"):
             return sources.portrait(data)
         setup = self.server.setup
         with setup.library_read:
             if setup.moving:
-                raise FileNotFoundError("媒体库正在迁移")
+                raise FileNotFoundError
             return sources.portrait(data)
 
     def _send_image(self, route, data):
@@ -148,6 +169,9 @@ class Handler(BaseHTTPRequestHandler):
         self._send(image, mime)
 
     def do_POST(self):
+        from ..app import diagnostics
+        from ..messages import error_fields, using_language
+
         # 只有同源工作台能向本机发出读写请求。禁止跨站表单及任意静态路径。
         if (
             self.headers.get("Host") != self.server.address
@@ -159,71 +183,161 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error(403)
         route = self.path[5:]
         self.request_id = diagnostics.begin()
+        language = self.headers.get("X-LAU-Language", "zh")
         try:
-            size = int(self.headers.get("Content-Length", "0"))
-            if not 0 < size <= 16 * 1024 * 1024:
-                raise ValueError("请求大小无效，请缩小选择范围")
-            data = json.loads(self.rfile.read(size))
-            if route == "page-error":
-                self._send(diagnostics.page_error(data))
-            elif route in {"portrait", "cover", "item-icon"}:
-                self._send_image(route, data)
-            else:
-                self._send(dispatch(self.server, route, data))
+            with using_language(language):
+                self._handle(route)
         except BrokenPipeError, ConnectionResetError, ConnectionAbortedError:
             return
         except Exception as exc:  # noqa: BLE001  清单、格式与设备错误都作为本次请求失败返回。
             status = 409 if isinstance(exc, diagnostics.Conflict) else 400
             diagnostics.http(route, status, exc)
             self._send(
-                {"error": str(exc), "request_id": self.request_id}, status=status
+                {**error_fields(exc, language), "request_id": self.request_id},
+                status=status,
             )
         else:
             diagnostics.http(route, self.sent_status)
 
+    def _handle(self, route):
+        from ..app import diagnostics
+        from ..messages import error
+        from .routes import dispatch
+
+        size = int(self.headers.get("Content-Length", "0"))
+        if not 0 < size <= 16 * 1024 * 1024:
+            raise error("request_size_invalid")
+        data = json.loads(self.rfile.read(size))
+        if route == "page-error":
+            self._send(diagnostics.page_error(data))
+        elif route in {"portrait", "cover", "item-icon"}:
+            self._send_image(route, data)
+        else:
+            self._send(dispatch(self.server, route, data))
+
 
 def main():
-    parser = argparse.ArgumentParser(
+    language = cli_language()
+    text = translator(language)
+    parser = command_parser(
+        language,
         prog=None if __name__ == "__main__" else "lau-web",
-        description="启动本机声音工作台",
+        description=text("启动本机声音工作台。", "Start the local audio workbench."),
+        epilog=text(
+            "示例\n"
+            "  %(prog)s CLIENT --locale zh_CN --port 0\n\n"
+            "终端提示默认跟随系统语言。设置 LAU_CLI_LANG=zh 或 en 可固定语言，\n"
+            "auto 恢复自动选择。网页语言由浏览器或页面设置决定，\n"
+            "也用于新导出的自动命名。--locale 只选择游戏音频包。",
+            "Example\n"
+            "  %(prog)s CLIENT --locale en_US --port 0\n\n"
+            "Terminal messages follow the system language. Set LAU_CLI_LANG to zh or en\n"
+            "to override it, or auto to follow the system. Your browser or workbench\n"
+            "language controls the page and generated export names.\n"
+            "--locale selects the game audio pack independently.",
+        ),
     )
-    parser.add_argument("path", nargs="?", type=Path, help="英雄联盟客户端目录")
-    parser.add_argument("--locale", help="客户端音频语言")
     parser.add_argument(
-        "--port", type=int, default=17632, help="仅监听 127.0.0.1，0 为自动分配"
+        "path",
+        nargs="?",
+        type=Path,
+        metavar="CLIENT",
+        help=text("英雄联盟客户端目录", "League of Legends client folder"),
+    )
+    add_audio_locale(parser, text)
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=17632,
+        help=text(
+            "仅监听 127.0.0.1，默认端口 %(default)s，0 为自动分配",
+            "Listen only on 127.0.0.1 (default port %(default)s). Use 0 for an available port",
+        ),
     )
     args = parser.parse_args()
-    if args.path and args.path.is_file():
-        parser.error("请选择英雄联盟客户端目录，不支持独立音频包")
-    if "/index.html" not in ASSETS:
+    if not 0 <= args.port <= 65535:
         parser.error(
-            "缺少工作台构建产物，请在 frontend 目录运行 npm ci 和 npm run build"
+            text("--port 需为 0 至 65535", "--port must be between 0 and 65535")
         )
-    diagnostics.configure()
-    with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
+    if args.path and args.path.is_file():
+        from ..messages import message
+
+        parser.error(message("client_folder_required", language=language))
+    if "/index.html" not in ASSETS:
+        if getattr(sys, "frozen", False):
+            hint = text(
+                "缺少工作台页面，请重新完整解压 full 便携包。",
+                "Workbench files are missing. Extract the entire full package again.",
+            )
+        else:
+            hint = text(
+                "缺少工作台构建产物，请在 frontend 目录运行 npm ci 和 npm run build",
+                "The workbench build is missing. Run npm ci and npm run build in the frontend folder.",
+            )
+        parser.error(hint)
+
+    # 帮助和语法报错无需加载游戏格式库或打开用户配置。
+    import webbrowser
+    from threading import BoundedSemaphore
+
+    with command_imports(parser, text):
+        from ..app import diagnostics, paths
+        from ..messages import error_fields
+        from . import audio, profile
+        from .jobs import Jobs
+        from .setup import PLAYBACK_SLOTS, Setup
+
+    diagnostics.configure(language)
+    try:
+        server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+    except OSError:
+        parser.exit(
+            1,
+            text(
+                f"无法监听 127.0.0.1:{args.port}，请检查本机权限或尝试 --port 0。\n",
+                f"Cannot listen on 127.0.0.1:{args.port}. Check local permissions or try --port 0.\n",
+            ),
+        )
+    with server:
         server.address = f"127.0.0.1:{server.server_port}"
         server.path = None
         if args.path:
-            path = args.path.resolve()
+            path = args.path.absolute()
             try:
+                path = path.resolve()
                 server.path = str(paths.client_root(path))
             except OSError, ValueError:
                 # 明确传入的目录失效时，仍允许用户在工作台重新选择。
                 server.path = str(path)
         server.locale = args.locale
-        server.setup = Setup()
+        try:
+            server.setup = Setup()
+        except (OSError, ValueError) as exc:
+            parser.exit(1, error_fields(exc, language)["error"] + "\n")
         server.jobs = Jobs(allow_processes=True)
         server.playback = BoundedSemaphore(PLAYBACK_SLOTS)
         server.previews = audio.Previews(server)
         url = f"http://{server.address}/"
-        print(f"请在浏览器中打开 {url}  ·  Ctrl+C 停止", flush=True)
+        print(
+            text(
+                f"请在浏览器中打开 {url}  ·  Ctrl+C 停止",
+                f"Open {url} in your browser. Press Ctrl+C to stop.",
+            ),
+            flush=True,
+        )
         if profile.startup_settings("open_browser").get("open_browser") is True:
             try:
                 opened = webbrowser.open(url)
             except OSError, webbrowser.Error:
                 opened = False
             if not opened:
-                print("未能自动打开浏览器，请手动打开上方地址。", flush=True)
+                print(
+                    text(
+                        "未能自动打开浏览器，请手动打开上方地址。",
+                        "Could not open the browser automatically. Open the address above manually.",
+                    ),
+                    flush=True,
+                )
         try:
             server.serve_forever()
         except KeyboardInterrupt:

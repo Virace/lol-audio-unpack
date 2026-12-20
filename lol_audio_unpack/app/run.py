@@ -5,8 +5,9 @@ from dataclasses import replace
 from functools import partial
 from time import perf_counter
 
-from ..lookup.query import describe, query, select
+from ..lookup.query import describe, display_location, query, select
 from ..lookup.resources import Client
+from ..messages import error, using_language
 from .delivery import deliver
 from .report import compact, failure, has_incomplete_results, progress, relations_report
 from .request import Request, prepare
@@ -71,10 +72,10 @@ def _deliver_one(
     args, result, client, locations, relations, elapsed, *, wav_buffer, on_pcm
 ):
     clip = select(locations, args.select, args.source)
-    result["selected"] = clip.location
+    result["selected"] = display_location(clip.location)
     args.input_ext = "ogg" if clip.location.get("lobby") else "wem"
     if args.input_ext == "ogg" and args.wem and args.wem.suffix.lower() != ".ogg":
-        raise ValueError("大厅原始音频需使用 .ogg 扩展名")
+        raise error("lobby_original_extension")
     if not args.offline and (
         args.wem or args.wav or args.play or on_pcm or wav_buffer is not None
     ):
@@ -130,7 +131,7 @@ def execute(
             ):
                 return
             if result.get("unresolved") and not args.offline:
-                raise ValueError("事件或媒体来源不完整，无法确认所选媒体")
+                raise error("selection_incomplete")
             if args.export:
                 from .export import export_files
 
@@ -182,7 +183,7 @@ def execute(
 
 def _preview_request(request: Request, wav_buffer, on_pcm) -> Request:
     if wav_buffer is not None and on_pcm is not None:
-        raise ValueError("一次只能选一种试听方式")
+        raise error("preview_mode_conflict")
     if (
         request.select is None
         or request.batch
@@ -190,7 +191,7 @@ def _preview_request(request: Request, wav_buffer, on_pcm) -> Request:
         or request.wem
         or request.wav
     ):
-        raise ValueError("试听仅接受单条选择，不能同时保存或播放")
+        raise error("preview_selection_invalid")
     return replace(request, pcm=True)
 
 
@@ -204,6 +205,11 @@ def run(request: Request, on_progress=None, *, wav_buffer=None, on_pcm=None):
 
 def execute_request(request, on_progress, *, wav_buffer=None, on_pcm=None, cli=False):
     """命令行与 Python API 共用请求流程。嵌入调用无需提供多进程启动保护。"""
+    with using_language(request.language):
+        return _run(request, on_progress, wav_buffer, on_pcm, cli)
+
+
+def _run(request, on_progress, wav_buffer, on_pcm, cli):
     if wav_buffer is not None or on_pcm is not None:
         request = _preview_request(request, wav_buffer, on_pcm)
     args = prepare(request)
@@ -222,7 +228,7 @@ def execute_request(request, on_progress, *, wav_buffer=None, on_pcm=None, cli=F
             from .paths import settings
 
             if settings().get("moving"):
-                raise ValueError("正在迁移原件，请在工作台完成迁移后再建立基线")
+                raise error("baseline_migration_pending")
         if args.export:
             from .paths import prepare_output
 

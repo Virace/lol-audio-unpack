@@ -1,4 +1,6 @@
-import { api, errorText, ServiceDisconnected } from '../shared/http';
+import { api, ServiceDisconnected } from '../shared/http';
+import { t } from '../shared/i18n';
+import { SearchError, warningFor, warningsFor, type Warning, type Warnings } from './warnings';
 import { readFamily } from './family-view';
 import { loadLobby } from './lobby-sounds';
 import { attachEvents, type RawEvent, type RawTrack } from './catalog';
@@ -23,9 +25,9 @@ export type SourceModel = Model & {
   abilities: Record<string, string>;
   sharing?: SkinSharing | null;
   stamp?: string;
-  warning?: string;
+  warning?: Warning;
   interrupted?: boolean;
-  lobbyWarning?: string;
+  lobbyWarning?: Warning;
   parentEvents?: Set<string>;
   mixed?: boolean;
   busy: boolean;
@@ -35,8 +37,8 @@ type Item = { id: number; name: string; english: string; icon: boolean; events: 
 type Equipment = { stamp: string; items: Item[]; hints: Item[]; matched: number; total: number };
 export type SearchCatalog = { source: Source; entries: CatalogEntry[]; equipment?: Equipment };
 type Details = Pick<SourceModel, 'skins' | 'abilities'>;
-type Media = { stamp: string; origin?: string; warnings: string[]; tracks: RawTrack[]; events?: RawEvent[] };
-type Links = { stamp: string; warnings?: string[]; events: RawEvent[] };
+type Media = Warnings & { stamp: string; origin?: string; tracks: RawTrack[]; events?: RawEvent[] };
+type Links = Warnings & { stamp: string; events: RawEvent[] };
 type ReadOptions = {
   number?: number | number[];
   mediaId?: string;
@@ -45,6 +47,7 @@ type ReadOptions = {
   hideBase?: boolean;
 };
 
+// 客户端、版本和勾选快照共用这些原始说明；界面统一由 shared/track-labels 按语言显示。
 const summary = (numbers: number[]) =>
   numbers.length > 4 ? numbers.slice(0, 3).join('、') + ' 等 ' + numbers.length + ' 款' : numbers.join('、');
 
@@ -101,7 +104,8 @@ async function loadItems(current: SourceModel, catalog: SearchCatalog) {
   const { signal } = current;
   const data: Equipment = await api('items', catalog.source.scope, signal);
   if (signal.aborted) return;
-  if (data.stamp !== current.stamp) throw new Error('装备来源发生变化，请刷新');
+  if (data.stamp !== current.stamp)
+    throw new SearchError('装备来源发生变化，请刷新', 'The item source changed. Refresh the list.');
   const entries = catalog.entries.filter((e) => !e.events);
   for (const hint of [false, true]) {
     for (const row of hint ? data.hints : data.items)
@@ -125,7 +129,7 @@ function selectSkins(current: SourceModel, info: Details, number: ReadOptions['n
   current.numbers = info.skins.map((s) => s.skin).filter((n) => requested.includes(n));
   if (requested.length !== current.numbers.length) {
     current.numbers = [];
-    throw new Error('当前版本皮肤名单已变化，请重新选择');
+    throw new SearchError('当前版本皮肤名单已变化，请重新选择', 'The skin list changed. Choose the skins again.');
   }
   if (!current.numbers.length && info.skins.length) {
     current.numbers = [info.skins.some((s) => s.skin === 0) ? 0 : info.skins[0].skin];
@@ -149,7 +153,7 @@ async function resolveSharing(
 
 function setTracks(current: SourceModel, media: Media, label: string, options: ReadOptions) {
   const { scope, entry, classic, selection } = current;
-  const { tracks, origin, warnings, stamp } = media;
+  const { tracks, origin, stamp } = media;
   const skinId = current.numbers[0];
   const skin = current.skins.find((s) => s.skin === skinId);
   const variant = current.numbers.length > 1 ? '多款皮肤' : skin?.skin === 0 ? '原皮肤' : skin?.name;
@@ -186,7 +190,7 @@ function setTracks(current: SourceModel, media: Media, label: string, options: R
     skins: t.skins?.filter((n) => current.numbers.includes(n)),
     key: JSON.stringify([scope, stamp, t.id, t.source]),
   }));
-  current.warning = warnings?.[0] || '';
+  current.warning = warningsFor(media)[0];
   current.ordinary = current.tracks.some((t) => t.ordinary);
   current.hasBase = current.numbers.some(Boolean) && current.tracks.some((t) => t.base);
   current.hideShared =
@@ -205,24 +209,33 @@ function describeItems(current: SourceModel, equipment: Equipment) {
   for (const item of equipment.items) for (const event of item.events) names.set(event, item);
   for (const e of current.events) {
     if (entry.hint) {
-      e.label = '编号线索 ' + entry.number;
+      e.itemHint = entry.number;
       e.words += ' ' + [entry.name, entry.english].join(' ').toLowerCase();
       continue;
     }
     const item = names.get(e.name);
     if (!item) continue;
-    e.label = item.name;
+    e.itemName = item.name;
     e.words += ' ' + [item.name, item.english, item.id].join(' ').toLowerCase();
   }
 }
 
 function attachLinks(current: SourceModel, links: Links, itemEvents: string[] | undefined, equipment?: Equipment) {
   const { entry, stamp } = current;
-  if (links.stamp !== stamp) throw new Error('来源在查询期间发生变化，请刷新');
-  if (links.warnings?.length) current.warning ||= links.warnings[0];
+  if (links.stamp !== stamp)
+    throw new SearchError(
+      '来源在查询期间发生变化，请刷新',
+      'The source changed during the search. Refresh the list.',
+    );
+  current.warning ||= warningsFor(links)[0];
   if (itemEvents) {
     const matched = new Set(itemEvents);
-    if (entry.hint) current.warning ||= '仅按编号前缀列出声音，可能含历史版本事件。请核对原名后再导出。';
+    if (entry.hint)
+      current.warning ||= () =>
+        t(
+          '仅按编号前缀列出声音，可能含历史版本事件。请核对原名后再导出。',
+          'These matches use only the ID prefix and may include older events. Check the original names before exporting.',
+        );
     attachEvents(
       current,
       links.events.filter((e) => matched.has(e.name)),
@@ -258,13 +271,16 @@ async function readLinks(current: SourceModel, catalog: SearchCatalog, media: Me
     } catch (error) {
       if (signal.aborted) return;
       if (error instanceof ServiceDisconnected) throw error;
-      current.warning = errorText(error);
+      current.warning = warningFor(error);
     }
   }
   if (signal.aborted) return;
   const itemEvents = entry.events ? catalog.entries.find((e) => e.id === entry.id)?.events : undefined;
   if (entry.events && (!itemEvents || catalog.equipment?.stamp !== media.stamp)) {
-    throw new Error('当前来源无法确认此装备，请重新选择');
+    throw new SearchError(
+      '当前来源无法确认此装备，请重新选择',
+      'Could not verify this item in the current source. Choose it again.',
+    );
   }
   if (!entry.events && current.view === 'media' && current.tracks.length) onMedia();
   const links: Links = media.events
@@ -293,7 +309,11 @@ export async function readSource(
   try {
     if (entry.unavailable) {
       current.view = 'media';
-      current.warning = '当前游戏目录没有这个对象，请在左侧重新选择。';
+      current.warning = () =>
+        t(
+          '当前游戏目录没有这个对象，请在左侧重新选择。',
+          'This entry is unavailable in the current game folder. Choose another on the left.',
+        );
       return;
     }
     if (selection?.size === 2) {
@@ -323,7 +343,7 @@ export async function readSource(
   } catch (err) {
     if (signal.aborted) return;
     if (err instanceof ServiceDisconnected) current.interrupted = true;
-    current.warning = errorText(err);
+    current.warning = err instanceof ServiceDisconnected ? undefined : warningFor(err);
     if (entry.events) current.tracks = [];
     if (current.tracks.length) current.view = 'media';
   } finally {

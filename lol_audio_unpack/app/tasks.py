@@ -8,6 +8,7 @@ from copy import copy
 from ..lookup.catalog import Catalog, is_special_alias
 from ..lookup.query import game_versions
 from ..lookup.resources import Client
+from ..messages import error
 from .library import begin_version, resolve_version, target_dir
 from .report import failure, progress, totals
 
@@ -22,7 +23,7 @@ def _map_numbers(root):
         if match and path.is_file():
             numbers.add(int(match[1] or 0))
     if not numbers:
-        raise ValueError(f"未找到地图资源包 {folder}")
+        raise error("map_archives_missing", path=str(folder))
     return numbers
 
 
@@ -35,12 +36,10 @@ def targets(options, catalog):
     for text in options.target or ():
         name, _, value = text.partition(":")
         if not value.isascii() or not (value.isdigit() or value == "*"):
-            raise ValueError(
-                f"无效目标 {text}，请使用 英雄:皮肤序号、英雄:* 或 map:编号"
-            )
+            raise error("batch_target_invalid", target=text)
         if name.lower() == "map":
             if value == "*":
-                raise ValueError("地图需要明确编号")
+                raise error("batch_map_number_required")
             selections[f"map-{int(value)}"] = []
             continue
         alias = catalog.find(name)["alias"]
@@ -67,7 +66,7 @@ def request(options, name, numbers, *, reference=None):
     if options.export and options.organized is None:
         child = options.export / name
         if child.is_symlink() or child.is_junction():
-            raise ValueError(f"子目录为链接，拒绝写入 {child}")
+            raise error("export_subfolder_link", path=str(child))
         task.export = child
     if reference is not None:
         task.compare = target_dir(reference, name)
@@ -94,7 +93,7 @@ def compare_targets(options, groups, result, previous):
         result["status"] = "partial"
 
 
-def _ordered(groups, catalog, family_order):
+def ordered_targets(groups, catalog, family_order):
     """合并导出时让同一英雄的两个目标相邻，普通版先交付共用内容。"""
     if not family_order:
         return sorted(groups.items())
@@ -207,7 +206,7 @@ def run_targets(
         )
         planned = len(groups)
         rows = result["targets"] = []
-        for name, numbers in _ordered(groups, catalog, family_order):
+        for name, numbers in ordered_targets(groups, catalog, family_order):
             row = {"target": name, "status": "ok"}
             rows.append(row)
             start = elapsed()

@@ -6,9 +6,19 @@ from pathlib import Path
 from threading import Lock, Thread
 
 from ..app import diagnostics, migration, paths
+from ..messages import error, error_fields, known_error_code, localized, message
 from . import picker, sources
 
 PLAYBACK_SLOTS = 2
+
+
+def _storage_issue(exc):
+    issue = error_fields(exc)
+    if not known_error_code(exc):
+        number = diagnostics.request_id()
+        diagnostics.background("storage-check", number, exc)
+        issue["request_id"] = number
+    return issue
 
 
 def _output(config):
@@ -22,10 +32,10 @@ def _output(config):
             layout = paths.layout(root)
         except OSError, ValueError:
             layout = {"root": "", "output": "", "library": ""}
-        return layout, str(exc)
+        return layout, _storage_issue(exc)
     if (config.get("client") or root) and not Path(layout["root"]).is_dir():
-        return layout, "上次使用的存储位置不存在，请确认或重新选择。"
-    return layout, ""
+        return layout, error_fields(error("previous_storage_missing"))
+    return layout, None
 
 
 def _needs_move(config, target):
@@ -66,6 +76,13 @@ class Setup:
     def moving(self):
         return self.state.get("status") in {"paused", "running"}
 
+    def snapshot(self):
+        """不同页面可能同时轮询。只按本次请求重绘，不改迁移线程的状态。"""
+        state = localized(self.state)
+        if code := state.get("message_code"):
+            return dict(state, message=message(code))
+        return state
+
     @contextmanager
     def _exclusive(self, server):
         # 试听已持有播放通道，首个有效范围入队时还要取设置锁。
@@ -94,14 +111,14 @@ class Setup:
         preferred = next(
             (c for c in clients if Path(c["path"]) == Path(current or "")), None
         )
-        layout, error = _output(config)
+        layout, issue = _output(config)
         try:
             stored = bool(
                 layout["library"] and migration.has_content(layout["library"])
             )
         except (OSError, ValueError) as exc:
             # 仍允许打开设置查看原目录。真正改目录时必须再次通过迁移检查。
-            stored, error = False, str(exc)
+            stored, issue = False, _storage_issue(exc)
         onboarding = not saved and not stored
         return {
             "directories": {"desktop": picker.available(), "separator": os.sep},
@@ -118,7 +135,8 @@ class Setup:
             "paths": layout,
             "default": str(paths.default_root()),
             "custom": config.get("root", ""),
-            "outputError": error,
+            "outputError": issue["error"] if issue else "",
+            "output_error": issue,
             "stored": stored,
             "task": server.jobs.snapshot(),
         }
@@ -129,19 +147,19 @@ class Setup:
         target = paths.validate(root, writable=True)
         moving = _needs_move(paths.settings(), target)
         if moving and Path(target["library"], "library.json").exists():
-            raise ValueError("目标已有媒体库，请使用“打开已有媒体库”或另选空目录")
+            raise error("storage_library_exists")
         return {"paths": target, "moving": moving}
 
     def _check_idle(self, server):
         if self.state.get("status") == "running":
-            raise ValueError("正在迁移，请等待完成")
+            raise error("migration_running")
         task = server.jobs.snapshot() or {}
         if task.get("side_busy"):
-            raise diagnostics.Conflict("请等待单条另存结束后再更改设置")
+            raise error("setup_single_save_busy", diagnostics.Conflict)
         if server.previews.pending:
-            raise ValueError("正在保存试听原件，请稍候再更改存储位置或客户端")
+            raise error("setup_preview_busy")
         if task.get("status") in {"running", "cancelling"}:
-            raise diagnostics.Conflict("请等待当前任务结束后再更改客户端或存储位置")
+            raise error("setup_task_busy", diagnostics.Conflict)
 
     def update(self, server, data):
         """已有任务时立即拒绝。排空读取期间仍可提交新任务，取得设置锁后必须复核。"""
@@ -157,7 +175,7 @@ class Setup:
         config = paths.settings()
         if config.get("moving"):
             if data:
-                raise ValueError("请先继续未完成的迁移")
+                raise error("migration_unfinished")
             return self.start(server, config, None)
 
         action = data.get("action")
@@ -166,59 +184,57 @@ class Setup:
         if action == "output":
             return self.change_output(server, data, config)
         if action not in (None, "client", "onboard"):
-            raise ValueError("不支持此设置操作")
+            raise error("setup_action_invalid")
         return self._open_client(server, data, action)
 
     @staticmethod
     def _open_library(server, root, config):
         """打开已有库只更换引用。与更改存储位置不同，绝不移动原件。"""
         if not isinstance(root, str) or not root.strip():
-            raise ValueError("请选择已有媒体库目录")
+            raise error("library_folder_required")
         root = root.strip().strip('"')
         target = paths.validate(root)
         folder = Path(target["library"])
         if not (folder / "library.json").is_file():
-            raise ValueError("未找到媒体库，请选择含 library.json 的目录或它的存储目录")
+            raise error("setup_library_not_found")
         if folder == Path(root) and paths.same_directory(
             folder, folder.parent / "library"
         ):
             root = str(folder.parent)
             target = paths.validate(root)
             if not paths.same_directory(Path(target["library"]), folder):
-                raise ValueError("媒体库不能嵌套在其他媒体库中")
+                raise error("library_nested")
         if paths.settings() != config:
-            raise ValueError("其他窗口已更改设置，请刷新页面")
+            raise error("setup_changed")
         paths.save({**config, "root": root})
         server.path = server.locale = None
         return {"paths": target, "custom": root}
 
     def _open_client(self, server, data, action):
-        if not data.get("locale"):
-            raise ValueError("请选择音频语言")
-        source = sources.open_source(data.get("path"), data["locale"])
+        source = sources.open_source(data.get("path"), data.get("locale"))
         # 打开客户端可能较慢。以此时的偏好为准，不把旧页面携带的存储位置写回。
         config = paths.settings()
         if config.get("moving"):
-            raise ValueError("请先继续未完成的迁移")
-        layout, error = _output(config)
+            raise error("migration_unfinished")
+        layout, issue = _output(config)
         onboarding = not config.get("client")
         if action is None:
             action = "client" if config.get("client") else "onboard"
         if action == "onboard":
             if not onboarding:
-                raise ValueError("其他窗口已完成首次设置，请刷新页面")
+                raise error("setup_already_completed")
             return self.change_output(server, data, config, source)
-        if onboarding and (error or not migration.has_content(layout["library"])):
-            raise ValueError("请刷新页面并先确认存储位置")
-        if error:
-            raise ValueError("请在设置中确认存储位置")
+        if onboarding and (issue or not migration.has_content(layout["library"])):
+            raise error("setup_storage_refresh")
+        if issue:
+            raise error("setup_storage_required")
         paths.save(_with_client(config, source))
         server.path = server.locale = None
         return {"source": source, "paths": layout, "custom": config.get("root", "")}
 
     def change_output(self, server, data, config, source=None):
         if not isinstance(data.get("root"), str):
-            raise TypeError("请确认存储位置")
+            raise error("setup_storage_invalid", TypeError)
         root = data["root"].strip().strip('"')
         target = paths.validate(root, writable=True)
         new = {**config, "root": root}
@@ -230,10 +246,10 @@ class Setup:
         result = {"paths": target, "custom": root}
         latest = paths.settings()
         if latest.get("moving") or latest.get("root") != config.get("root"):
-            raise ValueError("其他窗口已更改存储位置，请刷新页面")
+            raise error("storage_changed")
         if source:
             if latest != config:
-                raise ValueError("其他窗口已完成首次设置，请刷新页面")
+                raise error("setup_already_completed")
             paths.save(new)
             server.path = server.locale = None
             result["source"] = source
@@ -246,7 +262,8 @@ class Setup:
         previous = self.state
         self.state = {
             "status": "running",
-            "message": "正在检查文件",
+            "message": message("migration_checking"),
+            "message_code": "migration_checking",
             "done": 0,
             "total": 0,
         }
@@ -258,7 +275,7 @@ class Setup:
             try:
                 with self._exclusive(server):
                     if config != paths.settings():
-                        raise ValueError("其他窗口已更改设置，请刷新页面")
+                        raise error("setup_changed")
                     migration.move(config, next_settings, progress)
                 if change_client:
                     server.path = server.locale = None
@@ -267,17 +284,17 @@ class Setup:
                 diagnostics.background("migration", number, exc)
                 try:
                     status = "paused" if paths.settings().get("moving") else "failed"
-                    reason = str(exc) or type(exc).__name__
+                    issue = error_fields(exc)
                 except (OSError, ValueError) as check_error:
                     # 无法读取断点时保持暂停，避免错误放开其他读写操作。
                     diagnostics.background("migration-state", number, check_error)
                     status = "paused"
-                    reason = "无法核对迁移进度，请检查配置目录后重启工作台"
-                progress(status=status, error=reason, request_id=number)
+                    issue = error_fields(error("migration_state_unavailable"))
+                progress(status=status, request_id=number, **issue)
 
         try:
             Thread(target=work, daemon=False).start()
-        except RuntimeError:
+        except RuntimeError as exc:
             self.state = previous
-            raise
+            raise error("migration_start_failed", RuntimeError) from exc
         return {"moving": True}

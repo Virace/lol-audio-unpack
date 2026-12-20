@@ -1,9 +1,18 @@
 """在本版原名内筛选技能线索，不改写事件或参与哈希计算。"""
 
+import json
 import re
 from functools import lru_cache
+from pathlib import Path
 
-SLOTS = {"大招": "R", "终极技能": "R", "被动": "P", "被动技能": "P", "passive": "P"}
+from ..messages import error, message
+
+SKILL_TERMS = json.loads(Path(__file__).with_name("skill_terms.json").read_bytes())
+_SLOTS = {
+    " ".join(name.split()).casefold(): slot
+    for slot, names in SKILL_TERMS.items()
+    for name in (slot, *names)
+}
 
 
 @lru_cache(maxsize=256)
@@ -24,22 +33,21 @@ def skill_marker(name, champion):
 
 def search(events, champion, keyword, result, abilities=None):
     if not champion:
-        raise ValueError("技能查找需要英雄范围，其他来源请用 --events")
-    word = re.sub(r"\s+", "", keyword).casefold()
-    slot = SLOTS.get(word)
-    if re.fullmatch("[qwerp](技能)?", word):
-        slot = word[0].upper()
+        raise error("ability_champion_required")
+    # 常用词要完整命中。游戏资料中的技能名沿用忽略空格的匹配方式。
+    word = " ".join(keyword.split()).casefold()
+    slot = _SLOTS.get(word)
     if abilities:
+        compact = word.replace(" ", "")
         matches = [
             key
             for key, name in abilities.items()
-            if key in {"Q", "W", "E", "R", "P"}
-            and re.sub(r"\s+", "", name).casefold() == word
+            if key in SKILL_TERMS and "".join(name.split()).casefold() == compact
         ]
         if len(matches) == 1:
             slot = matches[0]
     if not slot:
-        result["search"] = {"status": "unknown"}
+        result["search"] = {"status": "unknown", "hint": message("ability_unknown")}
         return []
     hits = []
     for event in events:
@@ -51,6 +59,8 @@ def search(events, champion, keyword, result, abilities=None):
                 evidence["subject"] = evidence["marker"].removesuffix(token)
             hits.append(dict(event, evidence=evidence))
     result["search"] = {"slot": slot, "status": "matched" if hits else "no_match"}
+    if not hits:
+        result["search"]["hint"] = message("ability_no_match")
     if abilities and slot in abilities:
         result["search"]["ability"] = abilities[slot]
     return hits

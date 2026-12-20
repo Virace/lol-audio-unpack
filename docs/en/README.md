@@ -13,7 +13,7 @@ This directory contains usage guides, CLI & Python API references, migration not
 | Look up all CLI flags, multi-source selection, JSON output & exit codes | [CLI Arguments, Output & Exit Codes](api/cli_api.md) |
 | Archive raw originals, export offline, and diff audio/events across patches | [Media Library, Exported Files & Versions](audio-and-output.md) |
 | Call search, decoding, and audit workflows from Python scripts | [Python API Reference](api/python_api.md) |
-| Browse, stream, favorite, export, and run batch jobs in the browser UI | [Local Audio Workbench Guide *(Chinese)*](../workbench.md) |
+| Switch languages, listen, save favorites, export and run batch jobs | [Local Audio Workbench](workbench.md) |
 | Migrate V3 commands and review V3 vs. V4 benchmark records | [From V3.11.1 to V4 *(Chinese)*](../v3-v4.md) |
 | Compare V3, V4 pure-Python, and V4 Rust `league-tools` performance | [3-Configuration Benchmark Comparison *(Chinese)*](../performance-comparison.md) |
 | Set up a source checkout, build the frontend, and package portable builds | [Development & Packaging *(Chinese)*](../development.md) |
@@ -29,6 +29,6 @@ This directory contains usage guides, CLI & Python API references, migration not
 | Audio category or media ID | Run `--media` to list container entries directly — works even when event graph data is missing |
 | An existing V4 media library | Pass `--offline` to search, preview, or re-export within archived targets without a game client |
 
-Raw event names and media IDs can change across League of Legends patches; always preview candidates to confirm a specific voice line.
+Choose English or Simplified Chinese for the interface and generated export names. Choose the game audio pack separately. Event names and media IDs can vary by patch or audio language. Preview a candidate to confirm the line you want.
 
 Maintainers can also refer to the internal project documents *(in Chinese)*: [PRODUCT.md](../../PRODUCT.md), [PROJECT_CONSTRAINTS.md](../../PROJECT_CONSTRAINTS.md), [PROJECT_DESIGN.md](../../PROJECT_DESIGN.md), and [PROJECT_STANDARD.md](../../PROJECT_STANDARD.md).

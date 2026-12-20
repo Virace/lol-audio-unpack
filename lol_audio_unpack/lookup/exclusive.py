@@ -3,6 +3,7 @@
 from collections import defaultdict
 from hashlib import sha256
 
+from ..messages import error
 from .catalog import Catalog
 from .ownership import read_units, skin_path
 from .resources import EVENT_BANK, media
@@ -20,7 +21,7 @@ class MediaIndex:
     def position(self, number, clip):
         loc = clip.location
         if loc.get("recovery_issue") or not loc["bytes"]:
-            raise ValueError(f"无法核对媒体 {number} 的完整内容 {loc['path']}")
+            raise error("media_not_verifiable", media_id=number, path=loc["path"])
         key = loc["wad"], loc["path"].casefold(), number, clip.offset, loc["bytes"]
         self.clips.setdefault(key, clip)
         return key
@@ -44,7 +45,7 @@ class MediaIndex:
             ):
                 result.update(self.bank(path))
         if not result:
-            raise ValueError("未找到可核对的媒体目录")
+            raise error("media_index_missing")
         return result
 
     def skin(self, alias, number):

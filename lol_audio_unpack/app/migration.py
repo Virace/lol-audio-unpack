@@ -8,6 +8,7 @@ import shutil
 from pathlib import Path
 from uuid import uuid4
 
+from ..messages import error, message
 from . import paths, portraits
 from .delivery import output
 from .library import directory, encode, versions
@@ -33,13 +34,13 @@ def _digest(path):
 
 def _owned(base, rel):
     if rel.is_absolute() or rel.drive or ".." in rel.parts:
-        raise ValueError("迁移记录中的相对路径无效")
+        raise error("migration_path_invalid")
     parent = directory(base)
     for part in rel.parts[:-1]:
         parent = directory(parent / part)
     file = parent / rel.name
     if file.is_symlink() or file.is_junction():
-        raise ValueError(f"库中不应含有链接 {file}")
+        raise error("migration_link", path=str(file))
     return file
 
 
@@ -64,9 +65,7 @@ def _files(root):
                 else:
                     version = rel.parts[1]
                     if name.endswith(("-journal", "-wal", "-shm")):
-                        raise ValueError(
-                            f"还有未关闭的索引，请关闭其他任务后重试 {name}"
-                        )
+                        raise error("migration_index_open", name=name)
                     if version.startswith("auto-"):
                         if len(rel.parts) != 3 or name not in {
                             "automatic.json",
@@ -90,8 +89,8 @@ def _files(root):
     yield Path("library.json")
 
 
-def _raise(error):
-    raise error
+def _raise(exc):
+    raise exc
 
 
 def _plan(source, dest, settings, progress):
@@ -99,10 +98,10 @@ def _plan(source, dest, settings, progress):
     if source.resolve().is_relative_to(dest.resolve()) or dest.resolve().is_relative_to(
         source.resolve()
     ):
-        raise ValueError("新旧媒体库不能互相包含，请另选输出目录")
+        raise error("migration_nested_folders")
     directory(dest, create=True)
     if any(dest.iterdir()):
-        raise ValueError("目标已有其他媒体库，请另选目录，原目录未更改")
+        raise error("migration_destination_occupied")
     plan = dest.parent / f".lau-move-{uuid4().hex}.jsonl"
     count = size = 0
     with output(plan, lambda: None) as stream:
@@ -114,12 +113,17 @@ def _plan(source, dest, settings, progress):
             count += 1
             size += length
             if count % 250 == 0:
-                progress(message="正在检查文件", total=0, done=count)
+                progress(
+                    message=message("migration_checking"),
+                    message_code="migration_checking",
+                    total=0,
+                    done=count,
+                )
         if (
             source.stat().st_dev != dest.stat().st_dev
             and shutil.disk_usage(dest).free < size
         ):
-            raise ValueError("目标磁盘空间不足，原目录未更改，请换一个输出目录")
+            raise error("migration_space_required")
         stream.flush()
         os.fsync(stream.fileno())
     return {
@@ -137,22 +141,22 @@ def _transfer(old, new, length, digest, same_volume):
     # 续传时可能已经发布了新文件，须验证后才能删除原件。
     if new.exists():
         if not new.is_file() or new.stat().st_size != length or _digest(new) != digest:
-            raise ValueError(f"目标内容不符，已停止迁移 {new}")
+            raise error("migration_destination_mismatch", path=str(new))
         if old.exists():
             if old.stat().st_size != length or _digest(old) != digest:
-                raise ValueError(f"原文件有变化，迁移已停止 {old}")
+                raise error("migration_source_changed", path=str(old))
             old.unlink()
         return
     before = old.stat()
     if before.st_size != length:
-        raise ValueError(f"迁移期间文件大小发生变化 {old}")
+        raise error("migration_size_changed", path=str(old))
     if same_volume:
         if _digest(old) != digest:
-            raise ValueError(f"原件校验失败 {old}")
+            raise error("migration_original_invalid", path=str(old))
         moved = publish_exclusive(old, new)
         after = new.stat()
         if not os.path.samestat(before, after) or after.st_size != length:
-            raise ValueError(f"移动后的文件身份不符 {new}")
+            raise error("migration_identity_mismatch", path=str(new))
         if moved:
             return
     else:
@@ -160,7 +164,7 @@ def _transfer(old, new, length, digest, same_volume):
         def verify():
             temp = Path(dst.name)
             if temp.stat().st_size != length or _digest(temp) != digest:
-                raise ValueError(f"写入校验失败，已保留原文件 {old}")
+                raise error("migration_copy_invalid", path=str(old))
 
         with old.open("rb") as src, output(new, verify) as dst:
             shutil.copyfileobj(src, dst, 1024 * 1024)
@@ -172,7 +176,7 @@ def _transfer(old, new, length, digest, same_volume):
         or after.st_size != length
         or after.st_mtime_ns != before.st_mtime_ns
     ):
-        raise ValueError(f"原文件有变化，迁移已停止 {old}")
+        raise error("migration_source_changed", path=str(old))
     old.unlink()
 
 
@@ -186,11 +190,10 @@ def move(config, next_settings, progress):
         paths.save({**config, "moving": job})
     source, dest, plan = (Path(job[k]) for k in ("source", "destination", "plan"))
     if plan.is_symlink() or _digest(plan) != job["checksum"]:
-        raise ValueError("迁移清单已变化，已停止移动")
+        raise error("migration_plan_changed")
     same = source.stat().st_dev == dest.stat().st_dev
-    progress(
-        message="正在移动" if same else "正在迁移并校验", total=job["total"], done=0
-    )
+    phase = "migration_moving" if same else "migration_copying"
+    progress(message=message(phase), message_code=phase, total=job["total"], done=0)
     folders = set()
     with plan.open("rb") as stream:
         for index, line in enumerate(stream, 1):

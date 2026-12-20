@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 from ..formats import SAMPLE_FORMATS
+from ..messages import error
 from .publish import publish_exclusive
 
 
@@ -80,7 +81,7 @@ def publish(pending, path, check):
 @contextmanager
 def output(path, check):
     if path.exists():
-        raise FileExistsError(f"已有文件，拒绝覆盖 {path}")
+        raise error("file_already_exists", FileExistsError, path=str(path))
     with staged(path.parent) as pending:
         yield pending.file
         publish(pending, path, check)
@@ -109,12 +110,12 @@ def wav_destination(path, check, reuse):
             yield file
         return
     if path.is_symlink() or not path.is_file():
-        raise FileExistsError(f"已有目标不是普通文件 {path}")
+        raise error("output_not_file", FileExistsError, path=str(path))
     with path.open("rb") as file:
         writer = CompareWriter(file)
         yield writer
         if not writer.matches or file.read(1):
-            raise FileExistsError(f"已有 WAV 与本次内容不符，拒绝覆盖 {path}")
+            raise error("wav_content_conflict", FileExistsError, path=str(path))
 
 
 def _read_first_block(stream, requested, result, elapsed):
@@ -133,11 +134,11 @@ def _read_first_block(stream, requested, result, elapsed):
         or sample_size != expected_size.get(actual)
         or stream.channels <= 0
     ):
-        raise ValueError("解码输出格式不符")
+        raise error("decoder_format_mismatch")
     width = stream.channels * sample_size
     block = stream.read_frames(4096)
     if not block or len(block) % width:
-        raise ValueError("未取得有效首块 PCM")
+        raise error("pcm_first_block_invalid")
     result["pcm"] = {
         "format": actual.name,
         "ignore_loop": True,
@@ -173,14 +174,20 @@ def _write_wav(file, stream, block) -> int:
         )
         while block:
             if len(block) % width:
-                raise ValueError("PCM 尾块帧不完整")
+                raise error("pcm_last_frame_incomplete")
             frames += len(block) // width
             if frames > stream.play_samples:
-                raise ValueError(f"解码超出声明帧数 {frames}/{stream.play_samples}")
+                raise error(
+                    "decode_frames_exceeded",
+                    frames=frames,
+                    expected=stream.play_samples,
+                )
             wav.writeframesraw(block)
             block = stream.read_frames(4096)
         if not stream.done or frames != stream.play_samples:
-            raise ValueError(f"解码未完整结束 {frames}/{stream.play_samples}")
+            raise error(
+                "decode_incomplete", frames=frames, expected=stream.play_samples
+            )
     return frames
 
 
@@ -217,14 +224,9 @@ def _system_player(command, audio=None):
     try:
         subprocess.run(command, input=audio, capture_output=True, check=True)
     except FileNotFoundError as exc:
-        raise RuntimeError(
-            f"未找到 {command[0]}，可改用 --wav 导出或在工作台试听"
-        ) from exc
+        raise error("player_not_found", RuntimeError, player=command[0]) from exc
     except subprocess.CalledProcessError as exc:
-        reason = exc.stderr.decode(errors="replace").strip()
-        raise RuntimeError(
-            f"{command[0]} 播放失败，请检查默认音频设备 {reason}"
-        ) from exc
+        raise error("player_command_failed", RuntimeError, player=command[0]) from exc
 
 
 def _play(audio, result, elapsed, check):
@@ -233,9 +235,12 @@ def _play(audio, result, elapsed, check):
         import winsound
 
         result["pcm"]["play_request_ms"] = elapsed()
-        winsound.PlaySound(
-            audio, winsound.SND_MEMORY | winsound.SND_NODEFAULT | winsound.SND_SYNC
-        )
+        try:
+            winsound.PlaySound(
+                audio, winsound.SND_MEMORY | winsound.SND_NODEFAULT | winsound.SND_SYNC
+            )
+        except RuntimeError as exc:
+            raise error("playback_device_failed", RuntimeError) from exc
     elif sys.platform == "darwin":
         # afplay 需要文件名。临时 WAV 仅供本次播放，不依赖导出文件的生命周期。
         with tempfile.NamedTemporaryFile(suffix=".wav") as file:
@@ -248,7 +253,7 @@ def _play(audio, result, elapsed, check):
         result["pcm"]["play_request_ms"] = elapsed()
         _system_player(["aplay", "-q", "-t", "wav"], audio)
     else:
-        raise RuntimeError("当前系统不支持 --play，请用 --wav 导出")
+        raise error("playback_unsupported", RuntimeError)
     result["pcm"]["played"] = True
 
 
@@ -284,9 +289,9 @@ def deliver(
 ):
     """按选择交付原件或 PCM。on_pcm 只在回调期间持有解码器，首块包含在参数中。"""
     if options.sample_format not in SAMPLE_FORMATS:
-        raise ValueError(f"不支持的采样格式 {options.sample_format}")
+        raise error("decode_sample_format_invalid", format=options.sample_format)
     if not data:
-        raise ValueError("选中的音频为空")
+        raise error("audio_payload_empty")
     result[f"{options.input_ext}_bytes"] = len(data)
     if options.wem:
         with output(options.wem, check) as file:
@@ -295,7 +300,12 @@ def deliver(
     if not (options.pcm or options.wav or options.play):
         return
 
-    from pyvgmstream import DecodeConfig, SampleFormat, open_stream_from_buffer
+    from pyvgmstream import (
+        DecodeConfig,
+        PyVGMStreamError,
+        SampleFormat,
+        open_stream_from_buffer,
+    )
 
     requested = (
         None
@@ -303,9 +313,14 @@ def deliver(
         else SampleFormat[options.sample_format.upper()]
     )
     config = DecodeConfig(sample_format=requested, ignore_loop=True)
-    with open_stream_from_buffer(
-        data, filename_hint=f"{options.select}.{options.input_ext}", config=config
-    ) as stream:
+    # 仅将打开媒体时的错误归到解码器。交付、来源复核和用户回调的异常保留原义。
+    try:
+        handle = open_stream_from_buffer(
+            data, filename_hint=f"{options.select}.{options.input_ext}", config=config
+        )
+    except (ValueError, PyVGMStreamError) as exc:
+        raise error("audio_decode_failed", type(exc), media_id=options.select) from exc
+    with handle as stream:
         block = _read_first_block(stream, requested, result, elapsed)
         if on_pcm is not None:
             on_pcm(stream, block, check)

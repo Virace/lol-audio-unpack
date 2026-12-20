@@ -10,6 +10,7 @@ from ..lookup.catalog import Catalog
 from ..lookup.exclusive import MediaIndex
 from ..lookup.query import discover
 from ..lookup.resources import Client
+from ..messages import error
 from . import cache
 from .sharing import shared_skins, skin_declarations
 
@@ -100,19 +101,19 @@ def classic_sharing(scope):
 def _load(scope, champion, variant):
     """只读当前英雄，缓存键包含游戏版本、资料包、英雄 WAD 和语言包身份。"""
     if scope.get("offline") or not scope.get("locale") or not variant:
-        raise ValueError("需要本地客户端、语言和经典英雄")
+        raise error("family_scope_required")
     root = Path(scope["client"]).resolve()
     with ExitStack() as stack:
         client = Client(stack)
         catalog = Catalog(client, root, scope["locale"])
         classic = catalog.find(variant)
         if not classic.get("prime_alias"):
-            raise ValueError("需要已核实的经典英雄")
+            raise error("classic_champion_required")
         ordinary = catalog.find(
             champion if champion is not None else classic["prime_alias"]
         )
         if classic["prime_id"] != ordinary["id"]:
-            raise ValueError("无法核实普通与经典英雄的关联")
+            raise error("family_unverified")
         args = prepare(
             Request(
                 client=root,

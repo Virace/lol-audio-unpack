@@ -23,7 +23,6 @@ LAUNCHERS = ROOT / "tools" / "freeze"
 PACKAGE = Path("lol_audio_unpack")
 WEB = PACKAGE / "web"
 PROJECT = tomllib.loads((ROOT / "pyproject.toml").read_text("utf-8"))["project"]
-LINUX_AUDIO_LIBS = ("libvorbisfile.so", "libvorbis.so", "libogg.so")
 
 
 class PortableConstants(ConstantsModule):
@@ -81,6 +80,8 @@ def build_workbench(source: Path) -> None:
         raise SystemExit("完整版需要 npm。仅构建命令行可指定 --variant cli")
     for name in ("hero_keywords.json", "search_terms.json"):
         copy_file(ROOT / WEB / name, source / WEB / name)
+    for file in (ROOT / PACKAGE / "i18n" / "workbench").glob("*.json"):
+        copy_file(file, source / file.relative_to(ROOT))
     frontend = source / "frontend"
     for name in ("src", "public"):
         shutil.copytree(ROOT / "frontend" / name, frontend / name)
@@ -150,14 +151,14 @@ def freeze(source: Path, target: Path, full: bool, version: str) -> None:
         excludes=excludes,
         replace_paths=[("*", "")],
         include_msvcr=sys.platform == "win32",
-        # Linux 默认排除 /usr/lib，显式携带解码器动态链接的 Vorbis 和 Ogg。
-        bin_includes=LINUX_AUDIO_LIBS if sys.platform == "linux" else (),
         silent=1,
     ).freeze()
     if sys.platform == "linux":
-        for library in LINUX_AUDIO_LIBS:
-            if not any((target / "lib").rglob(f"{library}*")):
-                raise RuntimeError(f"便携包缺少解码依赖 {library}")
+        # 只检查解码扩展。使用系统 Vorbis 会让不同机器上的 PCM 再次出现差异。
+        (native,) = (target / "lib" / "pyvgmstream").glob("_native*.so")
+        dynamic = subprocess.check_output(["readelf", "-d", native])
+        if b"libvorbis" in dynamic or b"libogg" in dynamic:
+            raise RuntimeError(f"{native} 仍动态链接 Vorbis 或 Ogg")
     filter_metadata(target / "lib" / "library.zip")
     copy_licenses(target, source / "frontend" if full else None)
     for exe in executables:
@@ -192,11 +193,16 @@ def main() -> None:
     # cx_Freeze 自动递归复制包数据。只带入代码和本次构建的工作台资源。
     for file in (ROOT / PACKAGE).rglob("*.py"):
         copy_file(file, source / file.relative_to(ROOT))
-    if "full" in variants:
-        build_workbench(source)
+    # CLI、独立 API 和工作台都需要错误说明、事件标签和技能词。页面构建也从这里导入。
+    for folder in ("i18n", "lookup"):
+        for file in (ROOT / PACKAGE / folder).glob("*.json"):
+            copy_file(file, source / file.relative_to(ROOT))
     output = ROOT / "dist"
     output.mkdir(exist_ok=True)
     for variant in variants:
+        # 同时构建时先冻结 CLI，再将工作台专用文案和页面加入暂存目录。
+        if variant == "full":
+            build_workbench(source)
         name = f"{PROJECT['name']}-{version}-{system}-{variant}"
         target = work / name
         freeze(source, target, variant == "full", version)

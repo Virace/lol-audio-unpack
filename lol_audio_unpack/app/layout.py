@@ -4,7 +4,8 @@ import re
 from collections import defaultdict
 from pathlib import Path
 
-from ..lookup.labels import classify
+from ..lookup.labels import classify, label
+from ..messages import error
 from .library import encode, fingerprint
 from .manifest import link_events
 
@@ -12,7 +13,6 @@ _INVALID = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 _DEVICE = re.compile(
     r"(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[0-9¹²³])", re.IGNORECASE
 )
-_UNLINKED = "未关联事件"
 
 
 def media_kind(location):
@@ -47,7 +47,7 @@ def _filename(name):
         or _reserved(stem)
         or len(stem.encode("utf-16-le")) > 502
     ):
-        raise ValueError("请填写有效的文件名，不要包含目录、设备名或特殊字符")
+        raise error("export_filename_invalid")
     return stem
 
 
@@ -59,12 +59,12 @@ def _event_folder(name, category, used):
     if safe != name or safe.casefold() in used:
         safe += "-" + fingerprint(encode([name, category]))[:16]
     if safe.casefold() in used:
-        raise ValueError(f"事件无法唯一命名 {name}")
+        raise error("export_event_collision", event=name)
     used.add(safe.casefold())
     return safe
 
 
-def _event_groups(options, pairs, relations):
+def _event_groups(options, pairs, relations, unlinked):
     if options.offline:
         # 从库重跑时按位置精确选取，命名仍受当时所选的皮肤声明限制。
         skins = set(options.layout_skin_ids or options.skin_ids)
@@ -80,7 +80,7 @@ def _event_groups(options, pairs, relations):
         # 同一位置可能关联多个事件。完整查询与库内重跑不保证相同的声明顺序。
         events.sort(key=lambda row: (row["name"], row["category"]))
     folders = {}
-    used = {_UNLINKED}
+    used = {unlinked.casefold()}
     links = defaultdict(dict)
     for event in events:
         key = event["name"], event["category"]
@@ -113,30 +113,44 @@ def version_folder(options, result):
     if not (options.organized if enabled is None else enabled):
         return None
     builds = result.get("versions", {})
-    version = (builds.get("content") or builds.get("code") or "本地版本").split("+")[0]
+    version = (
+        builds.get("content")
+        or builds.get("code")
+        or label("local_version", options.naming_language)
+    ).split("+")[0]
     return _part(patch_version(version) if options.ignore_revision else version)
 
 
 def _hero_title(options, result, labels, prime):
     hero = prime or labels.get("hero") or result.get("champion") or {}
-    title = hero.get("name") or options.champion or labels.get("champion") or "英雄"
+    title = (
+        hero.get("name")
+        or options.champion
+        or labels.get("champion")
+        or label("champion", options.naming_language)
+    )
     if (
         "publictencent" in result.get("versions", {}).get("code", "")
         and hero.get("description")
         and re.search(r"[\u4e00-\u9fff]", title)
     ):
         title = hero["description"]
-    return title + " · 经典" if hero.get("special") else title
+    if hero.get("special"):
+        return title + " · " + label("classic", options.naming_language)
+    return title
 
 
 def _folder(options, result, labels, location, prime):
-    folder = Path(_part(result.get("locale") or "通用"))
+    language = options.naming_language
+    folder = Path(_part(result.get("locale") or label("generic", language)))
     map_id = options.map if options.map is not None else labels.get("map")
     if map_id is not None:
         title = (
-            "公共资源" if map_id == 0 else labels.get("map_name") or f"地图 {map_id}"
+            label("common_map", language)
+            if map_id == 0
+            else labels.get("map_name") or f"{label('map_number', language)} {map_id}"
         )
-        folder = folder / "地图" / _part(title)
+        folder = folder / label("map", language) / _part(title)
     else:
         title = _hero_title(options, result, labels, prime)
         skins = location.get("skins") or options.skin_ids
@@ -145,23 +159,29 @@ def _folder(options, result, labels, location, prime):
             skins = set(skins).intersection(options.layout_skin_ids)
             skins = sorted(skins) or options.layout_skin_ids
         if location.get("lobby"):
-            skin = "大厅"
+            skin = label("lobby", language)
         elif len(skins) == 1:
-            skin = (
-                (labels.get("skin_names", {}).get(str(skins[0])) or f"皮肤 {skins[0]}")
-                if skins[0]
-                else "原皮肤"
-            )
+            number = skins[0]
+            if number:
+                skin = (
+                    labels.get("skin_names", {}).get(str(number))
+                    or f"{label('skin', language)} {number}"
+                )
+            else:
+                skin = label("base_skin", language)
         else:
-            skin = "共用声音"
+            skin = label("shared_audio", language)
         folder /= _part(title)
         if prime:
-            folder /= "经典召唤师峡谷"
+            folder /= label("classic_rift", language)
         folder /= _part(skin)
     return folder
 
 
-def _description(location, events, preferred, champion):
+def _description(location, events, preferred, champion, language):
+    # 旧媒体库可能保留了中文标题。大厅类别是稳定的来源事实，不能按标题猜类别。
+    if location.get("lobby") in ("choose", "ban", "sfx"):
+        return label(location["lobby"], language)
     if location.get("title"):
         return location["title"]
     pair = next((p for p in events if p[0] == preferred), None) or next(
@@ -171,18 +191,18 @@ def _description(location, events, preferred, champion):
         return Path(location["path"]).stem.removesuffix("_audio")
     name, category = pair
     tag, detail, _ = classify(name, category, champion)
-    if tag in ("Q", "W", "E", "R", "P"):
-        tag = "被动" if tag == "P" else f"{tag} 技能"
-    elif tag == "其他":
-        tag = {"VO": "语音", "SFX": "音效", "MUS": "音乐"}.get(
-            media_kind(location), "声音"
-        )
-    return " · ".join(
-        filter(
-            None,
-            [tag if not detail or tag not in ("攻击", "互动") else "", detail, name],
-        )
-    )
+    if tag in ("Q", "W", "E", "R"):
+        action = f"{tag} {label('ability', language)}"
+    elif tag == "P":
+        action = label("passive", language)
+    elif tag == "other":
+        kind = media_kind(location)
+        action = label("sound" if kind == "other" else kind, language)
+    elif detail and tag in ("attack", "interaction"):
+        action = ""
+    else:
+        action = label(tag, language)
+    return " · ".join(filter(None, (action, label(detail, language), name)))
 
 
 def _stem(options, result, labels, number, location, events, *, multiple):
@@ -196,16 +216,26 @@ def _stem(options, result, labels, number, location, events, *, multiple):
         return stem
     champion = (
         (result.get("champion") or {}).get("prime_alias")
+        or (labels.get("hero") or {}).get("prime_alias")
         or options.champion
         or labels.get("champion")
     )
     preferred = (options.preferred_events or {}).get((number, source))
-    title = _description(location, events.values(), preferred, champion)
+    title = _description(
+        location, events.values(), preferred, champion, options.naming_language
+    )
     if location.get("lobby") and location.get("title"):
         if options.prefix_lobby and not options.organized:
             title = f"{_hero_title(options, result, labels, None)} · {title}"
         return _part(title)
     return _part(title, 80) + " - " + stem
+
+
+def needs_source_suffix(options, locations, number):
+    """只入库部分来源或后来补齐其他来源时，重跑仍用原任务的判断。"""
+    if options.layout_multiple_ids is not None:
+        return number in options.layout_multiple_ids
+    return len(locations[number]) > 1
 
 
 def destinations(
@@ -216,10 +246,11 @@ def destinations(
     custom = None
     if options.filename is not None:
         if len(pairs) != 1:
-            raise ValueError("自定义文件名只能用于一个媒体位置")
+            raise error("export_single_position_required")
         custom = _filename(options.filename)
+    unlinked = label("unlinked_events", options.naming_language)
     links = (
-        _event_groups(options, pairs, relations)
+        _event_groups(options, pairs, relations, unlinked)
         if options.group_event or options.descriptive
         else {}
     )
@@ -237,7 +268,7 @@ def destinations(
     paths = {}
     for number, clip in pairs:
         if type(number) is not int or not 0 <= number <= 0xFFFFFFFF:
-            raise ValueError(f"媒体 ID 无效 {number}")
+            raise error("export_media_id_invalid")
         location = clip.location
         source = location["source"]
         raw = original_format(location)
@@ -263,14 +294,16 @@ def destinations(
             number,
             location,
             events,
-            multiple=len(locations[number]) > 1,
+            multiple=needs_source_suffix(options, locations, number),
         )
-        groups = (events or {_UNLINKED: None}) if options.group_event else {"": None}
+        groups = (events or {unlinked: None}) if options.group_event else {"": None}
         for folder, event in groups.items():
             for fmt in formats:
                 path = parent / folder / f"{stem}.{fmt}"
                 if path in paths:
-                    raise ValueError(f"同一位置的媒体无法唯一命名 {number} {source}")
+                    raise error(
+                        "export_media_collision", media_id=number, source=source
+                    )
                 if pending is not None and (number, source) not in unresolved:
                     key = number, source, path.as_posix()
                     if key not in pending:
@@ -278,5 +311,5 @@ def destinations(
                     pending.remove(key)
                 paths[path] = number, clip, event[0] if event else None
     if pending or (retry_files is not None and not paths):
-        raise ValueError("失败文件与当前导出范围不符，请重新核对")
+        raise error("export_retry_mismatch")
     return paths

@@ -1,14 +1,41 @@
-export const formats = { wav: 'WAV', wem: '原始文件', both: '原件和 WAV' };
-export const samples = {
-  pcm16: 'PCM 16 位',
-  pcm24: 'PCM 24 位',
-  pcm32: 'PCM 32 位',
-  float: '32 位浮点',
-  auto: '自动 · 解码器输出',
-};
+import { t } from '../shared/i18n';
+
+// 分段按钮使用短标签。选项的键固定，文案在渲染时按当前界面语言读取。
+function formatLabels(short: boolean) {
+  return {
+    wav: 'WAV',
+    get wem() {
+      return t('原始文件', 'Original');
+    },
+    get both() {
+      return short ? t('两种格式', 'Both') : t('原件和 WAV', 'Original and WAV');
+    },
+  };
+}
+
+function sampleLabels(short: boolean) {
+  return {
+    get pcm16() {
+      return t('PCM 16 位', '16-bit PCM');
+    },
+    get pcm24() {
+      return t('PCM 24 位', '24-bit PCM');
+    },
+    get pcm32() {
+      return t('PCM 32 位', '32-bit PCM');
+    },
+    get float() {
+      return t(short ? '浮点 32 位' : '32 位浮点', '32-bit float');
+    },
+    get auto() {
+      return short ? t('自动', 'Auto') : t('自动 · 解码器输出', 'Auto · Decoder output');
+    },
+  };
+}
+
+export const formats = formatLabels(false);
+export const samples = sampleLabels(false);
+export const batchFormats = formatLabels(true);
+export const batchSamples = sampleLabels(true);
 export type ExportFormat = keyof typeof formats;
 export type SampleFormat = keyof typeof samples;
-
-// 批量面板的分段按钮和下拉框沿用短标签，选项值与单条导出一致。
-export const batchFormats = { ...formats, both: '两种格式' };
-export const batchSamples = { ...samples, float: '浮点 32 位', auto: '自动' };

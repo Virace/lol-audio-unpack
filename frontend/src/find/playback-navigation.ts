@@ -1,4 +1,5 @@
 import { $, toast } from '../shared/common';
+import { t } from '../shared/i18n';
 import { locationHighlight } from '../shared/interaction';
 import { mode as page, searchMode } from '../shared/navigation';
 import { reveal } from './Results';
@@ -34,14 +35,20 @@ function locate(view: Navigation) {
   const selected = view.current();
   if (!selected) return;
   if (selected.index < 0 && view.reviewing()) {
-    if (!view.chosen.has(choice(selected.t))) return toast('当前声音不在已选清单中');
+    if (!view.chosen.has(choice(selected.t)))
+      return toast(t('当前声音不在已选清单中', 'This sound is not in your selection.'));
   } else if (selected.index < 0 && view.chosen.has(choice(selected.t))) {
     view.review();
   } else if (selected.index < 0) {
     const { client, champion, map } = view.scope();
     const source = selected.t.scope;
     if (source.client !== client || source.champion !== champion || source.map !== map) {
-      return toast('当前声音来自其他对象，请重新选择该对象');
+      return toast(
+        t(
+          '当前声音来自其他对象，请重新选择该对象',
+          'This sound belongs to another entry. Select that entry first.',
+        ),
+      );
     }
     view.reset(!!selected.e);
   }

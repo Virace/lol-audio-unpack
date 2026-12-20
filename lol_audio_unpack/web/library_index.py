@@ -6,27 +6,23 @@ import sqlite3
 from array import array
 from collections import defaultdict
 from dataclasses import dataclass
-from functools import lru_cache
 from heapq import merge
 from itertools import batched, chain, islice
-from pathlib import Path
 
 from ..app import automatic
 from ..app.layout import media_kind, patch_version
 from ..app.library import encode, fingerprint
-from ..lookup.labels import classify
+from ..lookup.labels import label
 from ..lookup.resources import identity
+from ..messages import error
 from .cache import Recent
-from .interactions import CHAMPION_GROUPS, MAP_GROUPS
+from .library_search import event_terms, target_words
 from .sources import build_label, edition_label, hero_entry, map_label
+from .warnings import warning
 
 # 限制单次查询的参数个数和待解析的事件正文，避免全选时把整库关系留在内存。
 BATCH_SIZE = 256
-_HERO_WORDS = json.loads(Path(__file__).with_name("hero_keywords.json").read_bytes())
-_HERO_ALIASES = json.loads(Path(__file__).with_name("search_terms.json").read_bytes())[
-    "heroes"
-]
-MEDIA_TYPES = {"VO": "语音", "SFX": "音效", "MUS": "音乐", "other": "其他"}
+MEDIA_TYPES = {kind: label(kind) for kind in ("VO", "SFX", "MUS", "other")}
 INDEX_ERRORS = (OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error)
 # 翻页和切换对象只复用关键词命中的行号。保留至多 8 MiB，索引或目标变化即失效。
 _hits = Recent(
@@ -35,21 +31,6 @@ _hits = Recent(
     weight=lambda hits: sum(ids.itemsize * len(ids) for ids in hits.values()),
 )
 _saved_skins = Recent(256)
-
-
-@lru_cache(maxsize=4096)
-def _label(name, category, alias):
-    hint = classify(name, category, alias)
-    groups = CHAMPION_GROUPS if alias else MAP_GROUPS
-    group = next((g for g, tags in groups.items() if hint.tag in tags), "其他")
-    title = {"P": "被动技能", "R": "R 技能 · 大招", "其他": category}.get(
-        hint.tag, hint.tag + " 技能" if hint.tag in ("Q", "W", "E") else hint.tag
-    )
-    label = " · ".join(filter(None, (title, hint.detail)))
-    synonym = {"R": "终极技能", "P": "passive"}.get(hint.tag, "")
-    slot = hint.tag + "技能" if hint.tag in ("P", "Q", "W", "E", "R") else ""
-    terms = f"{name} {category} {group} {hint.tag} {slot} {label} {synonym}".casefold()
-    return group, hint.tag, label, terms
 
 
 def _skins(scope, item):
@@ -127,31 +108,17 @@ class Edition:
             "FROM targets t WHERE revision>0"
         ):
             scope = json.loads(raw)
-            hero = scope.get("hero")
             entry = _target_entry(scope, builds)
-            label = entry["name"]
             self.entries[name] = entry
-            self.labels[name] = label
+            self.labels[name] = entry["name"]
             self.scopes[name] = scope
             self.aliases[name] = prime or scope["champion"]
             if prime:
                 self.primes[name] = prime.casefold()
-            # 别名只补充检索词。经典目标优先采用该版本入库时核实的原英雄。
-            alias = (self.aliases[name] or "").casefold()
-            key = _HERO_WORDS["classic"].get(alias, alias)
             self.counts[name] = count
             self.revisions[name] = revision
             self.identities[name] = origin
-            self.words[name] = " ".join(
-                [
-                    name,
-                    label,
-                    (hero or {}).get("name", ""),
-                    (hero or {}).get("description", ""),
-                    _HERO_WORDS["keywords"].get(key, ""),
-                    *_HERO_ALIASES.get(key, ()),
-                ]
-            ).casefold()
+            self.words[name] = target_words(name, entry["name"], scope, prime)
 
     def saved_skins(self, name):
         # 皮肤名表覆盖整个客户端，只列出至少有一份原件的款式。
@@ -192,12 +159,12 @@ class Edition:
                 links[rowid].append(raw)
         return links
 
-    def _match_events(self, name, pending, rows):
+    def _match_events(self, name, kind, pending, rows):
         for event, category in _event_pairs(rows):
-            _, tag, _, words = _label(event, category, self.aliases[name])
-            if self.tag and tag != self.tag:
+            facts = event_terms(event, category, self.aliases[name], kind)
+            if self.tag and facts.tag != self.tag:
                 continue
-            pending = [term for term in pending if term not in words]
+            pending = [term for term in pending if not facts.matches(term)]
             if not pending:
                 return True
         return False
@@ -208,7 +175,7 @@ class Edition:
         pending = {}
         for name, number, raw, rowid in rows:
             terms = self.terms[name]
-            if not terms and not self.kind and not self.tag and not self.skins:
+            if not (terms or self.kind or self.tag or self.skins):
                 candidates[rowid] = name
                 continue
             item = json.loads(raw)
@@ -220,23 +187,33 @@ class Edition:
             candidates[rowid] = name
             if not terms and not self.tag:
                 continue
-            text = " ".join(
-                [
-                    str(number),
-                    item["source"],
-                    item.get("title", ""),
-                    kind,
-                    MEDIA_TYPES[kind],
-                    *_skins(self.scopes[name], item),
-                ]
-            ).casefold()
-            missing = [term for term in terms if term not in text]
-            if missing or (self.tag and not (self.tag == "大厅" and item.get("lobby"))):
-                pending[rowid] = missing
+            identifiers = ()
+            if lobby := item.get("lobby"):
+                identifiers = ("lobby", "champion_select", lobby)
+            elif 0 in item.get("skins", ()):
+                identifiers = ("base_skin",)
+            text = ""
+            if any(word.kind == "text" for word in terms):
+                text = " ".join(
+                    [
+                        str(number),
+                        item["source"],
+                        item.get("title", ""),
+                        kind,
+                        MEDIA_TYPES[kind],
+                        label(kind, "en"),
+                        *_skins(self.scopes[name], item),
+                    ]
+                ).casefold()
+            missing = [word for word in terms if not word.matches(identifiers, text)]
+            if missing or (
+                self.tag and not (self.tag == "lobby" and item.get("lobby"))
+            ):
+                pending[rowid] = kind, missing
         links = self.event_rows(pending)
         for rowid, name in candidates.items():
             if rowid not in pending or self._match_events(
-                name, pending[rowid], links[rowid]
+                name, *pending[rowid], links[rowid]
             ):
                 yield name, rowid
 
@@ -247,25 +224,20 @@ class Edition:
         self.kind, self.tag, self.skins = kind, tag, set(skins)
         if not (search or kind or tag or skins):
             return self.counts
-        # 单独的数字是精确编号。混合检索只识别显式 ID，避免误读皮肤编号。
-        media_id = re.fullmatch(r"(\d{1,10})", search) or re.search(
-            r"(?<!\S)id[:：]\s*(\d{1,10})(?!\S)", search
-        )
-        words = search.split()
-        if media_id:
-            words = (search[: media_id.start()] + search[media_id.end() :]).split()
+        media_id = search.media_id if search else None
+        if search and search.types:
+            if len(search.types) != 1 or (kind and kind not in search.types):
+                return {}
+            self.kind = next(iter(search.types))
+        version = self.label.casefold()
         self.terms = {
-            name: [
-                word
-                for word in words
-                if word not in self.label.casefold() and word not in names[name]
-            ]
+            name: search.remaining(version, names[name]) if search else ()
             for name in self.labels
         }
         key = (
             self.path,
             identity((self.path / "media.sqlite3").stat()),
-            tuple((k, rev, tuple(self.terms[k])) for k, rev in self.revisions.items()),
+            tuple((k, rev, self.terms[k]) for k, rev in self.revisions.items()),
             search,
             kind,
             tag,
@@ -280,9 +252,9 @@ class Edition:
             if members:
                 sql += " WHERE name IN (" + ",".join("?" for _ in members) + ")"
                 params = tuple(members)
-            if media_id:
+            if media_id is not None:
                 sql += (" AND" if members else " WHERE") + " number=?"
-                params += (int(media_id[1]),)
+                params += (media_id,)
             rows = self.db.execute(sql + " ORDER BY rowid DESC", params)
             for batch in batched(rows, BATCH_SIZE):
                 for name, rowid in self._match_batch(batch):
@@ -325,12 +297,12 @@ class Edition:
                     or item["source"] != source
                     or name not in self.scopes
                 ):
-                    raise ValueError("媒体库索引与原件位置不符")
+                    raise error("library_position_mismatch")
                 if type(item.get("saved_at", 0)) is not int:
-                    raise ValueError("入库时间无效")
+                    raise error("library_saved_at_invalid")
                 yield self, Record(rowid, name, item, asset)
         except INDEX_ERRORS as exc:
-            warnings.append(f"{self.label} 未能完整读取，{exc}")
+            warnings.append(warning("library_rows_incomplete", exc, edition=self.id))
 
     def scope(self, name):
         meta = self.scopes[name]
@@ -341,15 +313,15 @@ class Edition:
             scope["champion"] = meta.get("hero", {}).get("alias") or meta["champion"]
         return scope
 
-    def events(self, name, links):
+    def events(self, name, links, kind):
         events = list(_event_pairs(links))
         # 同一位置可以对应多个事件。导出建议名和列表优先显示实际命中的那个。
         terms = self.terms.get(name, ())
         if (terms or self.tag) and len(events) > 1:
 
             def score(event):
-                _, tag, _, words = _label(*event, self.aliases[name])
-                return tag == self.tag, sum(word in words for word in terms)
+                facts = event_terms(*event, self.aliases[name], kind)
+                return facts.tag == self.tag, sum(facts.matches(word) for word in terms)
 
             events.sort(key=score, reverse=True)
         return events
@@ -361,11 +333,11 @@ class Edition:
         skins = _skins(meta, item)
         skin = "、".join(skins) if len(skins) < 3 else f"{skins[0]}等 {len(skins)} 款"
         owner = " · ".join(filter(None, [self.labels[name], skin]))
+        kind = media_kind(item)
         events = [
             {"name": event, "category": category}
-            for event, category in self.events(name, links)
+            for event, category in self.events(name, links, kind)
         ]
-        kind = media_kind(item)
         track = {
             "key": fingerprint(encode([self.id, name, number, source])),
             "stamp": self.id,
@@ -385,15 +357,16 @@ class Edition:
         }
         if events:
             event = events[0]
-            group, tag, label, _ = _label(
-                event["name"], event["category"], self.aliases[name]
+            facts = event_terms(
+                event["name"], event["category"], self.aliases[name], kind
             )
             track.update(
-                event=label,
+                event=facts.caption(event["category"]),
                 preferred=event["name"],
                 category=event["category"],
-                group=group,
-                tag=tag,
+                group=facts.group,
+                tag=facts.tag,
+                detail=facts.detail,
             )
         if item.get("lobby"):
             track.update(lobby=item["lobby"], asset_id=item["asset_id"], event="大厅")

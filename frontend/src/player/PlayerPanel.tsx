@@ -1,14 +1,17 @@
 import { Icon } from '../shared/Icon';
-import { memo, type ButtonHTMLAttributes } from 'react';
+import { memo, useMemo, type ButtonHTMLAttributes } from 'react';
+import { t, useLanguage } from '../shared/i18n';
 import { Segments } from '../shared/Segments';
+import { trackName } from '../shared/track-labels';
+import type { Track } from '../shared/track-types';
 import type { Region, Wave } from './preview-stream';
 
 export const modes = [
-  { id: 'once', name: '单次播放' },
-  { id: 'continuous', name: '顺序播放' },
-  { id: 'list', name: '列表循环' },
-  { id: 'loop', name: '单曲循环' },
-  { id: 'random', name: '随机播放' },
+  { id: 'once', zh: '单次播放', en: 'Play once' },
+  { id: 'continuous', zh: '顺序播放', en: 'Play in order' },
+  { id: 'list', zh: '列表循环', en: 'Repeat all' },
+  { id: 'loop', zh: '单曲循环', en: 'Repeat one' },
+  { id: 'random', zh: '随机播放', en: 'Shuffle' },
 ] as const;
 const speeds = [0.5, 0.75, 1, 1.5].map((value) => [String(value), value + '×'] as const);
 
@@ -29,8 +32,7 @@ export type PlayerActions = {
 };
 
 type PlayerProps = {
-  title: string;
-  type: string;
+  track: Track;
   favorite: boolean;
   mode: (typeof modes)[number];
   loading: boolean;
@@ -94,9 +96,9 @@ function Waveform({ wave, position, region, loading, actions }: PlayerProps) {
           {wave ? (
             <Peaks peaks={wave.peaks} played={Math.ceil(progress * wave.peaks.length)} />
           ) : loading ? (
-            '正在读取并解码…'
+            t('正在读取并解码…', 'Reading and decoding…')
           ) : (
-            '试听时显示波形'
+            t('试听时显示波形', 'Play to see the waveform')
           )}
         </div>
         <div className="playhead" data-ui="head" hidden={!wave} style={{ left: progress * 100 + '%' }} />
@@ -106,7 +108,7 @@ function Waveform({ wave, position, region, loading, actions }: PlayerProps) {
           min="0"
           max={duration || 1}
           step="0.01"
-          aria-label="播放位置"
+          aria-label={t('播放位置', 'Playback position')}
           value={position}
           disabled={!wave}
           aria-valuetext={label + ' / ' + clock(duration)}
@@ -123,33 +125,37 @@ function Waveform({ wave, position, region, loading, actions }: PlayerProps) {
 
 type TransportProps = Pick<PlayerProps, 'favorite' | 'loading' | 'playing' | 'mode' | 'actions'>;
 const Transport = memo(function Transport({ favorite, loading, playing, mode, actions }: TransportProps) {
+  const lang = useLanguage();
   return (
     <div className="transport">
       <PlayerButton
         name="favorite"
-        label={favorite ? '取消收藏' : '收藏当前声音'}
+        label={favorite ? t('取消收藏', 'Remove from favorites') : t('收藏当前声音', 'Add to favorites')}
         aria-pressed={favorite}
         onClick={actions.toggleFavorite}
       >
         <Icon name="heart" size={19} filled={favorite} />
       </PlayerButton>
-      <PlayerButton name="previous" label="上一条" onClick={() => actions.skip(-1)}>
+      <PlayerButton name="previous" label={t('上一条', 'Previous track')} onClick={() => actions.skip(-1)}>
         <Icon name="previous" size={17} />
       </PlayerButton>
       <PlayerButton
         name="play"
-        label={loading ? '取消加载' : playing ? '暂停' : '播放'}
+        label={loading ? t('取消加载', 'Cancel loading') : playing ? t('暂停', 'Pause') : t('播放', 'Play')}
         data-state={loading ? 'loading' : playing ? 'playing' : 'ready'}
         onClick={actions.toggle}
       >
         <Icon name={loading ? 'stop' : playing ? 'pause' : 'play'} size={21} />
       </PlayerButton>
-      <PlayerButton name="next" label="下一条" onClick={() => actions.skip(1)}>
+      <PlayerButton name="next" label={t('下一条', 'Next track')} onClick={() => actions.skip(1)}>
         <Icon name="next" size={17} />
       </PlayerButton>
       <PlayerButton
         name="mode"
-        label={'播放模式 · ' + mode.name + '，点击切换'}
+        label={t(
+          '播放模式 · ' + mode[lang] + '，点击切换',
+          'Playback mode · ' + mode[lang] + '. Click to change.',
+        )}
         data-mode={mode.id}
         onClick={actions.changeMode}
       >
@@ -161,22 +167,23 @@ const Transport = memo(function Transport({ favorite, loading, playing, mode, ac
 
 type VolumeProps = Pick<PlayerProps, 'speed' | 'volume' | 'muted' | 'actions'>;
 const Volume = memo(function Volume({ speed, volume, muted, actions }: VolumeProps) {
+  useLanguage();
   const silent = muted || !volume;
   const percent = silent ? 0 : Math.round(volume * 100);
   return (
     <div className="player-controls">
-      <div data-ui="speed" role="group" aria-label="播放速度">
+      <div data-ui="speed" role="group" aria-label={t('播放速度', 'Playback speed')}>
         <Segments
           attribute="speed"
           options={speeds}
           value={String(speed)}
-          getTip={(rate) => rate + ' 倍速'}
+          getTip={(rate) => rate + t(' 倍速', '× speed')}
           onChange={(rate) => actions.changeSpeed(Number(rate))}
         />
       </div>
       <PlayerButton
         name="mute"
-        label={silent ? '恢复音量' : '静音'}
+        label={silent ? t('恢复音量', 'Unmute') : t('静音', 'Mute')}
         aria-pressed={silent}
         onClick={actions.toggleMute}
       >
@@ -188,8 +195,9 @@ const Volume = memo(function Volume({ speed, volume, muted, actions }: VolumePro
         className="vol-slider"
         min="0"
         max="100"
-        aria-label="音量"
-        data-tip={'音量 ' + percent + '%'}
+        aria-label={t('音量', 'Volume')}
+        aria-valuetext={percent + '%'}
+        data-tip={t('音量 ', 'Volume ') + percent + '%'}
         value={percent}
         onChange={(event) => actions.setVolume(event.currentTarget.valueAsNumber / 100)}
         onPointerUp={actions.saveVolume}
@@ -201,7 +209,10 @@ const Volume = memo(function Volume({ speed, volume, muted, actions }: VolumePro
 });
 
 export function PlayerPanel(props: PlayerProps) {
-  const { title, type, favorite, loading, playing, mode, speed, volume, muted, region, actions } = props;
+  const { track, favorite, loading, playing, mode, speed, volume, muted, region, actions } = props;
+  const lang = useLanguage();
+  const title = useMemo(() => trackName(track) || 'ID ' + track.id, [track, lang]);
+  const { type } = track;
   return (
     <div className="web-player">
       <div className="player-title">
@@ -209,9 +220,13 @@ export function PlayerPanel(props: PlayerProps) {
           {title}
         </b>
         <span className={'badge b-' + type} data-ui="type">
-          {type === 'other' ? '媒体' : type}
+          {type === 'other' ? t('媒体', 'Media') : type}
         </span>
-        <PlayerButton name="locate" label="定位当前声音" onClick={actions.locate}>
+        <PlayerButton
+          name="locate"
+          label={t('定位当前声音', 'Show current track in list')}
+          onClick={actions.locate}
+        >
           <Icon name="locate" size={17} />
         </PlayerButton>
       </div>
@@ -219,26 +234,35 @@ export function PlayerPanel(props: PlayerProps) {
       <Transport {...{ favorite, loading, playing, mode, actions }} />
       <Volume {...{ speed, volume, muted, actions }} />
       <div className="ab-controls" data-ui="regionControls" hidden={!props.showRegion}>
-        <span data-ui="rangeLabel">{region?.end == null ? '区间循环' : '循环中'}</span>
+        <span data-ui="rangeLabel">
+          {region?.end == null ? t('区间循环', 'A–B loop') : t('循环中', 'Looping')}
+        </span>
         <button
           type="button"
           data-ui="pointA"
-          data-tip="以当前播放位置设定区间起点"
+          data-tip={t('以当前播放位置设定区间起点', 'Set the start of the loop here')}
+          aria-label={t('设起点 A', 'Set A as the start') + (region ? ' · ' + clock(region.start) : '')}
           disabled={!props.wave}
           onClick={actions.setStart}
         >
-          {region ? 'A ' + clock(region.start) : '设起点 A'}
+          {region ? 'A ' + clock(region.start) : t('设起点 A', 'Set A')}
         </button>
         <button
           type="button"
           data-ui="pointB"
-          data-tip="以当前位置设定终点并循环试听"
+          data-tip={t('以当前位置设定终点并循环试听', 'Set the end here and repeat the loop')}
+          aria-label={t('设终点 B', 'Set B as the end') + (region?.end != null ? ' · ' + clock(region.end) : '')}
           disabled={!region}
           onClick={actions.setEnd}
         >
-          {region?.end == null ? '设终点 B' : 'B ' + clock(region.end)}
+          {region?.end == null ? t('设终点 B', 'Set B') : 'B ' + clock(region.end)}
         </button>
-        <PlayerButton name="clear" label="清除区间" disabled={!region} onClick={actions.clearRegion}>
+        <PlayerButton
+          name="clear"
+          label={t('清除区间', 'Clear loop')}
+          disabled={!region}
+          onClick={actions.clearRegion}
+        >
           <Icon name="close" size={16} />
         </PlayerButton>
       </div>

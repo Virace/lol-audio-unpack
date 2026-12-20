@@ -4,8 +4,9 @@ from collections import defaultdict
 
 from league_tools import BIN
 
+from ..messages import error
 from .events import EventIndex
-from .resources import find_media
+from .resources import find_media, record_issue
 
 
 def skin_path(alias, number):
@@ -35,14 +36,14 @@ def inspect_skins(client, alias, skins, numbers, result):
     """先读完整声明，再限定本次需要打开的容器。相同声明只留一份图输入。"""
     selected = set(numbers)
     if missing := selected.difference(skins):
-        raise ValueError(f"名单中没有皮肤 {sorted(missing)}")
+        raise error("skin_unavailable", skins=sorted(missing))
     references = defaultdict(list)
     groups = {}
     bins = {}
     for number, skin in skins.items():
         origin, units = read_units(client, skin_path(alias, number))
         if not units:
-            raise ValueError(f"皮肤 {skin.id} 没有可核实的音频声明")
+            raise error("skin_audio_missing", skin_id=skin.id)
         for unit in units:
             for path in unit.bank_path:
                 references[path.lower()].append(
@@ -68,7 +69,7 @@ def describe_owners(client, references, paths, result):
         try:
             entries = client.entries(path)
         except FileNotFoundError as exc:
-            result.setdefault("ownership_issues", []).append(str(exc))
+            record_issue(result, exc, "ownership_issues")
             result["status"] = "partial"
             continue
         for entry in entries:
@@ -92,7 +93,9 @@ def grouped_media(options, client, result, groups):
             u for u in units if not options.category or u.category == options.category
         ]
         if not filtered:
-            raise ValueError(f"皮肤 {numbers} 未声明分类 {options.category}")
+            raise error(
+                "skin_category_missing", skins=numbers, category=options.category
+            )
         for unit in filtered:
             for path in unit.bank_path:
                 paths[path].update(numbers)
@@ -112,7 +115,7 @@ def grouped_media(options, client, result, groups):
         ),
     )
     if not locations:
-        raise ValueError("声明范围内未找到媒体")
+        raise error("declared_media_missing")
     for clips in locations.values():
         for clip in clips:
             clip.location["skins"] = sorted(paths[clip.location["path"]])

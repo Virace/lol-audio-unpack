@@ -14,7 +14,8 @@ from run import ROOT, Build, fresh_folder
 
 MEDIA = 1578307795
 EVENT = "Play_vo_Yasuo_YasuoR_cast3D"
-REFERENCE_WAV = "a209010ba2259e6a6ef76d51b5b735a82d9bd5213e4dc1a82b00f029e46f68cb"
+# 独立的 wem-reference 按 wwise-vorbis-v1 生成，包含文件头。
+REFERENCE_WAV = "a9a61d0a4a2aaf828169ed69e0f592445313cf78845071a7b53f694741159bdd"
 
 
 def timed(function, *args, **kwargs):

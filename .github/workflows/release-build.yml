@@ -94,13 +94,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Virace/league-tools
-          ref: d304aac69a85d3e42c17306d71806e6e3e55dcd8
+          ref: f244740b25f217fd1d7168c5282108d3e831eb85 # v2.3.0
           path: league-tools
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Virace/pyvgmstream
-          ref: 1cc350c7790d5df51b45055f411d30df2938a0a7
+          ref: 82ce5c5373abd470cab2efe0457533b17a80c9f2 # v0.2.0
           submodules: recursive
           path: pyvgmstream
           persist-credentials: false
@@ -125,18 +125,13 @@ jobs:
           Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
           uv sync --locked --group package
 
-      - name: 准备 Linux 解码库
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libvorbis-dev pkg-config
-          LDFLAGS="-Wl,--no-as-needed -lvorbisfile -lvorbis -logg -Wl,--as-needed" uv sync --locked --group package
+      - name: 从同级源码构建依赖
+        if: runner.os != 'Windows'
+        run: uv sync --locked --group package
 
-      - name: 准备 macOS 解码库
+      - name: 检查 macOS 目录选择脚本
         if: runner.os == 'macOS'
         run: |
-          brew install pkgconf libvorbis
-          uv sync --locked --group package
           uv run --no-sync python -B -c 'from lol_audio_unpack.web.picker import _MAC_PICK; print(_MAC_PICK)' > "$RUNNER_TEMP/picker.applescript"
           osacompile -o "$RUNNER_TEMP/picker.scpt" "$RUNNER_TEMP/picker.applescript"
 
@@ -162,11 +157,12 @@ jobs:
             bundle="$RUNNER_TEMP/$(basename "$archive" .tar.gz)"
             native=("$bundle"/lib/pyvgmstream/_native*.so)
             [[ -f "${native[0]}" ]] || { echo "::error::$archive 缺少解码器"; exit 1; }
-            # 只查实际加载的库，忽略动态库自身的安装名 LC_ID_DYLIB。
-            otool -l "${native[@]}" "$bundle"/lib/libvorbis*.dylib |
+            # 0.2.0 静态链接 Vorbis 和 Ogg，便携包应能脱离 Homebrew 运行。
+            otool -l "${native[@]}" |
               awk '$1 == "cmd" { load = ($2 == "LC_LOAD_DYLIB") } load && $1 == "name" { print $2 }' |
               while read -r dep; do
                 case "$dep" in
+                  */libvorbis*.dylib|*/libogg*.dylib) echo "::error::$archive 仍动态链接 $dep"; exit 1 ;;
                   /usr/lib/*|/System/Library/*) continue ;;
                   @executable_path/*) [[ -f "$bundle/${dep#@executable_path/}" ]] && continue ;;
                 esac

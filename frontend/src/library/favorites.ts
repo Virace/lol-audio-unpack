@@ -1,4 +1,5 @@
 import { errorText, ServiceDisconnected, onReconnect } from '../shared/http';
+import { formatNumber, t } from '../shared/i18n';
 import { api, toast } from '../shared/common';
 import { mode } from '../shared/navigation';
 import type { SoundHighlight } from '../shared/interaction';
@@ -15,6 +16,7 @@ import {
   type Directory,
   type Entry,
   type Filters,
+  type LibraryWarnings,
   type Page,
 } from './library-query';
 import type { Row, SelectionItem, Track } from '../shared/track-types';
@@ -35,8 +37,9 @@ let page = 0,
   pages = 0,
   total = 0;
 let loading = false,
-  failed = false,
-  message = '';
+  failed = false;
+let warnings: LibraryWarnings = { warnings: [] };
+let loadError: unknown;
 let request: AbortController | undefined, selectionRequest: AbortController | undefined;
 let searchDelay: number | undefined, refreshDelay: number | undefined;
 let current: string | undefined,
@@ -99,7 +102,6 @@ function emptyState(): Table['empty'] {
 function render() {
   if (!visible() || !actions) return;
   const { starred, section, order, group, version, locale, recent } = filters;
-  const count = starred ? favoriteRows.length + ' 条收藏' : total.toLocaleString() + ' 条';
   // 跨页全选可能包含整库。只处理当前页，旧收藏重复指向同一位置时按导出位置计数。
   const selected = new Set<string>(),
     marked = new Set<string>();
@@ -147,9 +149,10 @@ function render() {
       selecting: !!selectionRequest,
       page,
       pages,
-      message,
+      loadError,
+      warnings,
       empty: emptyState(),
-      count: loading ? '正在读取…' : failed ? (message ? '读取失败' : '') : count,
+      total: starred ? favoriteRows.length : total,
     },
     sourceKey,
   );
@@ -183,7 +186,16 @@ export function setFavorites(items: Track[]) {
 export async function archiveFavorites() {
   const { failed, saved } = await favorites.archiveLegacy();
   if (saved) refreshLibrary();
-  if (failed) toast(failed + ' 条旧收藏未能入库，已保留原记录。请检查客户端和存储位置。');
+  if (failed)
+    toast(
+      t(
+        formatNumber(failed) + ' 条旧收藏未能入库，已保留原记录。请检查客户端和存储位置。',
+        'Could not save ' +
+          formatNumber(failed) +
+          (failed === 1 ? ' older favorite' : ' older favorites') +
+          ' to the library. The original records are intact. Check your client and storage location.',
+      ),
+    );
 }
 
 export function isFavorite(track: Track) {
@@ -206,7 +218,7 @@ export function toggleFavorite(track: Track) {
         return !original;
       },
       (error) => {
-        toast(errorText(error, '收藏更新失败：'));
+        toast(errorText(error, t('收藏更新失败 · ', 'Could not update favorites · ')));
         return isFavorite(track);
       },
     )
@@ -346,7 +358,8 @@ async function loadPage(scroll: boolean) {
   const { starred } = filters;
   const query = starred ? directoryQuery(filters) : pageQuery(filters);
   const scope = JSON.stringify(directoryQuery(filters));
-  message = '';
+  loadError = undefined;
+  warnings = { warnings: [] };
   if (starred) {
     if (scope !== directoryScope) {
       directoryScope = '';
@@ -363,7 +376,7 @@ async function loadPage(scroll: boolean) {
     if (signal.aborted) return false;
     directory = { versions: result.versions, targets: result.targets };
     directoryScope = scope;
-    message = result.warnings.join(' · ');
+    warnings = { warnings: result.warnings, warning_details: result.warning_details };
     if (starred) showFavorites();
     else {
       page = result.page;
@@ -378,7 +391,7 @@ async function loadPage(scroll: boolean) {
   } catch (error) {
     if (signal.aborted) return false;
     if (error instanceof ServiceDisconnected) onReconnect(signal, () => refreshLibrary(scroll));
-    message = errorText(error);
+    loadError = error;
     if (!starred) {
       loading = false;
       failed = true;

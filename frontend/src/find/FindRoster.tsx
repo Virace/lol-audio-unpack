@@ -1,4 +1,7 @@
 import { Icon } from '../shared/Icon';
+import { t, useLanguage, type Language } from '../shared/i18n';
+import { entryName } from '../shared/track-labels';
+import { label } from '../shared/labels';
 import { useEffect, useMemo, useLayoutEffect, useRef, useState, memo } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Portrait } from '../shared/Portrait';
@@ -9,7 +12,12 @@ import { overlayScroll, revealChange } from '../shared/interaction';
 import { showLocationSearch } from './Locate';
 import type { TrackScope } from '../shared/track-types';
 
-const sections = { champion: '英雄', classic: '经典', map: '地图', item: '装备' };
+const sections = {
+  champion: ['英雄', 'Champions'],
+  classic: ['经典', 'Classic'],
+  map: ['地图', 'Maps'],
+  item: ['装备', 'Items'],
+} as const;
 type Section = keyof typeof sections;
 export type CatalogEntry = {
   id: string;
@@ -30,8 +38,14 @@ export function section(entry: CatalogEntry) {
   return entry.special ? 'classic' : entry.group;
 }
 export function entrySubtitle(entry: CatalogEntry) {
-  if (entry.group === 'map') return ['Map ' + entry.number, entry.title].filter(Boolean).join(' · ');
-  if (entry.group === 'item') return entry.title;
+  if (entry.group === 'map') {
+    const map = label('map_number') + ' ' + entry.number;
+    return [map !== entryName(entry) && map, entry.title].filter(Boolean).join(' · ');
+  }
+  if (entry.group === 'item') {
+    if (entry.id === 'items') return t('含未识别的事件', 'Includes unmatched events');
+    return entry.hint ? t('编号线索 · ID ', 'ID hint · ') + entry.number : entry.title;
+  }
   return entry.name === entry.id ? '' : entry.id;
 }
 
@@ -135,7 +149,7 @@ function Alphabet({ box, keys }: { box: React.RefObject<HTMLDivElement | null>; 
     <nav
       className={'az-rail' + (near ? ' near' : '')}
       id="alphabet"
-      aria-label="按首字母定位"
+      aria-label={t('按首字母定位', 'Jump to a letter')}
       ref={rail}
       hidden={keys.length < 2}
     >
@@ -174,6 +188,7 @@ const RosterItem = memo(function RosterItem({
 }: {
   entry: CatalogEntry;
   active: boolean;
+  lang: Language;
   onChoose: Props['onChoose'];
 }) {
   return (
@@ -185,12 +200,16 @@ const RosterItem = memo(function RosterItem({
       <span className="roster-main">
         <Portrait entry={entry} />
         <span className="entry-name">
-          {entry.name}
+          {entryName(entry)}
           <small>{entrySubtitle(entry)}</small>
         </span>
       </span>
       <span className="muted">
-        {entry.group === 'champion' ? entry.title : entry.positions ? entry.positions + ' 条' : ''}
+        {entry.group === 'champion'
+          ? entry.title
+          : entry.positions
+            ? entry.positions + t(' 条', entry.positions === 1 ? ' sound' : ' sounds')
+            : ''}
       </span>
     </button>
   );
@@ -210,6 +229,7 @@ function Roster({
   onHints,
   entryScope,
 }: Props) {
+  const lang = useLanguage();
   const category = section(entry);
   const q = query.toLowerCase().trim();
   const items = category === 'item';
@@ -240,10 +260,15 @@ function Roster({
   const categories = Object.entries(sections).flatMap(([key, label]): [string, string][] => {
     const count = entries.filter((item) => section(item) === key).length;
     if (!count) return [];
-    return [[key, label + (key === 'item' ? (equipment ? ' ' + equipment.items.length : '') : ' ' + count)]];
+    return [
+      [
+        key,
+        t(label[0], label[1]) + (key === 'item' ? (equipment ? ' ' + equipment.items.length : '') : ' ' + count),
+      ],
+    ];
   });
   const item = (e: CatalogEntry) => (
-    <RosterItem key={e.id} entry={e} active={e.id === entry.id} onChoose={onChoose} />
+    <RosterItem key={e.id} entry={e} lang={lang} active={e.id === entry.id} onChoose={onChoose} />
   );
   const results = groups.size ? (
     [...groups].map(([key, members]) => (
@@ -257,7 +282,7 @@ function Roster({
   ) : pool.length ? (
     pool.map(item)
   ) : (
-    <p className="empty">当前分类没有匹配对象</p>
+    <p className="empty">{t('当前分类没有匹配对象', 'No matches in this category.')}</p>
   );
   const locate = () =>
     showLocationSearch(
@@ -283,8 +308,12 @@ function Roster({
           className="input"
           id="roster-search"
           type="search"
-          aria-label="搜索目录"
-          placeholder={items ? '搜装备名称、英文名或装备 ID' : '搜名称、外号、拼音或媒体 ID'}
+          aria-label={t('搜索目录', 'Search the roster')}
+          placeholder={
+            items
+              ? t('搜装备名称、英文名或装备 ID', 'Item name or ID')
+              : t('搜名称、外号、拼音或媒体 ID', 'Name, alias, pinyin or media ID')
+          }
           value={query}
           onChange={(event) => onQuery(event.target.value)}
           onKeyDown={(e) => {
@@ -292,12 +321,13 @@ function Roster({
           }}
         />
         <button className="id-hit" id="locate" hidden={!canLocate} onClick={locate}>
-          在此来源查找 ID {q} <Icon name="forward" size={14} />
+          {t('在此来源查找 ID ', 'Find ID ')}
+          {q} <Icon name="forward" size={14} />
         </button>
         <div ref={strip} id="recent" className="recent-strip" hidden={!showRecent}>
           {showRecent && (
             <>
-              <span className="muted">最近</span>
+              <span className="muted">{t('最近', 'Recent')}</span>
               {recent.map((e) => (
                 <button
                   key={e.id}
@@ -305,7 +335,7 @@ function Roster({
                   data-entry={e.id}
                   onClick={() => onChoose(e, true)}
                 >
-                  <Portrait entry={e} size={16} /> {e.name}
+                  <Portrait entry={e} size={16} /> {entryName(e)}
                 </button>
               ))}
             </>
@@ -321,8 +351,8 @@ function Roster({
                 <div className="seg" hidden={!equipment.hints.length}>
                   <Segments
                     options={[
-                      ['known', '已匹配 ' + equipment.items.length],
-                      ['hint', '编号线索 ' + equipment.hints.length],
+                      ['known', t('已匹配 ', 'Matched ') + equipment.items.length],
+                      ['hint', t('编号线索 ', 'ID hints ') + equipment.hints.length],
                     ]}
                     value={showHints ? 'hint' : 'known'}
                     attribute="items"
@@ -331,8 +361,14 @@ function Roster({
                 </div>
                 <div>
                   {showHints
-                    ? '事件名以装备编号开头，可能沿用旧版名称。请核对原始事件。'
-                    : '按编号或完整名称匹配 ' + equipment.matched + ' / ' + equipment.total + ' 条有媒体的事件'}
+                    ? t(
+                        '事件名以装备编号开头，可能沿用旧版名称。请核对原始事件。',
+                        'Event names start with an item ID and may refer to an older version. Check the original names.',
+                      )
+                    : t(
+                        `按编号或完整名称匹配 ${equipment.matched} / ${equipment.total} 条有媒体的事件`,
+                        `Matched ${equipment.matched} of ${equipment.total} events with audio by ID or full name.`,
+                      )}
                 </div>
               </div>
               <div>{results}</div>

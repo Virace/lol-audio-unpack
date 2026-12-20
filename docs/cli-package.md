@@ -9,6 +9,8 @@
 
 下文以 Windows PowerShell 和国服 16.24 简体中文客户端为例，一步步查到亚索的大招台词并导出音频。
 
+命令帮助和错误说明默认跟随系统。要固定成简体中文，在当前 PowerShell 窗口执行 `$env:LAU_CLI_LANG = 'zh'`。改成 `'en'` 使用英文，`'auto'` 恢复自动选择。这个设置也影响 `lau` 自动生成的导出名称。`--locale zh_CN` 单独选择游戏的中文音频包。
+
 ## 先查事件
 
 把 `$client` 改成包含 `Game` 子目录的英雄联盟客户端根目录（也可直接传 `Game` 目录或 macOS 的 `League of Legends.app`）。下面的命令只读取本地英雄名单和事件声明，不会写出任何文件：
@@ -23,7 +25,7 @@ $hero = @($client, '亚索', '--locale', 'zh_CN')
 # 查看该英雄的皮肤与炫彩序号（默认查询 0 号原皮）
 .\lau.exe @hero --skins
 
-# 按技能词或槽位（如“大招”“R”或本地技能名）搜索相关事件
+# 两种提示语言都可用 大招、R、ult、ultimate 或本地技能名
 $hits = .\lau.exe @hero --search 大招 | ConvertFrom-Json
 $hits.search
 $hits.events | Format-Table name, category

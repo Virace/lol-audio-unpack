@@ -15,7 +15,7 @@ from pathlib import Path
 from lol_audio_unpack.app import Request, run
 
 client = Path(r"C:\Riot Games\League of Legends")
-hero = Request(client=client, champion="Yasuo", locale="en_US")
+hero = Request(client=client, champion="Yasuo", locale="en_US", language="en")
 
 hits = run(replace(hero, search="R"))
 if hits["status"] != "ok":
@@ -53,7 +53,7 @@ if probe["status"] != "ok":
 print(probe["pcm"])
 ~~~
 
-`hero` and `voice` act as immutable templates for `dataclasses.replace`. Each `run(...)` call independently validates sources and closes all WAD/container handles before returning, with independent per-call timing metrics.
+Media IDs may vary by patch or audio pack. Use the candidates returned for your client. Each `run(...)` call validates its source and closes the handles it opened. You can reuse `hero` and `voice` with `dataclasses.replace`.
 
 ## Common `Request` Fields
 
@@ -61,7 +61,8 @@ print(probe["pcm"])
 
 | Goal | Fields & Examples |
 | --- | --- |
-| Specify source | `client=Path(...)` (required). When `offline=True`, `client` points to an archived library, version, or target directory |
+| Specify source | `client=Path(...)` (required). When `offline=True`, point `client` to an archived library, version, or target directory. The archive determines the audio language. Omit `locale`, or set `locale=None` when adapting a live request. |
+| Set languages | `language="en"` selects English messages. `naming_language="en"` selects English automatic names. Each accepts `"en"` and `"zh"`, independently defaults to `"zh"`, and ignores browser, host and `LAU_CLI_LANG` settings |
 | Select single object | `champion="Yasuo", skin_ids=[0], locale="en_US"` or `map=11` |
 | Query roster or skins | `champions=""` (list all), `champions="Yasuo"` (filter roster), or `champion="Yasuo", skins=True` |
 | Query events or media | Choose one: `search="R"`, `events="YasuoR"`, `event="<exact_name>"`, or `media=True` (`events=""` lists all event names; `None` leaves the mode unset) |
@@ -75,6 +76,8 @@ print(probe["pcm"])
 
 Validation rules match the [CLI Reference](cli_api.md). Always construct requests using `skin_ids`, `select_ids`, and `target` — do not pass derived response fields (`skin`, `select`, or the echoed `result["request"]` dict) directly back into `Request(...)`.
 
+For example, `run(replace(hero, search="大招"))` searches the same English audio pack and uses English messages. For descriptive English file names in organized folders, pass `organized=True, descriptive=True, naming_language="en"` on an export request. The local text pack is reported as `metadata_locale`, which can be `default`.
+
 ## Return Value and Error Handling
 
 ~~~text
@@ -82,6 +85,8 @@ run(request, on_progress=None, *, wav_buffer=None, on_pcm=None)
 ~~~
 
 [`run`](../../../lol_audio_unpack/app/run.py) executes synchronously and returns a `dict`. Check `result["status"]` first. Because response dicts may contain `Path` instances, pass `default=str` when serializing with `json.dumps(result, ensure_ascii=False, default=str)`.
+
+Validation errors raised by the application carry `exc.error_code` and `exc.error_params`. During execution the same fields appear alongside the readable `error` string in the result or individual failures. A missing audio choice returns `audio_locale_required` and `choice="locale"`. An unavailable requested pack returns `audio_locale_unavailable`. See [error parameters](cli_api.md#reading-results-and-exit-codes). For ability queries, check `search.status` too. `unknown` means the input was unrecognized. `no_match` means the ability was recognized but had no matching event.
 
 | Condition | How Callers Should Handle It |
 | --- | --- |

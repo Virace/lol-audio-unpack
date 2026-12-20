@@ -1,4 +1,19 @@
 import { settings, persist } from '../settings/preferences';
+import { t } from '../shared/i18n';
+
+// 弹窗可保留上次切换失败的原因，换语言时不必再请求设备权限。
+class OutputError extends Error {
+  constructor(private readonly describe: () => string) {
+    super();
+  }
+  override get message() {
+    return this.describe();
+  }
+}
+
+export function defaultOutputOnly() {
+  return t('当前浏览器只支持系统默认输出', 'This browser can only use the system default output.');
+}
 
 let player: HTMLAudioElement | null = null;
 let switching = Promise.resolve();
@@ -6,11 +21,16 @@ let switching = Promise.resolve();
 // 浏览器按源分配输出设备标识。切换失败时不在其他设备上开始播放。
 async function route(audio: HTMLAudioElement, id: string) {
   if ((audio.sinkId || '') === id) return;
-  if (!audio.setSinkId) throw new Error('当前浏览器只支持系统默认输出');
+  if (!audio.setSinkId) throw new OutputError(defaultOutputOnly);
   try {
     await audio.setSinkId(id);
   } catch {
-    throw new Error('无法切换到所选输出，请在设置中检查授权或重新选择设备');
+    throw new OutputError(() =>
+      t(
+        '无法切换到所选输出，请在设置中检查授权或重新选择设备',
+        'Could not switch audio outputs. Check browser permissions or choose another device in Settings.',
+      ),
+    );
   }
 }
 

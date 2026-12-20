@@ -9,6 +9,7 @@
 #batch-finished { color: var(--text-2); font-size: 12px; background: var(--surface); border-radius: 6px; padding: 9px 12px; }
 #batch-finished button { margin-left: 8px; color: var(--primary); }
 .live-task .run-main, .run-now { display: flex; align-items: center; gap: 7px; }
+.live-task .run-main { flex-wrap: wrap; }
 .run-main strong { color: var(--primary); }
 .run-count { margin-right: auto; white-space: nowrap; }
 .run-main [data-stop] { position: relative; z-index: 1; padding: 2px 5px; height: auto; color: var(--text-2); }
@@ -21,7 +22,8 @@
 .run-details { position: absolute; inset: 0; background: transparent; border: 0; border-radius: inherit; cursor: pointer; }
 .run-details:hover { box-shadow: inset 0 0 0 1px var(--primary); }
 dialog.confirm-action { width: min(396px, 94vw); }
-.confirm-action .modal-body { line-height: 1.7; font-size: 13px; }
+.confirm-action .modal-body { line-height: 1.7; font-size: 13px; overflow-wrap: anywhere; }
+.confirm-action .modal-ft { flex-wrap: wrap; }
 .copy-hint { color: var(--warn); font-size: 12px; line-height: 1.6; }
 /* 浮层脱离三栏，缩小时只留任务名、总进度和进度条。 */
 #global-task {

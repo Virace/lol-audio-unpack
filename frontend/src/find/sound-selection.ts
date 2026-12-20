@@ -1,4 +1,6 @@
 import { versionLabel } from '../settings/preferences';
+import { label } from '../shared/labels';
+import { sourceLabel } from '../shared/track-labels';
 import type { Track, Group, Row } from '../shared/track-types';
 
 type Candidate = Pick<Row, 't' | 'e'>;
@@ -50,9 +52,10 @@ export function selectionGroups(chosen: Chosen) {
     const key = JSON.stringify([t.scope, t.version, t.owner, t.mode, t.lobby ? '' : t.source]);
     let group = groups.get(key);
     if (!group) {
-      const detail = [versions.size > 1 && t.version && versionLabel(t.version), t.mode, file]
-        .filter(Boolean)
-        .join(' · ');
+      const detail = () =>
+        [versions.size > 1 && t.version && sourceLabel(versionLabel(t.version)), t.mode && label(t.mode), file]
+          .filter(Boolean)
+          .join(' · ');
       group = { heading: t.owner, detail, list: [] };
       groups.set(key, group);
     }

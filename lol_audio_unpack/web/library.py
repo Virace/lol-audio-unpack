@@ -8,9 +8,14 @@ from itertools import batched, chain, islice
 from pathlib import Path
 
 from ..app import automatic
+from ..app.layout import media_kind
 from ..app.library import versions
 from ..app.paths import layout
+from ..lookup.labels import label_id
+from ..messages import error
 from .library_index import BATCH_SIZE, INDEX_ERRORS, MEDIA_TYPES, Edition
+from .library_search import Search, parse_search
+from .warnings import warning, warning_fields
 
 PAGE = 100
 
@@ -37,12 +42,18 @@ def usage():
                 ):
                     key = bytes.fromhex(digest) + bytes([bool(lobby)])
                     if len(key) != 33 or not isinstance(size, int) or size <= 0:
-                        raise ValueError("原件摘要或大小无效")
+                        raise error("library_original_invalid")
                     if lengths.setdefault(key, size) != size:
-                        raise ValueError("相同摘要登记的原件大小不一致")
+                        raise error("library_original_size_conflict")
         except INDEX_ERRORS as exc:
-            warnings.append(f"{folder.name} 未能完整统计，{exc}")
-    return {"bytes": sum(lengths.values()), "count": len(lengths), "warnings": warnings}
+            warnings.append(
+                warning("library_usage_incomplete", exc, edition=folder.name)
+            )
+    return {
+        "bytes": sum(lengths.values()),
+        "count": len(lengths),
+        **warning_fields(warnings),
+    }
 
 
 def unpack_selection(groups):
@@ -54,13 +65,13 @@ def unpack_selection(groups):
             or not scope.get("library")
             or not isinstance(source, str)
         ):
-            raise ValueError("请选择媒体库中有效的来源")
+            raise error("library_source_invalid")
         stamp = stamps[0] if stamps else scope["library"]
         if len(stamps) > 1 or not isinstance(stamp, str) or not stamp:
-            raise ValueError("请选择媒体库中有效的查询凭据")
+            raise error("library_stamp_invalid")
         for number, index in numbers:
             if type(index) is not int or not 0 <= index < len(events):
-                raise ValueError("媒体库所选事件无效")
+                raise error("library_event_invalid")
             items.append(
                 {
                     "scope": scope,
@@ -78,7 +89,7 @@ class _Query:
     page: int
     version: str
     target: str
-    search: str
+    search: Search | None
     locale: str
     mode: str
     kind: str
@@ -106,16 +117,16 @@ class _Query:
             or not isinstance(skins, list)
             or any(type(n) is not int for n in skins)
         ):
-            raise ValueError("请提供有效的媒体库筛选范围和页码")
+            raise error("library_query_invalid")
         return cls(
             page=page,
             version=version,
             target=target,
-            search=search.strip().casefold(),
+            search=parse_search(search),
             locale=locale,
             mode=mode,
             kind=kind,
-            tag=tag,
+            tag=label_id(tag),
             skins=tuple(skins),
             grouped=data.get("group_modes") is True,
             recent=data.get("recent") is True,
@@ -129,7 +140,9 @@ def _open_editions(stack, warnings):
         try:
             edition = Edition(folder, stack)
         except INDEX_ERRORS as exc:
-            warnings.append(f"{folder.name} 无法打开，{exc}")
+            warnings.append(
+                warning("library_edition_open_failed", exc, edition=folder.name)
+            )
             continue
         editions.append(edition)
         # 同一英雄跨语言共享检索词，展示和取用仍按各自入库的原版记录。
@@ -233,7 +246,9 @@ def _linked_rows(rows, warnings):
             try:
                 links[edition] = edition.event_rows(ids)
             except INDEX_ERRORS as exc:
-                warnings.append(f"{edition.label} 未能读取事件，{exc}")
+                warnings.append(
+                    warning("library_event_read_failed", exc, edition=edition.id)
+                )
         for edition, record in batch:
             if edition in links:
                 yield edition, record, links[edition][record.rowid]
@@ -253,7 +268,7 @@ def _selection(groups, total, warnings):
                     "scope": edition.scope(name),
                     "sources": defaultdict(list),
                 }
-            events = edition.events(name, links)
+            events = edition.events(name, links, media_kind(record.item))
             source = record.item["source"]
             batches[name]["sources"][source].append(
                 [record.item["id"], events[0][0] if events else None]
@@ -261,7 +276,7 @@ def _selection(groups, total, warnings):
             selected += 1
         result.extend(batches.values())
     if selected != total:
-        raise ValueError("读取结果不完整，请刷新媒体库后重选")
+        raise error("library_selection_incomplete")
     return result
 
 
@@ -303,11 +318,13 @@ def browse(data):
             try:
                 directory.add(edition, names)
             except INDEX_ERRORS as exc:
-                warnings.append(f"{edition.label} 无法查询，{exc}")
+                warnings.append(
+                    warning("library_query_failed", exc, edition=edition.id)
+                )
         total = sum(directory.counts.values())
         if data.get("selection") is True:
             selection = _selection(directory.groups, total, warnings)
-            return {"selection": selection, "total": total, "warnings": warnings}
+            return {"selection": selection, "total": total, **warning_fields(warnings)}
         pages = (total + PAGE - 1) // PAGE
         page = min(query.page, max(0, pages - 1))
         rows = _page_rows(directory.groups, query.recent, page * PAGE, stack, warnings)
@@ -316,7 +333,13 @@ def browse(data):
                 tracks.append(edition.track(record, links))
             except INDEX_ERRORS as exc:
                 warnings.append(
-                    f"{edition.label} 的 {record.name} 媒体 {record.item['id']} 无法读取，{exc}"
+                    warning(
+                        "library_media_read_failed",
+                        exc,
+                        edition=edition.id,
+                        target=record.name,
+                        media_id=record.item["id"],
+                    )
                 )
     return {
         "total": total,
@@ -326,5 +349,5 @@ def browse(data):
         "versions": directory.versions,
         "targets": directory.targets(data.get("directory")),
         "skins": directory.skins,
-        "warnings": warnings,
+        **warning_fields(warnings),
     }

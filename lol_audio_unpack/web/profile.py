@@ -8,6 +8,7 @@ from contextlib import closing, contextmanager
 from ..app import paths
 from ..app.layout import media_kind
 from ..formats import EXPORT_FORMATS, SAMPLE_FORMATS
+from ..messages import error
 from .browse import retain
 
 _FLAGS = {
@@ -29,6 +30,7 @@ _FLAGS = {
     "save_preview",
 }
 _OPTIONS = {
+    "ui_language": ("auto", "zh", "en"),
     "startup_source": ("game", "library", "last"),
     "last_source": ("game", "library"),
     "format": EXPORT_FORMATS,
@@ -51,6 +53,8 @@ _TRACK_TEXT = {
     "event",
     "group",
     "tag",
+    "detail",
+    "mode",
 }
 
 
@@ -130,7 +134,7 @@ def _valid_track(track):
 def _profile_file():
     file = paths.config_dir() / "profile.sqlite3"
     if file.is_symlink():
-        raise ValueError("工作台配置文件不能是链接")
+        raise error("profile_link")
     return file
 
 
@@ -162,9 +166,13 @@ def startup_settings(*names):
     return {}
 
 
-def startup_theme():
-    options = _appearance(startup_settings("theme", "color_mode"))
-    return "hextech" if options["theme"] == "hextech" else options["color_mode"]
+def startup_preferences() -> tuple[str, str]:
+    """首屏使用同一份偏好快照。只把校验过的枚举放入静态页面。"""
+    settings = startup_settings("theme", "color_mode", "ui_language")
+    options = _appearance(settings)
+    theme = "hextech" if options["theme"] == "hextech" else options["color_mode"]
+    language = settings.get("ui_language")
+    return theme, language if _valid_setting("ui_language", language) else "auto"
 
 
 @contextmanager
@@ -238,13 +246,13 @@ def archive(key):
 
 def update(data):
     if not isinstance(data, dict):
-        raise TypeError("工作台配置请求无效")
+        raise error("profile_request_invalid", TypeError)
     if data.keys() == {"settings"}:
         changes = data["settings"]
         if not isinstance(changes, dict) or not all(
             _valid_setting(k, v) for k, v in changes.items()
         ):
-            raise ValueError("工作台偏好无效")
+            raise error("preferences_invalid")
         with database() as db:
             db.executemany(
                 "INSERT OR REPLACE INTO settings(name, value) VALUES (?, ?)",
@@ -253,7 +261,7 @@ def update(data):
     elif data.keys() == {"favorite", "active"}:
         track = data["favorite"]
         if not _valid_track(track) or not isinstance(data["active"], bool):
-            raise ValueError("声音收藏无效")
+            raise error("favorite_invalid")
         if data["active"]:
             track = _keep(track)
         with database() as db:
@@ -266,5 +274,5 @@ def update(data):
                 db.execute("DELETE FROM favorites WHERE key = ?", (track["key"],))
         return {"ok": True, "favorite": track if data["active"] else None}
     else:
-        raise ValueError("请只提交一组偏好或一条声音收藏")
+        raise error("profile_update_conflict")
     return {"ok": True}

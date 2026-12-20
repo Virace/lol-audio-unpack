@@ -7,6 +7,7 @@ from pathlib import Path
 from time import perf_counter
 
 from ..lookup.resources import check_sources
+from ..messages import error, error_fields
 from . import diagnostics, file_jobs
 from .automatic import Originals
 from .collection import selected
@@ -16,23 +17,28 @@ from .library import directory, store
 from .products import PendingWave, checked_path
 from .report import batch_stats, delivery_status, ticker
 
-__all__ = ["export_files", "media_kind"]
+__all__ = ["export_files", "export_order", "media_kind"]
+
+
+def export_order(pair):
+    """预览和实际写入都按来源与容器内偏移排序，确保共用成品归到同一位置。"""
+    return pair[1].location["source"], pair[1].offset
 
 
 def _link(path, original, check):
     if original.is_symlink() or original.stat().st_dev != path.parent.stat().st_dev:
-        raise ValueError("硬链接需要和原件在同一卷，请关闭硬链接后导出")
+        raise error("hardlink_volume_mismatch")
     check()
     try:
         path.hardlink_to(original)
     except FileExistsError:
         if path.is_symlink() or not path.samefile(original):
-            raise FileExistsError(
-                f"已有文件不是该原件的硬链接，未覆盖 {path}"
+            raise error(
+                "hardlink_target_conflict", FileExistsError, path=str(path)
             ) from None
         return False
     except OSError as exc:
-        raise ValueError("无法创建硬链接，请关闭硬链接后导出") from exc
+        raise error("hardlink_creation_failed") from exc
     return True
 
 
@@ -224,7 +230,7 @@ def export_files(
     # 精确勾选一个同号位置时仍按完整目录命名，避免与同号的其他来源冲突。
     if pairs is None:
         pairs = selected(options, locations)
-    pairs.sort(key=lambda pair: (pair[1].location["source"], pair[1].offset))
+    pairs.sort(key=export_order)
     root = options.export
     if (
         not options.offline
@@ -268,7 +274,7 @@ def export_files(
                     client.check()
                     stats["unavailable"] += 1
                     result.setdefault("export_errors", []).append(
-                        dict(row, error=f"{type(exc).__name__}: {exc}")
+                        dict(row, **error_fields(exc))
                     )
                 else:
                     _record(stats, row, relative, actual, outcome, length)

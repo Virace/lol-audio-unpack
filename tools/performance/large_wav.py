@@ -5,9 +5,9 @@ from pathlib import Path
 
 from evidence import digest, payload
 
-# 16.24.8476386 的整库逐位置核实结果与未启用解码进程时的完整成品。
+# 16.24.8476386 的逐位置原件与 wem-reference 按 wwise-vorbis-v1 独立生成的成品。
 _ORIGINALS = "6e670a9033ce08e981c8d6cba229b0bbeeb11df11639acc4c448103194176e72"
-_OUTPUT = "90b9e396d96a3c194306e9eca252039f83856e5bff5385eb131a31d9bc77bbd8"
+_OUTPUT = "bb9966b8682f1ee35411a29482cce6ab2ca934496c78612652c0358ea5573b31"
 
 
 def inputs(folder):

@@ -1,4 +1,5 @@
-import { online, ServiceDisconnected, errorText } from '../shared/http';
+import { online, ServiceDisconnected, errorText, errorWithId } from '../shared/http';
+import { t } from '../shared/i18n';
 import { $, api, toast } from '../shared/common';
 import { mode } from '../shared/navigation';
 import { settings } from '../settings/preferences';
@@ -61,15 +62,20 @@ export function watchParameters(signal: AbortSignal) {
       const failure = results.find((item) => 'saveError' in item && item.saveError);
       if (save && results.some((item) => !('saveError' in item) || !item.saveError))
         window.dispatchEvent(new Event('library-changed'));
-      if (failure && 'error' in failure) toast('部分声音未能入库 · ' + failure.error);
+      if (failure && 'error' in failure)
+        toast(t('部分声音未能入库 · ', 'Some sounds could not be saved to the library · ') + errorWithId(failure));
       pending.forEach((t, i) => {
         if (!('error' in results[i]) || !t.info) setInfo(t, results[i]);
       });
     } catch (error) {
       if (signal.aborted || error instanceof ServiceDisconnected) return;
-      const message = errorText(error);
-      if (save) toast('自动保存失败 · ' + message);
-      for (const t of pending) if (!t.info) setInfo(t, { error: message });
+      if (save) toast(errorText(error, t('自动保存失败 · ', 'Auto-save failed · ')));
+      const failure = {
+        get error() {
+          return errorText(error);
+        },
+      };
+      for (const track of pending) if (!track.info) setInfo(track, failure);
     } finally {
       loading = false;
     }

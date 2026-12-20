@@ -4,6 +4,7 @@ from collections import Counter, defaultdict
 from contextlib import contextmanager
 
 from ..lookup.events import incomplete
+from ..messages import error, error_fields, localized
 from . import file_jobs
 from .report import has_incomplete_results
 
@@ -67,7 +68,7 @@ def compare_events(previous, current, result):
         if key[3]:
             row["skins"] = key[3]
         if state == "changed":
-            row.update(previous=old[0], current=new[0])
+            row.update(previous=localized(old[0]), current=localized(new[0]))
         differences.append(row)
     result["event_counts"] = dict(counts)
 
@@ -81,7 +82,7 @@ def _check_group(objects, group):
         try:
             objects.read(item)
         except (OSError, ValueError) as exc:
-            errors[item["id"], item["source"]] = str(exc)
+            errors[item["id"], item["source"]] = error_fields(exc)
     return errors
 
 
@@ -112,10 +113,10 @@ def compare(errors, previous, current, result):
     result["previous_versions"] = previous["versions"]
     compare_events(previous["events"], current["events"], result)
     result["previous_relation_issues"] = [
-        e for e in previous["events"] if incomplete(e)
+        localized(e) for e in previous["events"] if incomplete(e)
     ]
     result["previous_missing_media"] = [
-        e for e in previous["events"] if e.get("missing_media")
+        localized(e) for e in previous["events"] if e.get("missing_media")
     ]
     # 已知引用缺媒体时，该声明未核实；只有播放关系本身不完整才影响同皮肤的其他位置。
     issues = result["previous_relation_issues"] + result["relation_issues"]
@@ -124,11 +125,12 @@ def compare(errors, previous, current, result):
     for key in sorted(old.keys() | new.keys()):
         row = {"id": key[0], "source": key[1]}
         changes.append(row)
-        error = errors.get(key)
+        failure = errors.get(key)
         if "recovery_issue" in old.get(key, {}) or "recovery_issue" in new.get(key, {}):
-            error = "存在未能唯一恢复的媒体"
-        if error is not None:
-            row.update(content="unverified", error=error)
+            failure = error_fields(error("comparison_media_unrecoverable"))
+        if failure is not None:
+            # 旧库原件由后台线程核对，提示语言由本次请求决定。
+            row.update(content="unverified", **localized(failure))
             continue
         if key not in old:
             row["content"] = "new"

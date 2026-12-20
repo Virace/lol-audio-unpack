@@ -1,6 +1,7 @@
 import { failure, api, ServiceDisconnected } from './http';
 import { mode } from './navigation';
 import { problem } from './dialog';
+import { t } from './i18n';
 export { $, api } from './http';
 export { problem, toast } from './dialog';
 export { clearLibraryPortraits, setPortraitSource, portraitUrl } from './portraits';
@@ -22,7 +23,10 @@ async function pageError(event: ErrorEvent | PromiseRejectionEvent) {
   if (resize) lastResize = now;
   else lastReport = now;
   if (error?.requestId || error?.status === 0) return problem(error);
-  const message = '工作台页面发生错误，请刷新后核对任务状态';
+  const message = t(
+    '工作台页面发生错误，请刷新后核对任务状态',
+    'The workbench encountered an error. Refresh the page and check the task status.',
+  );
   try {
     const frames: string[] =
       String(error?.stack || '')

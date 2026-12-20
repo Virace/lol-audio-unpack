@@ -8,6 +8,7 @@ from pathlib import Path
 from league_tools import BNK
 from league_tools.core.window import EntryWindow
 
+from ..messages import error
 from .resources import Clip, identity
 
 
@@ -66,17 +67,17 @@ class Reads:
 
     def _read(self, region, offset, length):
         if offset < 0 or length < 0 or offset + length > region.length:
-            raise ValueError("媒体超出已核实的 WAD 条目")
+            raise error("wad_media_out_of_range")
         file = self.files.get(region.file)
         if file is None:
             file = self.stack.enter_context(region.file.open("rb", buffering=0))
             if identity(os.fstat(file.fileno())) != self.stamps.get(region.file):
-                raise ValueError("本地来源已变化，请刷新目录并重新选择声音")
+                raise error("source_changed")
             self.files[region.file] = file
         file.seek(region.start + offset)
         data = file.read(length)
         if len(data) != length:
-            raise EOFError("音频条目截断")
+            raise error("media_truncated", EOFError)
         return data
 
     def _load(self, region, number, offset, length):

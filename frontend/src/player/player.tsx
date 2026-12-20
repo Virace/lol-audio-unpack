@@ -1,5 +1,6 @@
 import { createRoot, type Root } from 'react-dom/client';
 import { settings, persist } from '../settings/preferences';
+import { t } from '../shared/i18n';
 import { PlayerPanel, modes, type PlayerActions } from './PlayerPanel';
 import { PreviewStream, type Region } from './preview-stream';
 import type { AudioInfo, Track } from '../shared/track-types';
@@ -95,8 +96,7 @@ function render() {
   const { stream, item, favorite } = current;
   panel.render(
     <PlayerPanel
-      title={item.title ?? ''}
-      type={item.type}
+      track={item}
       favorite={favorite}
       mode={mode}
       speed={settings.speed}
@@ -172,14 +172,16 @@ const controls: PlayerActions = {
   setStart() {
     if (!current?.stream.wave) return;
     const start = current.stream.audio.currentTime;
-    if (start >= current.stream.wave.duration) return current.onError('请先把播放位置移到起点');
+    if (start >= current.stream.wave.duration)
+      return current.onError(t('请先把播放位置移到起点', 'Seek to the start of the loop first.'));
     setRegion({ start });
   },
   setEnd() {
     if (!current?.stream.region) return;
     const { audio, region, loading } = current.stream;
     const end = audio.currentTime;
-    if (end <= region.start) return current.onError('请先移动到起点 A 之后再设置终点');
+    if (end <= region.start)
+      return current.onError(t('请先移动到起点 A 之后再设置终点', 'Move past point A before setting point B.'));
     // 本次区间循环临时接管播放模式，保留用户的长期偏好。
     mode = modes[0];
     setRegion({ start: region.start, end });

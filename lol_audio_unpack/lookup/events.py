@@ -5,7 +5,8 @@ from io import BytesIO
 
 from league_tools import BNK, NativeHIRC
 
-from .resources import EVENT_BANK, ChoiceRequired
+from ..messages import error, error_fields
+from .resources import EVENT_BANK, ChoiceRequired, record_issue
 
 # Wwise 145 中实测的静音、音量、滤波、效果和参数控制。只认明确的动作码。
 CONTROLS_145 = {
@@ -171,7 +172,7 @@ class EventIndex:
                     or sounds != ids
                     or len(ids) != len(audio.files)
                 ):
-                    raise ValueError(f"独立声明的事件库与媒体目录不能一一核实 {path}")
+                    raise error("event_bank_media_mismatch", path=path)
             self.verified[path] = self.split[path]
         return self.verified[path]
 
@@ -186,7 +187,7 @@ class EventIndex:
                 for other in others:
                     with other.open() as stream:
                         if data != stream.read():
-                            raise ValueError(f"同路径事件库内容不同 {path}")
+                            raise error("event_bank_conflict", path=path)
                 origin = {**origin, "identical": [o.origin for o in others]}
                 source = BytesIO(data)
             else:
@@ -195,14 +196,16 @@ class EventIndex:
                 try:
                     graph = NativeHIRC.from_stream(source, name=path)
                 except Exception as exc:  # 格式库有多种独立的解析异常。
-                    raise ValueError(f"事件库解析失败 {path} {exc}") from exc
+                    raise error("event_bank_invalid", path=path) from exc
             self.loaded[path] = origin, graph.banks[path]
         return self.loaded[path]
 
     def resolve(self, declaration):
         paths = event_paths(declaration.banks)
-        if len(paths) != 1:
-            raise ValueError(f"事件库缺失或歧义 {paths}")
+        if not paths:
+            raise error("event_bank_missing", event=declaration.name)
+        if len(paths) > 1:
+            raise error("event_bank_ambiguous", event=declaration.name, paths=paths)
         path = paths[0]
         origin, bank = self.load(path)
         if path in self.split:
@@ -285,10 +288,15 @@ class EventIndex:
     def lookup(self, units, name, result):
         matches = [d for d in declarations(units) if d.name == name]
         if not matches:
-            raise ValueError("BIN 未声明该原始事件")
+            raise error("event_not_declared", event=name)
         if len(matches) != 1:
             result["declarations"] = [d.describe() for d in matches]
-            raise ChoiceRequired("category", "事件声明歧义")
+            raise ChoiceRequired(
+                "category",
+                "event_category_required",
+                event=name,
+                available=list(dict.fromkeys(d.category for d in matches)),
+            )
         declaration = matches[0]
         result.update(category=declaration.category, event_hash=declaration.hash)
         origin, resolution, play, allowed = self.resolve(declaration)
@@ -297,16 +305,14 @@ class EventIndex:
         result["resolution"] = asdict(resolution)
         result.update(action_evidence(self.load(resolution.bank)[1], resolution, play))
         if result.get("unresolved_events"):
-            result.setdefault("unresolved", []).append(
-                "PlayEvent 未完整展开，请检查目标库及 league-tools 版本"
-            )
+            record_issue(result, error("play_event_unresolved", event=name))
         if play is not resolution:
             result["play_resolution"] = asdict(play)
         if not allowed:
-            raise ValueError(f"事件没有可交付的播放候选 {resolution.status}")
+            raise error("event_not_playable", event=name, status=resolution.status)
         if play.status != "complete":
-            result.setdefault("unresolved", []).append(
-                f"播放引用未完整解析 {play.status}"
+            record_issue(
+                result, error("playback_unresolved", event=name, status=play.status)
             )
         banks = dict.fromkeys(declaration.banks)
         for paths in allowed.values():
@@ -343,7 +349,8 @@ class EventIndex:
                     if absent:
                         row["missing_media"] = absent
             except (OSError, EOFError, ValueError) as exc:
-                yield dict(row, status="failed", error=str(exc)), {}
+                # 原始声明还会写入固定清单，不能因两次执行的界面语言不同而冲突。
+                yield dict(row, status="failed", **error_fields(exc, language="zh")), {}
                 continue
             row.update(action_evidence(self.load(resolution.bank)[1], resolution, play))
             if not row.get("control_only") and (

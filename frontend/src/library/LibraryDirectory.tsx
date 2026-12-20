@@ -1,7 +1,10 @@
 import { Icon } from '../shared/Icon';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { types } from '../find/catalog';
+import { formatNumber, t } from '../shared/i18n';
+import { label } from '../shared/labels';
+import { entryName, skinName, sourceLabel } from '../shared/track-labels';
+import { types } from '../shared/track-types';
 import { entryMatcher } from '../shared/hero-search';
 import { initials } from '../shared/initials';
 import { overlayScroll, revealChange } from '../shared/interaction';
@@ -24,7 +27,7 @@ export type Navigation = Directory & {
 };
 
 function letter(entry: Entry) {
-  if (entry.group === 'map') return '地图';
+  if (entry.group === 'map') return 'map';
   const name = entry.prime_alias || entry.id;
   const spellings: Record<string, string> = initials;
   return (spellings[name] || name)[0].toUpperCase();
@@ -35,7 +38,10 @@ function groupedTargets(targets: Target[], search: string) {
   const entries = targets
     .filter((t) => matches(t.entry))
     .sort(
-      (a, b) => letter(a.entry).localeCompare(letter(b.entry), 'en') || a.label.localeCompare(b.label, 'zh-CN'),
+      (a, b) =>
+        Number(a.entry.group === 'map') - Number(b.entry.group === 'map') ||
+        letter(a.entry).localeCompare(letter(b.entry), 'en') ||
+        a.label.localeCompare(b.label, 'zh-CN'),
     );
   const groups = new Map<string, Target[]>();
   for (const target of entries) {
@@ -46,12 +52,9 @@ function groupedTargets(targets: Target[], search: string) {
   return [...groups];
 }
 
-const modes: [string, string][] = [
-  ['', '全部'],
-  ['ordinary', '英雄'],
-  ['classic', '经典'],
-  ['map', '地图'],
-];
+function sectionName(key: string) {
+  return key === 'map' ? label('map') : key;
+}
 
 export function LibraryDirectory({ filters, targets, focus, favoriteCount, choose, storage }: Navigation) {
   const [search, setSearch] = useState('');
@@ -60,6 +63,12 @@ export function LibraryDirectory({ filters, targets, focus, favoriteCount, choos
   const groups = useMemo(() => groupedTargets(targets, search), [targets, search]);
   const count = targets.reduce((sum, t) => sum + t.count, 0);
   const current = filters.starred ? 'starred' : filters.section;
+  const modes = [
+    ['', label('ALL')],
+    ['ordinary', t('英雄', 'Champions')],
+    ['classic', label('classic')],
+    ['map', label('map')],
+  ] as const;
   useLayoutEffect(() => overlayScroll(roster.current!), []);
   useLayoutEffect(() => {
     if (focus) roster.current?.querySelector('.active')?.scrollIntoView({ block: 'nearest' });
@@ -102,12 +111,14 @@ export function LibraryDirectory({ filters, targets, focus, favoriteCount, choos
           <span className="entry-name">
             {name}
             {entry && (
-              <small>{entry.group === 'map' ? 'Map ' + entry.number : entry.prime_alias || entry.id}</small>
+              <small>
+                {entry.group === 'map' ? label('map_number') + ' ' + entry.number : entry.prime_alias || entry.id}
+              </small>
             )}
           </span>
         </span>
         <span className="muted" id={id === 'starred' ? 'starred-count' : undefined}>
-          {total.toLocaleString()}
+          {formatNumber(total)}
         </span>
       </button>
     );
@@ -115,7 +126,7 @@ export function LibraryDirectory({ filters, targets, focus, favoriteCount, choos
 
   return (
     <aside className="favorite-directory">
-      <div className="cat-tabs" id="library-mode" aria-label="媒体库目录">
+      <div className="cat-tabs" id="library-mode" role="group" aria-label={t('媒体库目录', 'Library categories')}>
         <Segments
           options={modes}
           value={filters.mode}
@@ -129,8 +140,8 @@ export function LibraryDirectory({ filters, targets, focus, favoriteCount, choos
           className="input"
           id="library-roster-search"
           type="search"
-          placeholder="搜名称、外号、拼音或编号"
-          aria-label="搜索库内对象"
+          placeholder={t('搜名称、外号、拼音或编号', 'Name, alias, Pinyin or ID')}
+          aria-label={t('搜索库内对象', 'Search library entries')}
           value={search}
           onChange={(e) => {
             setSearch(e.target.value);
@@ -148,7 +159,7 @@ export function LibraryDirectory({ filters, targets, focus, favoriteCount, choos
         <nav
           className={near ? 'az-rail near' : 'az-rail'}
           id="library-alphabet"
-          aria-label="收藏和首字母定位"
+          aria-label={t('收藏和首字母定位', 'Jump to favorites or a letter')}
           hidden={!groups.length}
         >
           {['starred', ...groups.map(([key]) => key)].map((key, i) => (
@@ -156,27 +167,29 @@ export function LibraryDirectory({ filters, targets, focus, favoriteCount, choos
               key={key}
               className="az-btn"
               data-jump={i}
-              aria-label={'定位' + (i ? key : '我的收藏')}
+              aria-label={t('定位', 'Jump to ') + (i ? sectionName(key) : t('我的收藏', 'Favorites'))}
               onClick={() => jump(i)}
             >
-              {!i ? <Icon name="heart" size={13} filled /> : key === '地图' ? <Icon name="map" size={13} /> : key}
+              {!i ? <Icon name="heart" size={13} filled /> : key === 'map' ? <Icon name="map" size={13} /> : key}
             </button>
           ))}
         </nav>
         <div className="roster-scroll" id="favorite-sections" ref={roster}>
-          {item('starred', '我的收藏', favoriteCount)}
-          {item('', '全部已保存', count)}
+          {item('starred', t('我的收藏', 'Favorites'), favoriteCount)}
+          {item('', t('全部已保存', 'All saved'), count)}
           {groups.map(([key, items]) => (
             <div className="library-letter" key={key}>
-              <div className="letter-hd">{key}</div>
-              {items.map(({ id, entry, count }) => item(id, entry.name, count, entry))}
+              <div className="letter-hd">{sectionName(key)}</div>
+              {items.map(({ id, entry, count }) => item(id, entryName(entry), count, entry))}
             </div>
           ))}
-          {!groups.length && search.trim() && <p className="empty">没有匹配的对象</p>}
+          {!groups.length && search.trim() && (
+            <p className="empty">{t('没有匹配的对象', 'No matching entries')}</p>
+          )}
         </div>
       </div>
       <button className="btn btn-ghost btn-sm" id="library-storage" onClick={storage}>
-        存储位置与用量
+        {t('存储位置与用量', 'Storage and usage')}
       </button>
     </aside>
   );
@@ -194,19 +207,24 @@ function VersionFilters({ versions, favoriteLocales, filters, update }: Navigati
     group.count += v.count;
     groups.set(id, group);
   }
-  const labels = [...groups].map(([id, v]) => ({ id, label: v.label + '（' + v.count + '）' }));
-  const title = labels.find((v) => v.id === version)?.label ?? '全部游戏版本';
+  const labels = [...groups].map(([id, v]) => ({
+    id,
+    label: sourceLabel(v.label) + t('（', ' (') + formatNumber(v.count) + t('）', ')'),
+  }));
+  const allVersions = t('全部游戏版本', 'All versions');
+  const allLanguages = t('全部语言', 'All languages');
+  const title = labels.find((v) => v.id === version)?.label ?? allVersions;
   return createPortal(
     <>
       <select
         id="library-version"
         className="input"
-        aria-label="游戏版本"
+        aria-label={t('游戏版本', 'Game version')}
         title={title}
         value={version}
         onChange={(e) => update({ version: e.target.value })}
       >
-        <option value="">全部游戏版本</option>
+        <option value="">{allVersions}</option>
         {labels.map((v) => (
           <option key={v.id} value={v.id}>
             {v.label}
@@ -216,14 +234,15 @@ function VersionFilters({ versions, favoriteLocales, filters, update }: Navigati
       <select
         id="library-language"
         className="input"
-        aria-label="音频语言"
+        aria-label={t('游戏音频语言', 'Game audio language')}
+        title={locale ? sourceLabel(locale) : allLanguages}
         value={locale}
         onChange={(e) => update({ locale: e.target.value, version: '' })}
       >
-        <option value="">全部语言</option>
+        <option value="">{allLanguages}</option>
         {[...languages].sort().map((code) => (
           <option key={code} value={code}>
-            {code}
+            {sourceLabel(code)}
           </option>
         ))}
       </select>
@@ -232,15 +251,18 @@ function VersionFilters({ versions, favoriteLocales, filters, update }: Navigati
   );
 }
 
-const mapTags = ['界面', '系统播报', '环境', '建筑', '音乐', '小兵', '装备'];
-const heroTags = ['P', 'Q', 'W', 'E', 'R', '攻击', '移动', '击杀', '回城', '死亡', '大厅'];
+const mapTags = ['interface', 'announcer', 'environment', 'building', 'music', 'minion', 'item'];
+const heroTags = ['P', 'Q', 'W', 'E', 'R', 'attack', 'movement', 'kill', 'recall', 'death', 'lobby'];
 
 export function LibraryFilters(props: Navigation) {
   const { entry, available, groups, filters, update } = props;
   const { starred, section, skins, order, group, recent, search, kind, mode, tag } = filters;
   const value = skins.join(',');
   const missing = skins.some((n) => !(n in available));
-  const selected = skins.length > 1 || missing ? '已选皮肤 ' + value + (missing ? ' · 未全部保存' : '') : '';
+  const selected =
+    skins.length > 1 || missing
+      ? t('已选皮肤 ', 'Selected skins ') + value + (missing ? t(' · 未全部保存', ' · Some are missing') : '')
+      : '';
   const actions = entry?.group === 'map' || mode === 'map' ? mapTags : heroTags;
   const tags = [...new Set(['', ...actions, tag])];
   return (
@@ -251,49 +273,54 @@ export function LibraryFilters(props: Navigation) {
           <div className="line" id="library-object">
             {entry && <Portrait entry={{ ...entry, offline: true }} size={32} />}
             <span className="object-title">
-              <b>{starred ? '我的收藏' : entry?.name || '全部已保存'}</b>
+              <b>
+                {starred ? t('我的收藏', 'Favorites') : entry ? entryName(entry) : t('全部已保存', 'All saved')}
+              </b>
               {entry?.title && <small>{entry.title}</small>}
             </span>
           </div>
           <select
             id="library-skin"
             className="input"
-            aria-label="库内皮肤"
+            aria-label={t('库内皮肤', 'Saved skins')}
             value={value}
             hidden={!section || (!Object.keys(available).length && !skins.length)}
-            title={selected || (value ? value + ' · ' + available[value] : '全部皮肤')}
+            title={
+              selected ||
+              (value ? value + ' · ' + skinName(available[value], Number(value)) : t('全部皮肤', 'All skins'))
+            }
             onChange={(e) => update({ skins: e.target.value ? e.target.value.split(',').map(Number) : [] })}
           >
-            <option value="">全部皮肤</option>
+            <option value="">{t('全部皮肤', 'All skins')}</option>
             {selected && <option value={value}>{selected}</option>}
-            {Object.entries(available).map(([id, label]) => (
+            {Object.entries(available).map(([id, name]) => (
               <option key={id} value={id}>
-                {id} · {label}
+                {id} · {skinName(name, Number(id))}
               </option>
             ))}
           </select>
           <select
             id="favorite-order"
             className="input"
-            aria-label="收藏分组"
+            aria-label={t('收藏分组', 'Group favorites')}
             hidden={!starred}
             value={order}
             onChange={(e) => update({ order: e.target.value, group: '' })}
           >
-            <option value="hero">按英雄</option>
-            <option value="event">按事件</option>
+            <option value="hero">{t('按英雄', 'By champion')}</option>
+            <option value="event">{t('按事件', 'By event')}</option>
           </select>
           <select
             id="favorite-group"
             className="input"
-            aria-label="筛选收藏分组"
+            aria-label={t('筛选收藏分组', 'Filter favorite groups')}
             hidden={!starred}
             value={group}
             onChange={(e) => update({ group: e.target.value })}
           >
             {groups.map((g) => (
               <option key={g.key} value={g.key}>
-                {g.label} ({g.count})
+                {g.label} ({formatNumber(g.count)})
               </option>
             ))}
           </select>
@@ -301,13 +328,13 @@ export function LibraryFilters(props: Navigation) {
         <select
           id="library-sort"
           className="input"
-          aria-label="媒体库排序"
+          aria-label={t('媒体库排序', 'Sort library')}
           hidden={starred}
           value={recent ? 'recent' : ''}
           onChange={(e) => update({ recent: e.target.value === 'recent' })}
         >
-          <option value="">默认排序</option>
-          <option value="recent">最近保存</option>
+          <option value="">{t('默认排序', 'Default order')}</option>
+          <option value="recent">{t('最近保存', 'Recently saved')}</option>
         </select>
       </div>
       <div className="filter-bar">
@@ -315,21 +342,26 @@ export function LibraryFilters(props: Navigation) {
           className="input"
           id="favorite-search"
           type="search"
-          placeholder="搜技能、皮肤、事件或媒体 ID"
-          aria-label="搜索媒体库"
+          placeholder={t('搜技能、皮肤、事件或媒体 ID', 'Ability, skin, event or ID')}
+          aria-label={t('搜索媒体库', 'Search the library')}
           value={search}
           onChange={(e) => update({ search: e.target.value })}
         />
-        <div className="seg" id="library-types" aria-label="声音类型">
+        <div className="seg" id="library-types" role="group" aria-label={t('声音类型', 'Audio type')}>
           <Segments
-            options={Object.entries(types)}
+            options={types.map((key) => [key, key === 'SFX' ? t('音效', 'SFX') : label(key)] as const)}
             value={kind}
             onChange={(kind) => update({ kind })}
             attribute="kind"
           />
         </div>
       </div>
-      <div className="filter-bar" id="library-tags" aria-label="技能和动作">
+      <div
+        className="filter-bar"
+        id="library-tags"
+        role="group"
+        aria-label={t('技能和动作', 'Abilities and actions')}
+      >
         {tags.map((key) => (
           <button
             key={key}
@@ -338,7 +370,7 @@ export function LibraryFilters(props: Navigation) {
             aria-pressed={tag === key}
             onClick={() => update({ tag: key })}
           >
-            {key === 'R' ? 'R 大招' : key || '全部动作'}
+            {key === 'R' ? 'R ' + label('ultimate') : key ? label(key) : t('全部动作', 'All actions')}
           </button>
         ))}
       </div>

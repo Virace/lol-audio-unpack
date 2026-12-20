@@ -3,75 +3,59 @@
 import re
 
 from ..lookup.catalog import Catalog
-from ..lookup.labels import classify
+from ..lookup.labels import classify, group_id
 from .sources import hero_entry
 
 # 仅解释完整标记，尤其不能把英雄名中的一部分当作系列或阵营。
 _GROUPS = {
-    "皮肤系列": {
-        "AnimaSquad": "幻灵战队",
-        "Primordian": "海魔人",
-        "StarGuardian": "星之守护者",
-        "Project": "源计划",
-        "KDA": "K/DA",
-        "TrueDamage": "真实伤害",
-        "Heartsteel": "心之钢",
-        "HighNoon": "西部魔影",
-        "Coven": "魔女",
-        "DarkStar": "暗星",
-        "SpiritBlossom": "灵魂莲华",
-    },
-    "地区与族群": {
-        "Void": "虚空",
-        "Targon": "巨神峰",
-        "Noxus": "诺克萨斯",
-        "Demacia": "德玛西亚",
-        "Ionia": "艾欧尼亚",
-        "Shurima": "恕瑞玛",
-        "ShadowIsles": "暗影岛",
-        "Bilgewater": "比尔吉沃特",
-        "Zaun": "祖安",
-        "Piltover": "皮尔特沃夫",
-        "Freljord": "弗雷尔卓德",
-        "Ixtal": "以绪塔尔",
-        "Yordle": "约德尔人",
-        "Darkin": "暗裔",
-        "Ascended": "飞升者",
-        "Vastaya": "瓦斯塔亚",
-    },
-    "野怪与建筑": {
-        "Baron": "纳什男爵",
-        "Dragon": "巨龙",
-        "ElderDragon": "远古巨龙",
-        "RiftHerald": "峡谷先锋",
-        "Herald": "峡谷先锋",
-        "Turret": "防御塔",
-        "Gromp": "魔沼蛙",
-        "RiftScuttler": "河道迅捷蟹",
-    },
+    "skin_line": (
+        "AnimaSquad",
+        "Primordian",
+        "StarGuardian",
+        "Project",
+        "KDA",
+        "TrueDamage",
+        "Heartsteel",
+        "HighNoon",
+        "Coven",
+        "DarkStar",
+        "SpiritBlossom",
+    ),
+    "region": (
+        "Void",
+        "Targon",
+        "Noxus",
+        "Demacia",
+        "Ionia",
+        "Shurima",
+        "ShadowIsles",
+        "Bilgewater",
+        "Zaun",
+        "Piltover",
+        "Freljord",
+        "Ixtal",
+        "Yordle",
+        "Darkin",
+        "Ascended",
+        "Vastaya",
+    ),
+    "monster": (
+        "Baron",
+        "Dragon",
+        "ElderDragon",
+        "RiftHerald",
+        "Turret",
+        "Gromp",
+        "RiftScuttler",
+    ),
 }
 _TOKENS = {
-    k.casefold(): (group, value)
-    for group, items in _GROUPS.items()
-    for k, value in items.items()
+    token.casefold(): (kind, "subject_" + token.casefold())
+    for kind, group in _GROUPS.items()
+    for token in group
 }
+_TOKENS["herald"] = _TOKENS["riftherald"]
 _ALIASES = {"mundo": "drmundo", "wukong": "monkeyking"}
-
-
-CHAMPION_GROUPS = {
-    "战斗": ("攻击", "击杀", "助攻"),
-    "技能": ("P", "Q", "W", "E", "R", "技能"),
-    "互动": ("初遇", "对话", "互动"),
-    "行动": ("移动", "待机", "回城", "死亡", "复活"),
-    "对局": ("商店", "装备", "信号", "升级", "界面"),
-    "音乐": ("音乐",),
-}
-MAP_GROUPS = {
-    "界面与提示": ("界面", "系统播报", "表情"),
-    "玩法": ("装备", "符文", "召唤师技能", "强化符文", "终极技能"),
-    "场景": ("环境", "建筑", "小兵", "地图单位", "音乐"),
-    "模式": ("棋子", "棋盘", "羁绊", "赛季机制", "活动", "对局", "模式"),
-}
 
 
 def _related_heroes(token, heroes):
@@ -109,8 +93,8 @@ def _names(catalog, builds, tokens):
     for token in tokens:
         key = token.casefold()
         if key in _TOKENS:
-            group, label = _TOKENS[key]
-            yield token, {"kind": group, "name": label}
+            group, subject = _TOKENS[key]
+            yield token, {"kind": group, "name": subject}
             continue
         match = re.fullmatch(r"([a-z0-9]+?)(?:skin([0-9]+))?", key)
         if not match:
@@ -124,14 +108,14 @@ def _names(catalog, builds, tokens):
                     yield (
                         token,
                         {
-                            "kind": "英雄",
+                            "kind": "champion",
                             "name": display["name"],
                             "title": display["title"],
                         },
                     )
             continue
         display = hero_entry(hero, builds)
-        info = {"kind": "英雄", "name": display["name"], "title": display["title"]}
+        info = {"kind": "champion", "name": display["name"], "title": display["title"]}
         if number is not None:
             # 只读原名点到的英雄详情。缺失或历史编号保留原名，不套用当前原皮。
             if alias not in skins:
@@ -148,7 +132,7 @@ def _names(catalog, builds, tokens):
                 except ValueError, KeyError, OSError, EOFError:
                     lines = {}
             info.update(
-                kind="特定皮肤",
+                kind="specific_skin",
                 name=skin["name"],
                 hero=display["name"],
                 number=int(number),
@@ -181,12 +165,10 @@ def annotate(events, champion, args, client, catalog, builds):
     if pending:
         for token, subject in _names(catalog, builds, pending):
             for event in pending[token]:
-                if event["tag"] == "其他":
-                    if subject["kind"] != "英雄":
+                if event["tag"] == "other":
+                    if subject["kind"] != "champion":
                         continue
-                    event["tag"] = "对话"
+                    event["tag"] = "dialogue"
                 event.setdefault("subjects", []).append(subject)
-    groups = CHAMPION_GROUPS if champion else MAP_GROUPS
-    parents = {tag: group for group, tags in groups.items() for tag in tags}
     for event in events:
-        event["group"] = parents.get(event["tag"], "其他")
+        event["group"] = group_id(event["tag"], champion)

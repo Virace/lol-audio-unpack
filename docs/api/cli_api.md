@@ -11,6 +11,14 @@ lau 库或版本或目标目录 [英雄 | --map 编号] --offline [查询方式]
 
 下面以 PowerShell 为例说明参数组合。使用免安装便携包时将命令前缀 `uv run --locked lau` 替换为解压目录中的 `.\lau.exe`（Linux / macOS 为 `./lau`）即可。把 `$client` 设为包含 `Game` 的本机路径（也可直接传 `Game` 子目录或 macOS 的 `League of Legends.app`，程序会核对布局并定位根目录）。离线路径仍按库、版本或目标目录解释。查看当前版本支持的参数可用 `lau --help`。
 
+## 提示语言
+
+`lau` 和 `lau-web` 每次启动时读取 `LAU_CLI_LANG`。PowerShell 用 `$env:LAU_CLI_LANG = 'en'`，Bash 或 zsh 用 `export LAU_CLI_LANG=en`。可选 `zh`（简体中文）、`en`（英文）、`auto`（自动）。未设置、空值和其他值都按自动处理。
+
+Windows 按用户显示语言顺序选择，macOS 按系统偏好语言顺序选择。Linux 取 `LC_ALL`、`LC_MESSAGES`、`LANG` 的首个非空值。在有效的常规区域下先查 `LANGUAGE` 列表，再查该消息区域。`C`、`C.UTF-8`、`POSIX` 和缺少有效区域时使用英文。各平台按顺序匹配首个 `zh` 或 `en` 变体，无匹配时使用英文。
+
+提示语言也用于 `lau` 的自动命名。裸 `--export` 会生成描述性文件名，`--export 目录` 仍用媒体编号。`--filename`、`--wav`、`--wem` 指定的名称和路径保持原意。`lau-web` 的终端提示与[网页语言](../workbench.md#界面语言和游戏音频)相互独立。`--locale` 只选游戏音频包，`metadata_locale` 记录实际使用的资料包。
+
 ## 选范围
 
 | 参数 | 作用和限制 |
@@ -29,7 +37,7 @@ lau 库或版本或目标目录 [英雄 | --map 编号] --offline [查询方式]
 | --- | --- |
 | `--champions [关键词]` | 查本地名单，省略关键词列出可用英雄。此时不传英雄位置参数 |
 | `--skins` | 列出指定英雄的皮肤、炫彩和父级 |
-| `--search 技能` | 按 Q、W、E、R、P、被动、大招、终极技能或本地技能名查找事件名。返回 `search` 和 `events` |
+| `--search 技能` | 按 Q、W、E、R、P、被动、passive、大招、终极技能、ult、ultimate 或本地技能名查找事件。多词名称如 `"Last Breath"` 需加引号且依赖本地资料。返回 `search` 和 `events` |
 | `--events [子串]` | 按原名做忽略大小写的子串匹配，省略子串列出全部事件名 |
 | `--event 原名` | 精确匹配事件名，按播放关系查 `candidates`。同名事件可用 `--category` 限定 |
 | `--media` | 直接列出所选范围内的音频 |
@@ -100,6 +108,15 @@ uv run --locked lau $client --locale zh_CN --all-champions --all-maps --media --
 审计、入库、核对和离线读取至多选一项。批量任务默认使用媒体范围。只列出多个目标、不指定操作时汇总目录。批量导出时，指定的独立目录下按目标分子目录。
 
 ## 读取结果
+
+控制流程看英文标识。发生错误时，`error` 提供当前语言的说明，`error_code` 标明原因，`error_params` 给出对应参数。批量操作还要检查各个 `targets[]` 及其 `export_errors[]`、`archive_errors[]` 等明细。请勿通过匹配提示文字判断错误。
+
+| 原因 | 可用字段和下一步 |
+| --- | --- |
+| `audio_locale_required` | `choice="locale"`，从 `error_params.available` 里选一个传给 `--locale` |
+| `audio_locale_unavailable` | 已指定的 `error_params.requested` 不可用，核对 `available`。没有缺选标记 |
+| `media_source_required` | `choice="source"`，把候选位置的 `source` 传给 `--source` |
+| `source_changed` | 来源发生变化，重新查询并核对选择 |
 
 正常进入应用后，标准输出为一个 JSON 对象。在 PowerShell 中用 `ConvertFrom-Json` 解析，紧接着读取 `$LASTEXITCODE`。采集进度时分开两个输出流。
 

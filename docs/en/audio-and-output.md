@@ -16,6 +16,26 @@ Use `--wav` or `--export --format wav` when you need standalone files for an edi
 
 Everyday playback, favorites, and exports incrementally save the originals you touch under `versions/auto-*` (reported in `originals.version` for single-target runs). `--collect` builds a complete version snapshot for a fixed target scope so you can archive a patch or run `--compare` later. Note that raw originals may already be saved even if a subsequent transcode or file export fails — check `originals`, `error`, `export_errors`, and `batch` separately. `--offline` reads only what is already stored in the library and cannot fetch previously unarchived tracks.
 
+## WAV files across platforms
+
+The workbench and CLI default to PCM16 WAV. For mono and stereo Wwise Vorbis WEMs, the same input and sample format produced byte-identical WAV files on Windows x64 and Linux x86_64 in our checks. With `auto`, these tracks use Float32. Other codecs, surround sound and macOS arm64 still need separate verification.
+
+Earlier development builds rounded integer samples differently. You can keep your library. To compare files byte for byte with the new decoder, export the same originals to a fresh folder and keep the old WAVs.
+
+## Language and export paths
+
+New workbench exports use the interface language at submission. The game audio pack determines the recording and locale folder. Champion, skin and map names come from the available game data. These examples use Yasuo's base skin with folders and type grouping enabled, without a version folder. Paths start under `exports/`. Media IDs can vary by patch or audio pack.
+
+| Interface | Relative path |
+| --- | --- |
+| English | `en_US/Yasuo/Base Skin/VO/R Ability · Play_vo_Yasuo_YasuoR_cast3D - 133696230.wav` |
+| 简体中文 | `en_US/Yasuo/原皮肤/VO/R 技能 · Play_vo_Yasuo_YasuoR_cast3D - 133696230.wav` |
+| English with Chinese game audio | `zh_CN/亚索/Base Skin/VO/R Ability · Play_vo_Yasuo_YasuoR_cast3D - 1578307795.wav` |
+
+Custom names, raw event names, IDs, source suffixes and extensions stay intact. The CLI uses its [message language](api/cli_api.md#message-language) for generated names. With an explicit export directory it still uses media IDs. Set `LAU_CLI_LANG` to keep names consistent in scripts.
+
+Changing languages leaves existing files and library entries in place. A new export to a different path can create another copy. The library continues to reuse identical originals. Retrying failures or repeating a workbench export keeps the original naming language. Older records without this setting use the previous Chinese naming rules and keep their original audio selection.
+
 ## Saving the Current Patch
 
 Start with a single event to verify your paths. Replace `$client` with your game directory and choose a writable library folder (its parent directory must exist):
@@ -51,7 +71,7 @@ $all = @($client, '--locale', 'en_US', '--all-champions', '--all-maps')
 ## Offline Selection
 
 - When a library contains only one version directory (whether created by `--collect` or incremental `auto-*` saving), you can pass the library root directly; when multiple versions exist, pass the specific `version_dir`. Multi-target versions also require a champion internal name or `--map`.
-- Within the archived scope, you can query with `--skin`, `--events`, `--event`, or `--media`. Offline `--search` supports ability slots (`Q`/`W`/`E`/`R`/`P`, `passive`, `大招`) without needing local client metadata WADs, though it cannot look up localized ability names from an uninstalled client.
+- Within the archived scope, you can query with `--skin`, `--events`, `--event`, or `--media`. Offline `--search` accepts ability slots (`Q`/`W`/`E`/`R`/`P`) and aliases such as `passive`, `大招` and `ultimate`. It never opens the game folder to look up missing ability names.
 - Do not pass `--locale`, `--category`, `--lobby`, `--ownership`, or `--all-skins` alongside `--offline`. If confirmed event relations are unavailable, browse directly with `--media`.
 
 For example, when `.\FullLibrary` holds a single patch snapshot:

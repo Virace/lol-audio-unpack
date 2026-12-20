@@ -1,0 +1,7 @@
+{
+  "P": ["被动", "被动技能", "P技能", "P 技能", "passive", "passive ability"],
+  "Q": ["Q技能", "Q 技能", "一技能", "Q ability"],
+  "W": ["W技能", "W 技能", "二技能", "W ability"],
+  "E": ["E技能", "E 技能", "三技能", "E ability"],
+  "R": ["R技能", "R 技能", "大招", "终极技能", "ult", "ultimate", "ultimate ability", "R ability"]
+}

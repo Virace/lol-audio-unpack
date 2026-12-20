@@ -71,7 +71,7 @@ export function updateTask(task?: Task | null) {
 /**
  * 批量页只短暂反馈完成状态，详情和重试留在任务记录。
  */
-export function batchFinished(message: string, open?: (() => void) | null) {
+export function batchFinished(message: () => string, open?: (() => void) | null) {
   if (!page || page.history) return;
   clearTimeout(finishTimer);
   page.finished = { message, open };

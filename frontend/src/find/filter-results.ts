@@ -1,9 +1,11 @@
-import { groups, subjectOptions, tags, types, visibleEvent } from './catalog';
+import { groups, subjectOptions, tags, visibleEvent } from './catalog';
 import { soundQuery } from '../shared/sound-query';
+import { language, t } from '../shared/i18n';
+import { label } from '../shared/labels';
 import type { EventInfo, Track, Section } from '../shared/track-types';
 
 export type Selection = {
-  type: keyof typeof types;
+  type: Track['type'];
   group: string;
   tag: string;
   subject: string;
@@ -54,19 +56,22 @@ export function filterResults(input: Model) {
   const showFamilies =
     events &&
     (model.events.length || model.lobbyTracks.length) &&
-    (!music || model.group || matches.some(({ section }) => section.tag !== '音乐'));
-  const families: Option[] = showFamilies
-    ? [['', '全部'], ...(tags(matches, model.group, 'group') as Option[])]
-    : [];
+    (!music || model.group || matches.some(({ section }) => section.tag !== 'music'));
   let selected = all;
   if (events && model.subject) selected = groups({ ...model, showFragments: true }, query);
   else if (events && model.group) {
     const branch = branches.get(model.group) ?? [];
     selected = model.tag ? branch.filter(({ section }) => section.tag === model.tag) : branch;
   }
-  const hint = [query.explanation];
+  const queryLanguage = language();
+  const hints = [() => (queryLanguage === language() ? query : soundQuery(model)).explanation];
   if (model.type !== 'ALL' && query.media.some((kind: string) => kind !== model.type)) {
-    hint.push(`当前限定${types[model.type]}，可切回全部类型`);
+    hints.push(() =>
+      t(
+        `当前限定${label(model.type)}，可切回全部类型`,
+        `Filtered to ${label(model.type)}. Select All to search every type.`,
+      ),
+    );
   }
   let fragmentCount = 0;
   if (music || model.tracks.some((t) => t.fragment)) {
@@ -77,8 +82,9 @@ export function filterResults(input: Model) {
       if (!track.events?.length) orphaned++;
     }
     if (music && positions.size) {
-      hint.push(`共 ${positions.size} 个音乐位置`);
-      if (orphaned) hint.push(`${orphaned} 个位置未关联事件`);
+      const count = positions.size;
+      hints.push(() => t(`共 ${count} 个音乐位置`, `${count} music ${count === 1 ? 'location' : 'locations'}`));
+      if (orphaned) hints.push(() => t(`${orphaned} 个位置未关联事件`, `${orphaned} without linked events`));
     }
     if (fragmentCount && !model.showFragments) {
       selected = selected.flatMap((group) => {
@@ -93,6 +99,21 @@ export function filterResults(input: Model) {
   return {
     selection: { group, tag, raw: category, subject },
     selected,
-    props: { m: model, raw, branches, families, hint: hint.filter(Boolean).join(' · '), fragmentCount },
+    props: {
+      m: model,
+      raw,
+      branches,
+      fragmentCount,
+      // 切换界面语言只需重新生成标题和解释，保留已筛出的分组和可见行。
+      get families(): Option[] {
+        return showFamilies ? [['', label('ALL')], ...tags(matches, model.group, 'group')] : [];
+      },
+      get hint() {
+        return hints
+          .map((hint) => hint())
+          .filter(Boolean)
+          .join(' · ');
+      },
+    },
   };
 }

@@ -1,3 +1,4 @@
+import { t, useLanguage } from '../shared/i18n';
 import { useLayoutEffect, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import { iconPaths } from '../shared/Icon';
@@ -10,6 +11,7 @@ const ticks = Array.from({ length: 31 }, (_, i) => (
 ));
 
 function SourceDial({ source }: { source: Source }) {
+  useLanguage();
   const node = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const element = node.current!;
@@ -56,7 +58,7 @@ function SourceDial({ source }: { source: Source }) {
         <circle r="11" stroke="var(--primary)" strokeWidth="2" fill="var(--bg-main)" />
         <circle r="5" fill="var(--play-accent)" />
         <text y="56" textAnchor="middle" fontSize="24" fontWeight="650" fill="var(--text)">
-          {source === 'library' ? '媒体库' : '游戏目录'}
+          {source === 'library' ? t('媒体库', 'Library') : t('游戏目录', 'Game')}
         </text>
         <g stroke="var(--primary)" strokeWidth="2.5" strokeLinecap="round">
           <path d="M-40 76H-19 M19 76H40" />

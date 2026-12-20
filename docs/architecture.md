@@ -32,7 +32,8 @@ Python 脚本 ─────────────┴─ Request → prepare 
 
 | 层次 | 主要入口 | 负责的判断 |
 | --- | --- | --- |
-| 命令行 | [`__main__.py`](../lol_audio_unpack/__main__.py) | 参数解析、进度流、JSON、补选提示与退出码 |
+| 命令行 | [`__main__.py`](../lol_audio_unpack/__main__.py) · [`cli_language.py`](../lol_audio_unpack/cli_language.py) · [`cli_parser.py`](../lol_audio_unpack/cli_parser.py) | 提示语言、参数解析、进度流、JSON、补选提示与退出码 |
+| 说明与错误 | [`messages.py`](../lol_audio_unpack/messages.py) · [`i18n`](../lol_audio_unpack/i18n) | 以稳定错误码和允许公开的参数生成当前请求语言的说明，后台任务与不同页面分别确定语言 |
 | 应用层 | [`request.py`](../lol_audio_unpack/app/request.py) · [`run.py`](../lol_audio_unpack/app/run.py) · [`tasks.py`](../lol_audio_unpack/app/tasks.py) | 校验冲突、补全默认值、分发来源、合并目标、组织交付和失败处理 |
 | 资源查找 | [`query.py`](../lol_audio_unpack/lookup/query.py) · [`resources.py`](../lol_audio_unpack/lookup/resources.py) | 限定资源包，得到候选位置和延迟读取方法，核对来源身份 |
 | 格式与解码 | `league-tools` · `pyvgmstream` | 前者读取游戏格式与 Wwise 对象关系，后者把选中原件解码为 PCM |
@@ -47,7 +48,7 @@ Python 脚本 ─────────────┴─ Request → prepare 
 
 1. [英雄名单](../lol_audio_unpack/lookup/catalog.py)从本地 `rcp-be-lol-game-data` 读取英雄摘要，核对基础资源包，把“亚索”和编号 `157` 对应到 `Yasuo`。查皮肤和技能时再读英雄详情。若已知常规英雄内部名和准确事件，单皮肤查询可以跳过名单。
 2. `discover` 定位 `Yasuo.wad.client` 和 `Yasuo.zh_CN.wad.client`。WAD 自带目录，按包内路径的哈希定位 `data/characters/yasuo/skins/skin0.bin`。第一次按路径查找时在内存中建表，无需先生成全客户端的持久索引。地图的查找范围还包含 Common。
-3. [读取 BIN](../lol_audio_unpack/lookup/ownership.py) 得到分类、事件原名和哈希、对应声音库路径。`--events` 在此处按原名筛选。[技能查找](../lol_audio_unpack/lookup/search.py)把“大招”或“狂风绝息斩”对应到 R，再检查原名中的动作、主体和技能段。
+3. [读取 BIN](../lol_audio_unpack/lookup/ownership.py) 得到分类、事件原名和哈希、对应声音库路径。`--events` 在此处按原名筛选。[技能查找](../lol_audio_unpack/lookup/search.py)用[通用词表](../lol_audio_unpack/lookup/skill_terms.json)把“大招”和 `ultimate` 对应到 R，也会匹配当前资料中的“狂风绝息斩”，再检查原名中的动作、主体和技能段。
 
 例如 `Play_vo_Yasuo_YasuoR_cast3D` 的 `evidence` 包含 `Play`、`vo`、`Yasuo` 和 `YasuoR`。同一次搜索也会找到 `Stop_sfx_…`。要看每个事件能播放哪些录音，再用 `--event` 查询。
 
@@ -85,6 +86,8 @@ WPK 自带文件目录。带内嵌媒体的 BNK 用 DIDX 记录位置，DATA 存
 - 文件在查询期间可能被替换。`Client.check()` 复核文件身份、大小和修改时间等信息。请求结束后关闭媒体目录和 WAD，下一次 CLI 调用重新确定来源。
 
 ## 保存和复用
+
+界面语言与音频包分开处理。工作台预览和写入都用 [`layout.py`](../lol_audio_unpack/app/layout.py) 计算路径。提交后命名语言及同号来源的区分依据随任务保留。重试和重跑按原选择核实成品，旧记录缺少命名语言时沿用中文。命名语言不参与媒体库版本、位置身份和解码缓存。详见[导出路径示例](audio-and-output.md#导出路径使用哪种语言)。
 
 批量入库与核对按来源和偏移排列位置，由请求线程顺序读 WAD。多目标任务合并同一英雄的选择，逐目标处理，分别汇报成功和失败。单个目标内的[独立文件任务](../lol_audio_unpack/app/file_jobs.py)分组处理，每组至多 48 项或 32 MiB 原始输入，超限单条单独处理。写入和增量库回读最多 12 路。核对版本时，读取当前客户端的同时最多用 4 路核实旧库，每路依次回读一个原件的完整内容。当前侧的进度不代表两侧已核对完，缺件和损坏按原位置报告。内存还包含解析数据、解码器、结果及可能超限的单条输入。
 

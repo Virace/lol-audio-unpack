@@ -1,4 +1,6 @@
-export const types = { ALL: '全部', VO: '语音', SFX: '音效', MUS: '音乐', other: '其他' };
+import type { ErrorRecord } from './http';
+
+export const types = ['ALL', 'VO', 'SFX', 'MUS', 'other'] as const;
 
 export type TrackScope = {
   client?: string;
@@ -19,7 +21,7 @@ export type AudioInfo = {
 };
 
 export type Track = {
-  type: keyof typeof types;
+  type: (typeof types)[number];
   id: number;
   source: string;
   bytes: number;
@@ -41,6 +43,7 @@ export type Track = {
   lobby?: 'choose' | 'ban' | 'sfx';
   asset_id?: number;
   issue?: string;
+  issue_detail?: ErrorRecord;
   multiple?: boolean;
   skins?: number[];
   ordinary?: boolean;
@@ -53,10 +56,12 @@ export type Track = {
   preferred?: string;
   tag?: string;
   group?: string;
+  detail?: string;
   event?: string;
   category?: string;
-  events?: (Pick<EventInfo, 'name' | 'category'> & Partial<Pick<EventInfo, 'label' | 'group' | 'tag'>>)[];
-  info?: AudioInfo | { error: string };
+  events?: (Pick<EventInfo, 'name' | 'category'> &
+    Partial<Pick<EventInfo, 'label' | 'group' | 'tag' | 'detail'>>)[];
+  info?: AudioInfo | (ErrorRecord & { error: string });
 };
 
 export type Section = {
@@ -65,34 +70,37 @@ export type Section = {
   subjects: { kind: string; name: string; number?: number; series?: string[]; title?: string; hero?: string }[];
 };
 
-export type EventInfo = Section & {
-  tracks: Track[];
-  label: string;
-  category: string;
-  name: string;
-  control_only?: boolean;
-  skins?: number[];
-  slot?: string;
-  actions?: number[];
-  hash?: number;
-  play_status?: string;
-  status?: string;
-  fromParent?: boolean;
-  base?: boolean;
-  detail?: string;
-  mode?: string;
-  error?: string;
-  missing_media?: number[];
-  unresolved_events?: unknown[];
-  words: string;
-  targets?: [number, string][];
-};
+export type EventInfo = Section &
+  ErrorRecord & {
+    tracks: Track[];
+    readonly label: string;
+    category: string;
+    name: string;
+    control_only?: boolean;
+    skins?: number[];
+    slot?: string;
+    abilityName?: string;
+    itemName?: string;
+    itemHint?: number;
+    actions?: number[];
+    hash?: number;
+    play_status?: string;
+    status?: string;
+    fromParent?: boolean;
+    base?: boolean;
+    detail?: string;
+    mode?: string;
+    missing_media?: number[];
+    unresolved_events?: unknown[];
+    words: string;
+    targets?: [number, string][];
+  };
 
 export type Group = {
   e?: EventInfo;
   section?: Section;
   heading?: string;
-  detail?: string;
+  detail?: () => string;
   list: Track[];
   start: number;
 };

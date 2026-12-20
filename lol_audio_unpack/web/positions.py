@@ -3,6 +3,7 @@
 from typing import NamedTuple
 
 from ..app.library import encode, fingerprint
+from ..messages import error
 
 
 class SelectionGroup(NamedTuple):
@@ -21,12 +22,24 @@ def pack_selection(pairs):
     return sources
 
 
-class SavedSelection(list):
+def group_key(scope, stamp=None):
+    return fingerprint(encode(scope if stamp is None else [scope, stamp]))
+
+
+class RestoredSelection(list):
+    """同号来源的区分后缀属于当时的命名规则，不写进来源凭据或库内原件。"""
+
+    def __init__(self, items=(), multiple_ids=None):
+        super().__init__(items)
+        self.multiple_ids = multiple_ids or {}
+
+
+class SavedSelection(RestoredSelection):
     """批量重跑按当时的位置取用，不重新展开整位英雄或后来入库的声音。"""
 
     def counts(self):
         return {
-            fingerprint(encode(scope)): (scope, sum(map(len, sources.values())))
+            group_key(scope): (scope, sum(map(len, sources.values())))
             for scope, sources in self
         }
 
@@ -38,9 +51,7 @@ class SavedSelection(list):
                 for source, numbers in sources.items()
                 for number in numbers
             }
-            groups[fingerprint(encode(scope))] = SelectionGroup(
-                scope, scope["library"], selected
-            )
+            groups[group_key(scope)] = SelectionGroup(scope, scope["library"], selected)
         return groups
 
 
@@ -53,15 +64,15 @@ def group_positions(items):
         scope, stamp = item["scope"], item["stamp"]
         number, source = item["id"], item["source"]
         if type(number) is not int or not 0 <= number <= 0xFFFFFFFF:
-            raise ValueError("媒体 ID 无效")
+            raise error("export_media_id_invalid")
         if not isinstance(source, str) or not source or not stamp:
-            raise ValueError("每条音频需要明确的来源和查询凭据")
-        key = fingerprint(encode([scope, stamp]))
+            raise error("selection_source_required")
+        key = group_key(scope, stamp)
         if key not in groups:
             groups[key] = SelectionGroup(scope, stamp, {})
         groups[key].selected.setdefault((number, source), item.get("preferred"))
     if not groups:
-        raise ValueError("请先勾选要保存的音频")
+        raise error("selection_required")
     return groups
 
 
@@ -69,9 +80,9 @@ def retry_groups(groups, retry):
     if retry is None:
         return [(key, None) for key in groups]
     if not retry:
-        raise ValueError("没有待重试的目标")
+        raise error("retry_targets_empty")
     if any(row["group"] not in groups for row in retry):
-        raise ValueError("待重试的来源与原选择不符")
+        raise error("retry_selection_mismatch")
     return [(row["group"], row) for row in retry]
 
 

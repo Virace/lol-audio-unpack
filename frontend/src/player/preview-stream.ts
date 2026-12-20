@@ -1,5 +1,7 @@
-import { ServiceDisconnected, errorText } from '../shared/http';
+import { ServiceDisconnected, errorText, localizedError, requestSuffix } from '../shared/http';
 import { api, toast } from '../shared/common';
+import { t } from '../shared/i18n';
+import { trackName } from '../shared/track-labels';
 import { connectOutput, disconnectOutput } from './devices';
 import { settings } from '../settings/preferences';
 import type { AudioInfo, Track } from '../shared/track-types';
@@ -8,18 +10,27 @@ export type Wave = AudioInfo & { peaks: number[] };
 export type Region = { start: number; end?: number };
 
 // 试听可以先结束或切条，已经提交的原件仍需独立报告保存结果。
-async function watchSave(key: string, title: string) {
+async function watchSave(key: string, item: Track) {
   try {
     for (;;) {
       await new Promise((resolve) => setTimeout(resolve, 350));
       const result = await api('preview-save', { key });
       if (result.status === 'waiting' || result.status === 'saving') continue;
-      if (result.status === 'failed') toast('试听原件未保存 · ' + title + ' · ' + result.error);
+      if (result.status === 'failed')
+        toast(
+          [
+            t('试听原件未保存', 'Could not save the original during playback'),
+            trackName(item) || item.id,
+            localizedError(result),
+          ].join(' · ') + requestSuffix(result.request_id),
+        );
       if (result.status === 'saved') window.dispatchEvent(new Event('library-changed'));
       return;
     }
   } catch (error) {
-    toast(errorText(error, '无法确认试听原件是否已保存 · '));
+    toast(
+      errorText(error, t('无法确认试听原件是否已保存 · ', 'Could not confirm whether the original was saved · ')),
+    );
   }
 }
 
@@ -141,14 +152,19 @@ export class PreviewStream {
   private async failed() {
     const key = this.key;
     if (!key) return;
-    const info = await api('waveform', { key }).catch((error) =>
-      error instanceof ServiceDisconnected ? error : null,
-    );
+    const info = await api('waveform', { key }).catch((error) => error);
     if (this.key !== key) return;
     this.unload();
     this.callbacks.update();
     if (info instanceof ServiceDisconnected) return;
-    this.callbacks.error(info?.error || '无法读取试听音频，请重新试听或刷新来源');
+    if (info instanceof Error) return this.callbacks.error(errorText(info));
+    this.callbacks.error(
+      (info?.error && localizedError(info) + requestSuffix(info.request_id)) ||
+        t(
+          '无法读取试听音频，请重新试听或刷新来源',
+          'Cannot read this audio. Try playing it again or refresh the source.',
+        ),
+    );
   }
 
   private async open(item: Track, signal: AbortSignal) {
@@ -160,7 +176,8 @@ export class PreviewStream {
       return;
     }
     this.key = key;
-    if (save) void watchSave(key, item.title ?? String(id));
+    // 保存任务可以长于试听，去掉事件图以便切换来源后及时释放。
+    if (save) void watchSave(key, { ...item, events: undefined });
     this.audio.src = '/preview/' + key;
   }
 
@@ -203,10 +220,13 @@ export class PreviewStream {
       }
       this.callbacks.error(
         error instanceof Error && error.name === 'NotAllowedError'
-          ? '浏览器需要播放许可，请再次点击试听'
-          : error instanceof Error
-            ? error.message
-            : String(error),
+          ? t('浏览器需要播放许可，请再次点击试听', 'Your browser blocked playback. Click Play again.')
+          : error instanceof DOMException || !(error instanceof Error)
+            ? t(
+                '浏览器无法播放这条音频，请重新试听或检查输出设备。',
+                'Your browser could not play this audio. Try again or check your audio output.',
+              )
+            : errorText(error),
       );
     } finally {
       if (this.pending === controller) {

@@ -11,6 +11,7 @@ const repeat = 'M3 13V9q0-3 3-3h14m-3.5-3.5L20 6l-3.5 3.5M21 11v4q0 3-3 3H4m3.5-
 const speaker = 'M3 9h4l5-5v16l-5-5H3Z';
 export const iconPaths = {
   ...controlPaths,
+  language: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M2 12h20M12 2C6 7 6 17 12 22C18 17 18 7 12 2Z',
   // 播放键保留实心轮廓，缩至列表行高时仍能分辨暂停和停止。
   play: 'M6.5 4v16l13-8Z',
   pause: 'M6 5h3v14H6zM15 5h3v14h-3z',

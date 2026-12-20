@@ -8,7 +8,7 @@
 
 V4 要求 **Python 3.15+**（默认标准 CPython），使用 [uv](https://docs.astral.sh/uv/getting-started/installation/) 管理环境与启动入口。
 
-待配套的 `league-tools` 与 `pyvgmstream` 新版正式发布并移除 [`pyproject.toml`](../pyproject.toml) 中的本地路径覆盖后，直接克隆主仓即可用 `uv` 同步运行；当前联调阶段 `uv.lock` 引用相邻的两个本地开发库，目录结构如下：
+当前 [`pyproject.toml`](../pyproject.toml) 和 `uv.lock` 引用同级源码。联调版本为 `league-tools` 2.3.0 和 `pyvgmstream` 0.2.0。[发布构建](../.github/workflows/release-build.yml)固定两个库的提交。按下列结构准备目录。
 
 ~~~text
 工作目录/
@@ -19,7 +19,7 @@ V4 要求 **Python 3.15+**（默认标准 CPython），使用 [uv](https://docs.
 
 ## 安装 Python 依赖并启动 CLI
 
-若从源码编译原生解码扩展，在 Windows x64 上打开启用了 MSVC、Windows SDK、CMake 和 Ninja 的 Visual Studio x64 开发者 PowerShell（Linux / macOS 需先安装 `libvorbis` 开发库），进入主仓根目录执行：
+从源码编译解码扩展需要 CMake 3.20+ 和 C/C++ 工具链。`pyvgmstream` 0.2.0 从 `vendor/xiph` 中的源码包静态编译 Ogg 和 Vorbis，无需系统解码库。Linux 准备 build-essential 和 binutils，macOS 准备 Xcode Command Line Tools。在这两个平台可直接运行下面的 `uv` 命令。Windows x64 在启用了 MSVC、Windows SDK、CMake 和 Ninja 的 Visual Studio x64 开发者 PowerShell 中进入主仓根目录执行：
 
 ~~~powershell
 $env:CMAKE_GENERATOR = 'Ninja'
@@ -60,12 +60,14 @@ uv run --locked lau-web
 npm --prefix frontend run watch
 ~~~
 
-前后端共用两份 UTF-8 JSON 词表：
+前后端共用以下 UTF-8 JSON 资源。
 
 - 英雄外号与拼音：[hero_keywords.json](../lol_audio_unpack/web/hero_keywords.json)
 - 常用动作、装备别名与地图活动词：[search_terms.json](../lol_audio_unpack/web/search_terms.json)
+- 技能词和分类名称见 [skill_terms.json](../lol_audio_unpack/lookup/skill_terms.json) 与 [labels.json](../lol_audio_unpack/lookup/labels.json)。自动命名也使用分类名称。
+- 错误码、参数模板和提示见 [i18n](../lol_audio_unpack/i18n)。[workbench](../lol_audio_unpack/i18n/workbench) 子目录只由工作台使用。两种语言的占位符保持一致。
 
-修改词表后，需重新运行 `npm --prefix frontend run build`，重启工作台服务并刷新页面。
+修改这些资源后，重新运行 `npm --prefix frontend run build`，重启工作台服务并刷新页面。可在 PowerShell 设置 `$env:LAU_CLI_LANG = 'en'`、`'zh'` 或 `'auto'` 核对两个命令的帮助、参数报错和实际查询。网页用右上角的语言菜单单独切换。
 
 ## 质量检查
 
@@ -81,7 +83,7 @@ npm --prefix frontend run watch
 
 ## 构建免安装便携包
 
-项目通过 [`cx_Freeze`](../tools/package_app.py) 构建命令行版（`cli`）和完整版（`full`）免安装便携包，保留多进程批量解码池并随包附带项目及依赖许可证。完整版构建需要 Node.js / npm（脚本会在独立临时目录中干净安装并构建前端，不改动开发工作区）；Linux 与 macOS 需先安装 `libvorbis` 开发库（详见 [release-build.yml](../.github/workflows/release-build.yml)）。
+项目通过 [`cx_Freeze`](../tools/package_app.py) 构建命令行版（`cli`）和完整版（`full`）免安装便携包，保留多进程批量解码池并随包附带项目及依赖许可证。完整版构建需要 Node.js / npm，脚本会在独立临时目录中安装依赖并构建前端。Linux 打包时用 `readelf`，macOS 在[发布构建](../.github/workflows/release-build.yml)中用 `otool`，检查解码扩展是否意外链接了外部 Vorbis 或 Ogg。
 
 在主仓根目录执行：
 
@@ -96,6 +98,6 @@ uv run --no-sync python -B tools/package_app.py
 
 ## 作为第三方 Python 库分发
 
-在主仓根目录运行 `uv build` 或 `uv build --wheel` 生成的 wheel 和源码分发包**仅包含 Python API**（排除顶层 `__main__.py` 和整个 `web/`），构建时无需编译前端。
+在主仓根目录运行 `uv build` 或 `uv build --wheel`。wheel 和源码分发包**仅包含 Python API**，带上共用错误说明、技能词和分类名称，排除顶层 `__main__.py`、`cli_*.py`、`web/` 和 `i18n/workbench/`。构建时无需编译前端。
 
 在独立的 Python 3.15 环境中安装时，需同时安装配套的 `lol-audio-unpack`、`league-tools` 和 `pyvgmstream` 三个 wheel（单独安装可能解析到同号旧发行包）。调用方式见 [Python API](api/python_api.md)。

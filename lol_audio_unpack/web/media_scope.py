@@ -10,6 +10,7 @@ from ..app.run import prepare
 from ..lookup.lobby import asset_paths
 from ..lookup.query import discover
 from ..lookup.resources import Client
+from ..messages import current_language, error
 
 
 class _Inputs(Client):
@@ -21,8 +22,9 @@ class _Inputs(Client):
 
 def game_request(scope):
     if scope.get("offline") or not scope.get("locale"):
-        raise ValueError("请选择游戏客户端和音频语言")
+        raise error("game_scope_required")
     return Request(
+        language=current_language(),
         client=Path(scope["client"]),
         locale=scope.get("locale"),
         champion=scope.get("champion"),
@@ -58,6 +60,7 @@ def scope_stamp(args, evidence=None, *, hero=None):
 def checked_request(scope, stamp, evidence=None):
     if "library" in scope:
         return Request(
+            language=current_language(),
             client=automatic.saved_version(scope["library"]),
             offline=True,
             champion=scope.get("champion"),
@@ -66,7 +69,7 @@ def checked_request(scope, stamp, evidence=None):
         )
     request = game_request(scope)
     if not stamp or stamp != scope_stamp(prepare(request), evidence):
-        raise ValueError("本地来源已变化，请刷新目录并重新选择声音")
+        raise error("source_changed")
     return request
 
 

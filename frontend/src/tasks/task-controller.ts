@@ -1,10 +1,12 @@
 import { problem, toast } from '../shared/dialog';
+import { localizedError, requestSuffix, type ErrorRecord } from '../shared/http';
+import { t } from '../shared/i18n';
 import { directories } from '../shared/paths';
 import { updateAvailability } from './ExportButton';
 import { globalProgress } from './TaskProgress';
 import { confirmCancel, confirmRepeat } from './TaskConfirmation';
 import { updateTask, batchFinished, refreshHistory } from '../batch/batch';
-import { active, canSaveOne, statuses } from './task-view';
+import { active, canSaveOne, historyError, statusText, taskLabel } from './task-view';
 import type { SelectionItem } from '../shared/track-types';
 import type { Task, TaskContext, TaskRecord, TaskResult, TaskStatus } from './task-types';
 
@@ -30,6 +32,27 @@ type LibraryGroup = Pick<SelectionItem, 'scope' | 'source' | 'stamp'> & {
   numbers: [number, number][];
   events: Map<SelectionItem['preferred'], number>;
 };
+
+// 独立另存不会替换主任务；保留这次失败的最小信息，切换语言时仍可显示原因和排错编号。
+class SaveError extends Error {
+  constructor(
+    private readonly issue: ErrorRecord,
+    private readonly partial: boolean,
+    readonly requestId?: string,
+  ) {
+    super();
+  }
+  override get message() {
+    const prefix = this.partial
+      ? t('部分完成，', 'Partially complete. ')
+      : t('单条另存失败，', 'Could not save the track. ');
+    return (
+      prefix +
+      (localizedError(this.issue) || t('请查看导出目录', 'Check the export folder.')) +
+      requestSuffix(this.requestId)
+    );
+  }
+}
 
 // 跨页选择按库、容器和查询凭据压缩，事件只传一次，保留每个位置的首选事件。
 function packSelection(items: SelectionItem[]) {
@@ -64,22 +87,20 @@ function revealExport(ctx: Host, result?: TaskResult) {
 
 function announceResult(ctx: Host, task: Task, batch: boolean) {
   const result = task.result;
-  const historyError = result?.history_error || task.history_error;
   if (result?.action === 'archive' || result?.action === 'export')
     window.dispatchEvent(new Event('library-changed'));
-  if (task.status === 'cancelled' && !historyError) return;
+  if (task.status === 'cancelled' && !result?.history_error && !task.history_error) return;
   const failed = task.status === 'failed' || task.status === 'partial';
-  const message = historyError
-    ? historyError + ' · 编号 ' + task.request_id
-    : failed
-      ? statuses[task.status] + '，请查看批量处理中的任务记录'
-      : result?.output
-        ? '导出完成'
-        : task.label + ' · ' + statuses[task.status];
+  const message = () => {
+    const issue = historyError(result) || historyError(task);
+    if (issue) return issue + requestSuffix(task.request_id);
+    if (failed) return statusText(task.status) + t('，请查看批量处理中的任务记录', '. See Task history in Batch.');
+    return result?.output ? t('导出完成', 'Export complete') : taskLabel(task) + ' · ' + statusText(task.status);
+  };
   const open =
     directories.desktop && result?.output && task.status === 'ok' ? () => openResult(ctx, result) : undefined;
   if (batch) batchFinished(message, open);
-  else toast(message, open);
+  else toast(message(), open);
 }
 
 export function taskController(ctx: Host, inBatch: () => boolean) {
@@ -131,7 +152,12 @@ export function taskController(ctx: Host, inBatch: () => boolean) {
     }
     if (!announce || (!submitted && !active(old))) return;
     if (!task) {
-      toast('本机服务已重启，无法确认上次任务结果，请核对导出目录');
+      toast(
+        t(
+          '本机服务已重启，无法确认上次任务结果，请核对导出目录',
+          'The local service restarted. Check the export folder to verify the last task.',
+        ),
+      );
     } else if (!active(task) && (submitted || task.id === old?.id)) {
       announceResult(ctx, task, inBatch());
     }
@@ -157,8 +183,10 @@ export function taskController(ctx: Host, inBatch: () => boolean) {
   }
 
   async function submit(route: 'start' | 'repeat' | 'cancel' | 'retry' | 'retry-failed', data: Submission) {
-    if (pending || checking) throw new Error('正在确认上次提交，请稍候');
-    if (route !== 'cancel' && blocked()) throw new Error('请等待当前任务结束');
+    if (pending || checking)
+      throw new Error(t('正在确认上次提交，请稍候', 'Checking the previous submission. Please wait.'));
+    if (route !== 'cancel' && blocked())
+      throw new Error(t('请等待当前任务结束', 'Wait for the current task to finish.'));
     pending = true;
     const submission = 'submission' in data ? data.submission : undefined;
     if (route !== 'cancel') {
@@ -226,13 +254,16 @@ export function taskController(ctx: Host, inBatch: () => boolean) {
   }
 
   async function retry(route: 'retry' | 'retry-failed', record: TaskRecord) {
-    if (ctx.task?.id !== record.task_id) throw new Error('当前任务已变化，请重新选择任务记录');
+    if (ctx.task?.id !== record.task_id)
+      throw new Error(
+        t('当前任务已变化，请重新选择任务记录', 'The task has changed. Select it again in Task history.'),
+      );
     return submit(route, { id: record.task_id });
   }
 
   async function independent(payload: SelectionPayload, taskId: string) {
     if (!allowed(1) || ctx.task?.id !== taskId || !canSaveOne(ctx.task))
-      throw new Error('当前任务已变化，请重新打开导出窗口');
+      throw new Error(t('当前任务已变化，请重新打开导出窗口', 'The task has changed. Reopen the export dialog.'));
     saving = true;
     render();
     try {
@@ -244,18 +275,18 @@ export function taskController(ctx: Host, inBatch: () => boolean) {
       window.dispatchEvent(new Event('library-changed'));
       if (result.status !== 'ok') {
         const row = result.targets?.[0];
-        const reason = row?.error || row?.export_errors?.[0]?.error || '请查看导出目录';
-        throw new Error(
-          (result.status === 'partial' ? '部分完成，' : '单条另存失败，') +
-            reason +
-            (result.request_id ? ' · 编号 ' + result.request_id : ''),
+        const { error, error_code, error_params, cause } = row?.error ? row : row?.export_errors?.[0] || result;
+        throw new SaveError(
+          { error, error_code, error_params, cause },
+          result.status === 'partial',
+          result.request_id,
         );
       }
       revealExport(ctx, result);
-      toast(
-        result.history_error || '单条另存完成',
-        directories.desktop ? () => openResult(ctx, result) : undefined,
-      );
+      const issue = historyError(result);
+      if (issue) toast(issue + requestSuffix(result.request_id));
+      else
+        toast(t('单条另存完成', 'Track saved'), directories.desktop ? () => openResult(ctx, result) : undefined);
     } finally {
       saving = false;
       render();
@@ -268,7 +299,8 @@ export function taskController(ctx: Host, inBatch: () => boolean) {
 
   async function repeat(record: TaskRecord) {
     if (blocked() || !record.repeatable) return;
-    if (!record.id) throw new Error('这条任务记录已不存在，请刷新列表');
+    if (!record.id)
+      throw new Error(t('这条任务记录已不存在，请刷新列表', 'This record no longer exists. Refresh the list.'));
     const output = await confirmRepeat(record, ctx.settings.output);
     if (!output || blocked()) return;
     return submit('repeat', { id: record.id, output, submission: crypto.randomUUID() });

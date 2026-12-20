@@ -10,7 +10,9 @@ from threading import Lock
 from ..app import Request
 from ..lookup.catalog import Catalog
 from ..lookup.resources import Client, identity
+from ..messages import error
 from .browse import browse, scope_stamp
+from .warnings import warning_fields
 
 
 def _names(default):
@@ -64,7 +66,7 @@ def _build(root, locale, stamp, metadata):
         relations=True,
     )
     if links["stamp"] != stamp:
-        raise ValueError("读取装备时来源已变化，请刷新")
+        raise error("source_changed")
     with ExitStack() as stack:
         client = Client(stack)
         catalog = Catalog(client, root, locale)
@@ -119,7 +121,7 @@ def _build(root, locale, stamp, metadata):
         "hints": hints,
         "total": total,
         "matched": sum(len(row["events"]) for row in items),
-        "warnings": links["warnings"],
+        "warning_details": links["warning_details"],
     }, icons
 
 
@@ -128,11 +130,16 @@ _lock = Lock()
 
 def _index(scope):
     if scope.get("offline"):
-        raise ValueError("离线媒体库未保存装备名单，请按原始事件或媒体浏览")
+        raise error("offline_items_unavailable")
     root = Path(scope["client"])
     locale = scope.get("locale")
-    if locale and not re.fullmatch(r"[a-zA-Z]{2}_[a-zA-Z]{2}", locale):
-        raise ValueError("音频语言无效")
+    if locale and (
+        not isinstance(locale, str)
+        or not re.fullmatch(r"[a-zA-Z]{2}_[a-zA-Z]{2}", locale)
+    ):
+        raise error(
+            "audio_locale_invalid", requested=locale if isinstance(locale, str) else ""
+        )
     with _lock:
         stamp = scope_stamp(Request(client=root, map=0, locale=locale))
         metadata = tuple(
@@ -147,11 +154,12 @@ def _index(scope):
 
 
 def list_items(scope):
-    return _index(scope)[0]
+    items, _ = _index(scope)
+    return {**items, **warning_fields(items["warning_details"])}
 
 
 def icon(data):
     image = _index(data)[1].get(data["id"])
     if not image:
-        raise FileNotFoundError("本地资料包中没有对应的装备图标")
+        raise error("item_icon_missing", FileNotFoundError)
     return image

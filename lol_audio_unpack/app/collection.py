@@ -5,8 +5,9 @@ from functools import partial
 from pathlib import Path
 
 from ..lookup.query import select
-from ..lookup.resources import ChoiceRequired, Clip
+from ..lookup.resources import ChoiceRequired, Clip, record_issue, recovery_error
 from ..lookup.search import search
+from ..messages import error, localized
 from . import automatic, file_jobs
 from .comparison import compare, verify_originals
 from .library import (
@@ -44,8 +45,10 @@ def read_manifest(root, snapshot=None, name=None, *, baseline=False):
         if len(choices) == 1 and automatic.is_automatic(choices[0]):
             root = choices[0]
         elif len(choices) > 1 and any(automatic.is_automatic(p) for p in choices):
-            raise ValueError(
-                f"请指定版本目录 {folder}，可选 {[p.name for p in choices]}"
+            raise error(
+                "library_version_required",
+                path=str(folder),
+                available=[p.name for p in choices],
             )
     if not baseline and not snapshot and automatic.is_automatic(root):
         data = automatic.manifest(root, name)
@@ -65,7 +68,7 @@ def read_manifest(root, snapshot=None, name=None, *, baseline=False):
             or data["scope"] != plan["scope"]
             or target_name(data["scope"]).casefold() != folder.name.casefold()
         ):
-            raise ValueError(f"媒体库目标与版本清单不一致 {folder}")
+            raise error("manifest_version_mismatch", path=str(folder))
         expected = 3
         objects = Objects(folder.parents[2] / "objects")
     _validate_manifest(data, expected, name)
@@ -74,14 +77,14 @@ def read_manifest(root, snapshot=None, name=None, *, baseline=False):
 
 def _validate_manifest(data, expected, name):
     if data["format"] != expected or not data["items"]:
-        raise ValueError("无法识别媒体库清单")
+        raise error("manifest_invalid")
     if name and target_name(data["scope"]).casefold() != name.casefold():
-        raise ValueError(f"指定的对象 {name} 与媒体库清单不符")
+        raise error("manifest_target_mismatch", name=name)
     keys = {(item["id"], item["source"]) for item in data["items"]}
     if len(keys) != len(data["items"]) or any(
         tuple(pair) not in keys for event in data["events"] for pair in event["targets"]
     ):
-        raise ValueError("媒体库清单有重复记录或引用了范围外媒体")
+        raise error("manifest_reference_invalid")
     if "skins" in data["scope"]:
         members = {(i["id"], i["source"]): set(i["skins"]) for i in data["items"]}
         scope = set(data["scope"]["skins"])
@@ -94,7 +97,7 @@ def _validate_manifest(data, expected, name):
             )
             for event in data["events"]
         ):
-            raise ValueError("媒体库清单中存在跨皮肤引用")
+            raise error("manifest_skin_mismatch")
 
 
 def offline(options, result):
@@ -117,8 +120,13 @@ def _offline_locations(options, result, manifest, objects):
     items = manifest["items"]
     if options.skin is not None:
         requested = set(options.skin_ids)
-        if not requested.issubset(scope.get("skins", [scope["skin"]])):
-            raise ValueError("皮肤不在本次入库范围内")
+        available = scope.get("skins", [scope["skin"]])
+        if not requested.issubset(available):
+            raise error(
+                "offline_skin_unavailable",
+                requested=sorted(requested.difference(available)),
+                available=[skin for skin in available if skin is not None],
+            )
         if "skins" in scope:
             items = [i for i in items if not requested.isdisjoint(i["skins"])]
             events = [e for e in events if not requested.isdisjoint(e["skins"])]
@@ -132,7 +140,9 @@ def _offline_locations(options, result, manifest, objects):
         }
     if options.events is not None:
         result["events"] = [
-            e for e in events if options.events.casefold() in e["name"].casefold()
+            localized(e)
+            for e in events
+            if options.events.casefold() in e["name"].casefold()
         ]
         if options.search:
             result["events"] = search(
@@ -152,26 +162,26 @@ def _offline_locations(options, result, manifest, objects):
             path = objects.path(item["sha256"], lobby=bool(item.get("lobby")))
             location["file"] = str(path)
             if not path.is_file() or path.stat().st_size != item["bytes"]:
-                result.setdefault("unresolved", []).append(
-                    f"媒体库文件缺失或长度异常 {path}"
-                )
+                record_issue(result, error("offline_file_size_invalid", path=str(path)))
         locations.setdefault(item["id"], []).append(
             Clip(location, partial(objects.read, item))
         )
     if not locations:
-        raise ValueError("本地媒体库中没有该事件对应的媒体")
+        raise error("offline_media_missing")
     return locations
 
 
 def _offline_targets(name, events, result):
     matches = [event for event in events if event["name"] == name]
+    if not matches:
+        raise ChoiceRequired("skin", "offline_event_missing", event=name)
     if len(matches) != 1:
-        raise ChoiceRequired("skin", "媒体库中未记录该事件或有多份声明")
-    event = result["relation"] = matches[0]
+        raise ChoiceRequired("skin", "offline_event_ambiguous", event=name)
+    event = result["relation"] = localized(matches[0])
     if event.get("play_status", event["status"]) != "complete" or event.get(
         "unresolved_events"
     ):
-        raise ValueError(f"媒体库中的事件关系未确认 {event['status']}")
+        raise error("offline_relation_unknown", status=event["status"])
     if event.get("missing_media"):
         result["missing_media"] = [event]
         result["status"] = "partial"
@@ -185,11 +195,23 @@ def selection(scope):
     return scope
 
 
+def _check_selection(saved, requested):
+    if saved == requested:
+        return
+    # 只展示已知字段，避免将旧清单里的其他内容直接抄进错误信息。
+    keys = requested.keys() | {"all_skins", "lobby", "skins"}
+    missing = object()
+    fields = sorted(
+        k for k in keys if saved.get(k, missing) != requested.get(k, missing)
+    )
+    raise error("comparison_scope_mismatch", fields=fields or ["scope"])
+
+
 def selected(options, locations):
     if options.select_ids:
         return [(n, select(locations, n, options.source)) for n in options.select_ids]
     if any(not clips for clips in locations.values()):
-        raise ValueError("部分候选缺少媒体，不能保存或核对完整范围")
+        raise error("selection_media_missing")
     return [(n, clip) for n, clips in locations.items() for clip in clips]
 
 
@@ -256,7 +278,7 @@ def _begin_collection(options, client, result, version, scope, keys):
     if version is not None:
         name = result["target"]
         if version.builds != result["versions"]:
-            raise ValueError("入库过程中客户端版本变化，请重新启动任务")
+            raise error("collection_version_changed")
     else:
         name = target_name(scope)
         version = begin_version(
@@ -281,18 +303,18 @@ def batch(options, client, locations, relations, result, on_progress, version):
     pairs.sort(key=lambda pair: (pair[1].location["source"], pair[1].offset))
     keys = {(n, c.location["source"]) for n, c in pairs}
     if len(keys) != len(pairs):
-        raise ValueError("同一容器中存在同号记录，无法唯一确定入库的媒体")
+        raise error("collection_duplicate_id")
     entries = []
     available = []
     for number, clip in pairs:
         if "recovery_issue" in clip.location:
             if options.select_ids:
-                raise ValueError(f"媒体 {number} 无法唯一恢复，请检查 recovery_issue")
+                raise recovery_error(clip.location["recovery_issue"])
             entries.append(record_of(number, clip))
         else:
             available.append((number, clip))
     if not available:
-        raise ValueError("本次选择没有可确定的媒体")
+        raise error("collection_no_media")
     scope = scope_of(options, result)
     if options.collect:
         folder, objects = _begin_collection(
@@ -303,8 +325,7 @@ def batch(options, client, locations, relations, result, on_progress, version):
         previous, objects = read_manifest(
             options.compare, options.snapshot, target_name(scope), baseline=True
         )
-        if selection(previous["scope"]) != selection(scope):
-            raise ValueError(f"入库范围与本次查询范围不同，请核对 {previous['scope']}")
+        _check_selection(selection(previous["scope"]), selection(scope))
         checks = verify_originals(objects, previous["items"], entries)
 
     stats = result["batch"] = batch_stats(len(pairs), unavailable=len(entries))

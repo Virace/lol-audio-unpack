@@ -3,6 +3,8 @@
 import ctypes as c
 from uuid import UUID
 
+from ..messages import error, message
+
 _ole = c.OleDLL("ole32")
 _clsid = UUID("DC1C5A9C-E88A-4DDE-A5A1-60F82A20AEF7").bytes_le
 _iid = UUID("D57C7288-D4AD-4768-BE02-9D969532D960").bytes_le
@@ -28,7 +30,7 @@ def _selection(dialog: c.c_void_p) -> str:
         _get_name(item, 0x80058000, c.byref(name))  # SIGDN_FILESYSPATH
         try:
             if not name.value:
-                raise OSError("无法取得所选目录的本机路径")
+                raise error("picker_path_unavailable", OSError)
             return name.value
         finally:
             c.windll.ole32.CoTaskMemFree(name)
@@ -41,7 +43,7 @@ def _choose(dialog: c.c_void_p) -> str:
     _get_options(dialog, c.byref(options))
     # 保留系统默认项，增加 PICKFOLDERS、FORCEFILESYSTEM、PATHMUSTEXIST 和 NOCHANGEDIR。
     _set_options(dialog, options.value | 0x20 | 0x40 | 0x800 | 0x8)
-    _set_title(dialog, "选择本地目录")
+    _set_title(dialog, message("picker_folder_title"))
     try:
         _show(dialog, None)
     except OSError as exc:

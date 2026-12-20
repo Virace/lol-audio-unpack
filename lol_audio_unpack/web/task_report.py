@@ -1,0 +1,116 @@
+"""任务报告只保存一份明细，按查看者的语言解释错误，实际文件路径始终取自交付回执。"""
+
+import json
+import zlib
+
+from ..app.report import problem
+from ..lookup.labels import label
+from ..messages import current_language, error, localized, message
+from .progress import display_overall
+
+_PAGE = 50
+_SECTIONS = (
+    "relation_issues",
+    "missing_media",
+    "ownership_issues",
+    "unresolved",
+    "export_errors",
+    "archive_errors",
+    "files",
+)
+_TEXT_LISTS = ("ownership_issues", "unresolved")
+_ERRORS = ("export_errors", "archive_errors")
+
+
+def capture(row, *, complete=False):
+    """每个对象完成后释放关系图。精确重试要先取得完整失败列表，再压缩逐项报告。"""
+    for section in _SECTIONS:
+        if section in _ERRORS and not complete:
+            continue
+        if section in row.get("_pages", {}):
+            continue
+        records = row.pop(section, None)
+        if not records:
+            continue
+        if section in _TEXT_LISTS:
+            # 字符串列表可从结构化错误还原。保留没有错误码的历史说明。
+            details = row.pop(section + "_details", ())
+            if len(details) == len(records):
+                records = details
+        if section == "relation_issues":
+            records = [dict(r, issue=problem(r)) for r in records]
+        if section in _ERRORS or section == "files":
+            row[section] = records[:8]
+        row.setdefault("details", {})[section] = len(records)
+        row.setdefault("_pages", {})[section] = [
+            zlib.compress(
+                json.dumps(
+                    records[i : i + _PAGE], ensure_ascii=False, default=str
+                ).encode(),
+                1,
+            )
+            for i in range(0, len(records), _PAGE)
+        ]
+
+
+def _read(section, part):
+    records = json.loads(zlib.decompress(part))
+    if section == "files":
+        return records
+    return [localized(item) if isinstance(item, dict) else item for item in records]
+
+
+def _row(data):
+    row = dict(localized(data))
+    for field in ("reason", "history_error"):
+        if code := row.get(field + "_code"):
+            row[field] = message(code)
+    if kinds := row.get("lobby_missing_kinds"):
+        row["lobby_missing"] = [label(kind, current_language()) for kind in kinds]
+    for field in _ERRORS:
+        if field in row:
+            row[field] = [localized(entry) for entry in row[field]]
+    return row
+
+
+def snapshot(task):
+    """两个标签页可同时轮询。只转换返回值，不能改写仍在运行的任务或重试凭据。"""
+    task = _row(task)
+    if result := task.get("result"):
+        result = task["result"] = _row(result)
+        if "targets" in result:
+            result["targets"] = [_row(row) for row in result["targets"]]
+    if overall := task.get("overall"):
+        task["overall"] = display_overall(overall)
+    return task
+
+
+def report(data, task, pages, payload, log):
+    """按页读取结构化明细。下载完整报告时同时保留原有的字符串列表。"""
+    result = task["result"]
+    index = data.get("target")
+    if index is None:
+        return {
+            "id": task["id"],
+            "request": payload,
+            "log": [localized(entry) for entry in log],
+            **_row({k: v for k, v in result.items() if k != "targets"}),
+        }
+    rows = result.get("targets", [])
+    if type(index) is not int or not 0 <= index < len(rows):
+        raise error("task_report_target_invalid")
+    if section := data.get("section"):
+        parts = pages[index].get(section, ())
+        page = data.get("page", 0)
+        if type(page) is not int or not 0 <= page < len(parts):
+            raise error("task_report_page_invalid")
+        return {"pages": len(parts), "records": _read(section, parts[page])}
+
+    row = _row(rows[index])
+    for section, parts in pages[index].items():
+        records = [item for part in parts for item in _read(section, part)]
+        if section in _TEXT_LISTS and all(isinstance(r, dict) for r in records):
+            row[section + "_details"] = records
+            records = [r["error"] for r in records]
+        row[section] = records
+    return row

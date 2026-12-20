@@ -6,7 +6,7 @@ import type { batchMusic } from './batch-matches';
 
 export type Music = ReturnType<typeof batchMusic>;
 type Target = ObjectRange['targets'][number];
-type Failure = { id: string; error: string; checked: boolean };
+type Failure = { id: string; error: () => string; checked: boolean };
 
 // 头像和计数以英雄为单位，选择和提交保留各个模式自己的内部名与皮肤序号。
 export function groupEntries(entries: Entry[]) {
@@ -126,19 +126,3 @@ export function contentRange(state: BatchState, groups: Map<string, Entry[]>, mu
   };
 }
 export type BatchRange = ReturnType<typeof contentRange>;
-
-export function scopeLabel([entry, classic]: Entry[], selected: SkinSelection) {
-  const ordinary = selected.get(entry.id);
-  const special = classic && selected.get(classic.id);
-  if (classic && ordinary !== undefined && special !== undefined) {
-    if (ordinary === null && special === null) return '普通＋经典';
-    if (ordinary?.length === 1 && special?.length === 1 && ordinary[0] === special[0])
-      return '双模式 #' + ordinary[0];
-    return '双模式自选';
-  }
-  const mode = classic ? (special !== undefined ? '经典' : '普通') : '';
-  const skins = special !== undefined ? special : ordinary;
-  if (!skins) return mode ? '仅' + mode + '模式' : '全部皮肤';
-  if (skins.length === 1) return !skins[0] ? mode + '原皮肤' : (mode || '皮肤') + ' #' + skins[0];
-  return (mode || '已选') + ' ' + skins.length + ' 款';
-}

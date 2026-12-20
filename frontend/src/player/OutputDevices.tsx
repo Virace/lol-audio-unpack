@@ -1,32 +1,64 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { chooseOutput } from './devices';
+import { chooseOutput, defaultOutputOnly } from './devices';
 import { settings } from '../settings/preferences';
+import { errorText } from '../shared/http';
+import { t, useLanguage } from '../shared/i18n';
 
 const media: MediaDevices & { selectAudioOutput?: () => Promise<MediaDeviceInfo> } = navigator.mediaDevices;
 const supported =
   typeof media?.enumerateDevices === 'function' && typeof HTMLMediaElement.prototype.setSinkId === 'function';
 const canGrant = supported && Boolean(media.selectAudioOutput || media.getUserMedia);
-const permission =
-  canGrant && !media.selectAudioOutput ? '浏览器会请求麦克风权限，仅用于列出输出设备，不录音' : undefined;
-const defaultNote = '切换后立即生效。';
+
+type DeviceNote = 'ready' | 'list' | 'permission' | 'switch' | Error;
+
+function deviceNote(note: DeviceNote) {
+  if (note instanceof Error) return errorText(note);
+  switch (note) {
+    case 'list':
+      return t(
+        '无法获取设备列表，请检查浏览器的设备权限',
+        'Could not list devices. Check your browser permissions.',
+      );
+    case 'permission':
+      return t('未获得设备权限，保留原有输出设置', 'Device access was denied. Your audio output has not changed.');
+    case 'switch':
+      return t('无法切换输出设备', 'Could not switch audio outputs.');
+    case 'ready':
+      if (!supported) return defaultOutputOnly();
+      return t('切换后立即生效。', 'Changes take effect immediately.');
+  }
+}
 
 function outputs(devices: MediaDeviceInfo[]) {
-  const options = new Map([['', supported ? '系统默认输出' : '当前浏览器仅支持系统默认输出']]);
+  const options = new Map([['', t('系统默认输出', 'System default')]]);
   for (const device of devices) {
     if (device.kind === 'audiooutput' && device.deviceId && device.deviceId !== 'default') {
-      options.set(device.deviceId, device.label || '输出设备 ' + options.size);
+      options.set(device.deviceId, device.label || t('输出设备 ', 'Audio output ') + options.size);
     }
   }
-  if (!options.has(settings.device)) options.set(settings.device, '上次的设备不可用，请重新选择或授权');
+  if (!options.has(settings.device))
+    options.set(
+      settings.device,
+      t('上次的设备不可用，请重新选择或授权', 'Previous device unavailable. Choose another or grant access.'),
+    );
   return Array.from(options);
 }
 
 export function OutputDevices() {
-  const [options, setOptions] = useState<[string, string][]>([]);
+  useLanguage();
+  const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [selected, setSelected] = useState(settings.device);
-  const [note, setNote] = useState(defaultNote);
+  const [note, setNote] = useState<DeviceNote>('ready');
   const [busy, setBusy] = useState(false);
   const revision = useRef(0);
+  const options = outputs(devices);
+  const permission =
+    canGrant && !media.selectAudioOutput
+      ? t(
+          '浏览器会请求麦克风权限，仅用于列出输出设备，不录音',
+          'The browser will ask for microphone access to list audio outputs. No audio is recorded.',
+        )
+      : undefined;
 
   const refresh = useCallback(async (extra?: MediaDeviceInfo) => {
     const version = ++revision.current;
@@ -34,11 +66,11 @@ export function OutputDevices() {
     try {
       if (supported) devices = await media.enumerateDevices();
     } catch {
-      if (version === revision.current) setNote('无法获取设备列表，请检查浏览器的设备权限');
+      if (version === revision.current) setNote('list');
     }
     if (version !== revision.current) return;
     if (extra) devices.push(extra);
-    setOptions(outputs(devices));
+    setDevices(devices);
     setSelected(settings.device);
   }, []);
 
@@ -54,11 +86,11 @@ export function OutputDevices() {
 
   async function choose(id: string, extra?: MediaDeviceInfo) {
     setBusy(true);
-    setNote(defaultNote);
+    setNote('ready');
     try {
       await chooseOutput(id);
     } catch (error) {
-      setNote(error instanceof Error ? error.message : '无法切换输出设备');
+      setNote(error instanceof Error ? error : 'switch');
     } finally {
       await refresh(extra);
       setBusy(false);
@@ -67,6 +99,7 @@ export function OutputDevices() {
 
   async function grant() {
     setBusy(true);
+    setNote('ready');
     try {
       if (media.selectAudioOutput) {
         const device = await media.selectAudioOutput();
@@ -82,7 +115,7 @@ export function OutputDevices() {
       }
     } catch (error) {
       if (!(error instanceof Error && error.name === 'AbortError')) {
-        setNote('未获得设备权限，保留原有输出设置');
+        setNote('permission');
       }
     } finally {
       setBusy(false);
@@ -91,11 +124,12 @@ export function OutputDevices() {
 
   return (
     <div className="field">
-      <label htmlFor="playback-device">试听输出设备</label>
+      <label htmlFor="playback-device">{t('试听输出设备', 'Audio output')}</label>
       <div className="line">
         <select
           className="input"
           id="playback-device"
+          aria-describedby="device-note"
           value={selected}
           disabled={busy || options.length <= 1}
           onChange={(event) => void choose(event.currentTarget.value)}
@@ -115,10 +149,12 @@ export function OutputDevices() {
           aria-description={permission}
           onClick={grant}
         >
-          授权访问设备
+          {t('授权访问设备', 'Allow device access')}
         </button>
       </div>
-      <small id="device-note">{note}</small>
+      <small id="device-note" role="status">
+        {deviceNote(note)}
+      </small>
     </div>
   );
 }

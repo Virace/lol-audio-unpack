@@ -4,12 +4,13 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from pathlib import Path
 
-from ..app import automatic
+from ..app import automatic, diagnostics
 from ..app.library import Objects
 from ..app.run import prepare
 from ..lookup import ranges
 from ..lookup.query import query, select
 from ..lookup.resources import Client, identity
+from ..messages import error, error_fields
 from . import cache
 from .media_scope import checked_request, input_stamp, scope_key, scope_stamp
 
@@ -74,11 +75,11 @@ def selected_media(args, client, result, keys, evidence):
 
     locations, relations = query(args, client, result)
     if result.get("unresolved"):
-        raise ValueError("来源不完整，无法确认所选媒体")
+        raise error("selection_source_incomplete")
     relations = tuple(relations)
     client.check()
     if scope_stamp(args) != stamp:
-        raise ValueError("读取期间来源已变化，请刷新")
+        raise error("source_changed")
     if not args.lobby:
         cache.positions.put(scope, ranges.positions(client, locations))
         remember_links(scope, locations, relations, result)
@@ -105,7 +106,7 @@ def _audio(args, evidence, stamp, keys, *, save, payload=None):
             result = {}
             locations, links = query(args, client, result)
             if scope_stamp(args) != stamp:
-                raise ValueError("读取期间来源已变化，请刷新")
+                raise error("source_changed")
             if not result.get("unresolved"):
                 cache.positions.put(scope, ranges.positions(client, locations))
             return locations, links, result
@@ -135,7 +136,7 @@ def _audio(args, evidence, stamp, keys, *, save, payload=None):
                     if args.offline:
                         raise
             if args.offline:
-                raise ValueError("媒体库中找不到这条音频的原件")
+                raise error("library_track_missing")
             key = (scope, number, source)
             prior = cache.probes.get(key)
             if save:
@@ -176,7 +177,7 @@ def _single(item, *, save, payload=None):
     ) as read:
         result = read(*pair)
         if payload is not None and result[0] != payload:
-            raise ValueError("试听原件与库内同一位置的内容不一致")
+            raise error("preview_original_mismatch")
         return result
 
 
@@ -192,7 +193,7 @@ def listen(item, prior=None):
     pair = item["id"], item["source"]
     folder, hits = automatic.stored(args, [pair])
     if pair not in hits:
-        raise ValueError("媒体库中找不到这条音频的原件")
+        raise error("library_track_missing")
     clip = hits[pair]
     loc = clip.location
     path = Objects(folder.parents[1] / "objects").path(
@@ -201,11 +202,11 @@ def listen(item, prior=None):
     stamp = identity(path.stat())
     if prior is not None:
         if stamp != prior[2] or loc["sha256"] != prior[1]["sha256"]:
-            raise ValueError("媒体库原件已变化，请重新选择声音")
+            raise error("library_original_changed")
         return prior
     data = clip.read()
     if stamp != identity(path.stat()):
-        raise ValueError("读取期间媒体库原件已变化")
+        raise error("library_original_changed")
     return data, loc, stamp
 
 
@@ -220,7 +221,7 @@ def parameters(data):
 
     items = data["items"]
     if not 1 <= len(items) <= 16:
-        raise ValueError("一次可查 1 至 16 个音频位置")
+        raise error("probe_count_invalid")
     evidence = {}
     args = prepare(checked_request(data["scope"], data["stamp"], evidence))
     save = data.get("save") is True and not args.offline
@@ -246,9 +247,16 @@ def parameters(data):
                     values.append(previous)
                     continue
                 ext = "ogg" if location.get("lobby") else "wem"
-                info = probe_buffer(raw, filename_hint=f"{number}.{ext}", config=config)
+                try:
+                    info = probe_buffer(
+                        raw, filename_hint=f"{number}.{ext}", config=config
+                    )
+                except (ValueError, PyVGMStreamError) as exc:
+                    raise error(
+                        "audio_decode_failed", type(exc), media_id=number
+                    ) from exc
                 if info.sample_rate <= 0 or info.play_samples <= 0:
-                    raise ValueError("没有可确认的时长")
+                    raise error("duration_unavailable")
                 values.append(
                     {
                         "duration": info.play_samples / info.sample_rate,
@@ -258,7 +266,15 @@ def parameters(data):
                     }
                 )
             except (OSError, EOFError, ValueError, PyVGMStreamError) as exc:
-                values.append({"error": str(exc), "saveError": save and not available})
+                request_id = diagnostics.request_id()
+                diagnostics.background("parameters", request_id, exc)
+                values.append(
+                    {
+                        **error_fields(exc),
+                        "request_id": request_id,
+                        "saveError": save and not available,
+                    }
+                )
     for key, value in zip(keys, values, strict=True):
         if "error" not in value:
             cache.parameters.put(key, value)

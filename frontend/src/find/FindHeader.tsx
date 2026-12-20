@@ -1,4 +1,7 @@
 import { Icon } from '../shared/Icon';
+import { t, useLanguage } from '../shared/i18n';
+import { label } from '../shared/labels';
+import { entryName, skinName } from '../shared/track-labels';
 import { createRoot } from 'react-dom/client';
 import { Portrait } from '../shared/Portrait';
 import { Segments } from '../shared/Segments';
@@ -34,24 +37,29 @@ function Header({
   onQuery,
   onView,
 }: Props) {
+  useLanguage();
   const { numbers, tracks, lobbyTracks, q, view, type } = filters.m;
   const skin = skins.find((s) => s.skin === numbers[0]);
   const text =
     numbers.length > 1
       ? !selection && numbers.length === skins.length
-        ? '全部皮肤'
-        : '已选 ' + numbers.length + ' 款'
+        ? t('全部皮肤', 'All skins')
+        : t(`已选 ${numbers.length} 款`, `${numbers.length} skins selected`)
       : skin
-        ? skin.skin + ' · ' + (skin.skin === 0 ? '原皮肤' : skin.name)
+        ? skin.skin + ' · ' + skinName(skin.name, skin.skin)
         : '';
-  const mode = !selection ? '' : mixed ? '普通 + 经典' : selection.has(entry.id) ? '普通' : '经典';
+  const mode = !selection
+    ? ''
+    : mixed
+      ? t('普通 + 经典', 'Both modes')
+      : label(selection.has(entry.id) ? 'ordinary' : 'classic');
   const placeholder =
     entry.group === 'item'
-      ? '搜装备名称、装备 ID、事件或媒体 ID'
+      ? t('搜装备名称、装备 ID、事件或媒体 ID', 'Item name, ID, event or media ID')
       : entry.group === 'champion'
-        ? '搜技能、动作、关联对象或媒体 ID'
-        : '搜分类、事件或媒体 ID';
-  const present = (Object.keys(types) as (keyof typeof types)[]).filter(
+        ? t('搜技能、动作、关联对象或媒体 ID', 'Ability, action, target or media ID')
+        : t('搜分类、事件或媒体 ID', 'Category, event or media ID');
+  const present = types.filter(
     (k) => k === 'ALL' || tracks.some((t) => t.type === k) || lobbyTracks.some((t) => t.type === k),
   );
   return (
@@ -60,13 +68,19 @@ function Header({
         <div className="hero-id" id="hero">
           <Portrait entry={entry} size={36} />
           <div className="object-title">
-            <b>{entry.name}</b>
+            <b title={entryName(entry)}>{entryName(entry)}</b>
             <small>{entrySubtitle(entry)}</small>
           </div>
           {skin || classic ? (
-            <button className="skin-inline-btn" id="skin" data-tip="选择皮肤" onClick={onSkins}>
-              <span>{text || '选择皮肤'}</span>
-              <small>{mode || (classic ? '含经典' : '(' + skins.length + ')')}</small>
+            <button
+              className="skin-inline-btn"
+              id="skin"
+              data-tip={t('选择皮肤', 'Choose skins')}
+              aria-label={[t('选择皮肤', 'Choose skins'), text, mode].filter(Boolean).join(' · ')}
+              onClick={onSkins}
+            >
+              <span title={text}>{text || t('选择皮肤', 'Choose skins')}</span>
+              <small>{mode || (classic ? t('含经典', 'Incl. Classic') : '(' + skins.length + ')')}</small>
               <Icon name="chevronDown" />
             </button>
           ) : entry.group === 'champion' && busy ? (
@@ -76,8 +90,8 @@ function Header({
         <div className="seg" id="views">
           <Segments
             options={[
-              ['events', '按事件'],
-              ['media', '按媒体'],
+              ['events', t('按事件', 'Events')],
+              ['media', t('按媒体', 'Media')],
             ]}
             value={view}
             attribute="view"
@@ -91,13 +105,14 @@ function Header({
           type="search"
           id="search"
           placeholder={placeholder}
-          aria-label="搜索当前对象"
+          aria-label={t('搜索当前对象', 'Search this entry')}
+          title={placeholder}
           value={q}
           onChange={(event) => onQuery(event.target.value)}
         />
         <div className="seg" id="types" hidden={present.length < 3 && !present.includes('MUS')}>
           <Segments
-            options={present.map((key) => [key, types[key]] as const)}
+            options={present.map((key) => [key, key === 'SFX' ? t('音效', 'SFX') : label(key)] as const)}
             value={type}
             attribute="type"
             onChange={(key) => {

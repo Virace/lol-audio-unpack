@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
-import { api, errorText } from '../shared/http';
+import { api, errorText, localizedError, localizedMessage, requestSuffix } from '../shared/http';
+import { t, formatNumber, useLanguage } from '../shared/i18n';
 import { clearProblem, closeDialog, CopyNumber, problem, showDialog, toast } from '../shared/dialog';
 import { stop } from '../player/player';
 
 type Progress = {
   status: 'running' | 'paused' | 'failed' | 'done';
   message?: string;
+  message_code?: string;
   done?: number;
   total?: number;
   error?: string;
@@ -13,6 +15,7 @@ type Progress = {
 };
 
 function Migration({ chooseOutput }: { chooseOutput: () => void }) {
+  useLanguage();
   const [state, setState] = useState<Progress>();
   const [resuming, setResuming] = useState(false);
   const stopped = state?.status === 'paused' || state?.status === 'failed';
@@ -61,10 +64,17 @@ function Migration({ chooseOutput }: { chooseOutput: () => void }) {
     }
   }
 
-  const count = state?.total ? `${state.done} / ${state.total} 个文件` : `已检查 ${state?.done} 个文件`;
+  const amount = formatNumber(state?.done ?? 0);
+  const count = state?.total
+    ? amount + ' / ' + formatNumber(state.total) + t(' 个文件', ' files')
+    : t('已检查 ' + amount + ' 个文件', 'Files checked · ' + amount);
   return (
     <>
-      <p id="move-message">{stopped ? '迁移已暂停' : (state?.message ?? '正在检查文件…')}</p>
+      <p id="move-message">
+        {stopped
+          ? t('迁移已暂停', 'Move paused')
+          : localizedMessage(state?.message_code, state?.message ?? t('正在检查文件…', 'Checking files…'))}
+      </p>
       <progress
         id="move-progress"
         hidden={stopped}
@@ -72,26 +82,41 @@ function Migration({ chooseOutput }: { chooseOutput: () => void }) {
         value={state?.total ? state.done : undefined}
       />
       <div id="move-count" className="muted">
-        {stopped ? state.error || '上次迁移未完成，继续时会核对已移动的文件。' : state && count}
+        {stopped
+          ? localizedError(state) ||
+            t(
+              '上次迁移未完成，继续时会核对已移动的文件。',
+              'The last move did not finish. Resuming will verify files already moved.',
+            )
+          : state && count}
         {state?.request_id && (
           <>
-            {' '}
-            · 编号 {state.request_id}
+            {requestSuffix(state.request_id)}
             <CopyNumber number={state.request_id} />
           </>
         )}
       </div>
       {stopped && (
         <button className="btn btn-primary" onClick={retry} disabled={resuming}>
-          {state.status === 'paused' ? '继续迁移' : '重新选择目录'}
+          {state.status === 'paused' ? t('继续迁移', 'Resume move') : t('重新选择目录', 'Choose another folder')}
         </button>
       )}
-      <p>完成后自动返回工作台。已经导出的文件仍在原处。</p>
+      <p>
+        {t(
+          '完成后自动返回工作台。已经导出的文件仍在原处。',
+          'The workbench will reopen automatically. Existing exports stay where they are.',
+        )}
+      </p>
     </>
   );
 }
 
 export function migrationView(chooseOutput: () => void) {
   stop();
-  showDialog('迁移已保存的声音', <Migration chooseOutput={chooseOutput} />, undefined, true);
+  showDialog(
+    () => t('迁移已保存的声音', 'Move saved audio'),
+    <Migration chooseOutput={chooseOutput} />,
+    undefined,
+    true,
+  );
 }

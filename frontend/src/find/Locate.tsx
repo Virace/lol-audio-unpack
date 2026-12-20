@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import { api } from '../shared/common';
 import { ServiceDisconnected, errorText } from '../shared/http';
-import { closeDialog, showDialog } from '../shared/dialog';
+import { closeDialog, showDialog, DialogFooter } from '../shared/dialog';
+import { t, useLanguage } from '../shared/i18n';
+import { entryName } from '../shared/track-labels';
 import { basename } from './catalog';
 import type { CatalogEntry } from './FindRoster';
 import type { TrackScope } from '../shared/track-types';
@@ -16,8 +18,9 @@ type Props = {
 };
 
 function LocationSearch({ id, queue, entryScope, onChoose }: Props) {
+  useLanguage();
   const [found, setFound] = useState<Result[]>([]);
-  const [skipped, setSkipped] = useState<string[]>([]);
+  const [skipped, setSkipped] = useState<{ entry: CatalogEntry; error: unknown }[]>([]);
   const [checked, setChecked] = useState(0);
   const [done, setDone] = useState(false);
   useEffect(() => {
@@ -32,7 +35,7 @@ function LocationSearch({ id, queue, entryScope, onChoose }: Props) {
         } catch (error) {
           if (signal.aborted) return;
           if (error instanceof ServiceDisconnected) break;
-          setSkipped((previous) => [...previous, entry.name + ' · ' + errorText(error)]);
+          setSkipped((previous) => [...previous, { entry, error }]);
         }
         setChecked((count) => count + 1);
       }
@@ -43,28 +46,19 @@ function LocationSearch({ id, queue, entryScope, onChoose }: Props) {
   }, [queue, entryScope, id]);
 
   const matches = found.reduce((total, r) => total + r.hits.length, 0);
+  const current = queue[checked] && entryName(queue[checked]);
   return (
     <>
       <div id="scan" className="muted">
         {done
-          ? '已查 ' +
-            checked +
-            '/' +
-            queue.length +
-            ' 个对象 · 找到 ' +
-            matches +
-            ' 处 · 未核实 ' +
-            skipped.length +
-            ' 个对象'
-          : '正在查询 ' +
-            queue[checked]?.name +
-            ' · ' +
-            checked +
-            '/' +
-            queue.length +
-            ' · 已找到 ' +
-            matches +
-            ' 处'}
+          ? t(
+              `已查 ${checked}/${queue.length} 个对象 · 找到 ${matches} 处 · 未核实 ${skipped.length} 个对象`,
+              `Checked ${checked} of ${queue.length} · Found ${matches} · Unverified ${skipped.length}`,
+            )
+          : t(
+              `正在查询 ${current} · ${checked}/${queue.length} · 已找到 ${matches} 处`,
+              `Checking ${current} · ${checked}/${queue.length} · Found ${matches}`,
+            )}
       </div>
       <div id="hits">
         {found.map(({ entry, hits }) => {
@@ -72,9 +66,10 @@ function LocationSearch({ id, queue, entryScope, onChoose }: Props) {
           return (
             <div key={entry.id} className="info-card">
               <b>
-                {entry.name} · {hits.length} 个位置
+                {entryName(entry)} · {hits.length}
+                {t(' 个位置', hits.length === 1 ? ' location' : ' locations')}
               </b>
-              <div className="mono">{hits.map((h) => basename(h.source)).join('、')}</div>
+              <div className="mono">{hits.map((h) => basename(h.source)).join(t('、', ', '))}</div>
               {(skins.length ? skins : [undefined]).map((n) => (
                 <button
                   key={n ?? 'all'}
@@ -84,7 +79,7 @@ function LocationSearch({ id, queue, entryScope, onChoose }: Props) {
                     onChoose(entry, true, n, String(id));
                   }}
                 >
-                  {n === undefined ? '查看媒体' : '皮肤 ' + n}
+                  {n === undefined ? t('查看媒体', 'View media') : t('皮肤 ', 'Skin ') + n}
                 </button>
               ))}
             </div>
@@ -92,11 +87,24 @@ function LocationSearch({ id, queue, entryScope, onChoose }: Props) {
         })}
       </div>
       <details id="skipped" hidden={!skipped.length}>
-        <summary>未核实的对象</summary>
-        {skipped.map((message, i) => (
-          <p key={i}>{message}</p>
+        <summary>{t('未核实的对象', 'Unverified entries')}</summary>
+        {skipped.map(({ entry, error }) => (
+          <p key={entry.id}>
+            {entryName(entry)} · {errorText(error)}
+          </p>
         ))}
       </details>
+      <DialogFooter>
+        <small>
+          {t(
+            '查询当前来源的全部对象和皮肤。关闭窗口即停止后续查询。',
+            'Searching all entries and skins in this source. Close this dialog to stop.',
+          )}
+        </small>
+        <button className="btn btn-sec" id="end" onClick={closeDialog}>
+          {t('关闭', 'Close')}
+        </button>
+      </DialogFooter>
     </>
   );
 }
@@ -113,13 +121,7 @@ export function showLocationSearch(
       Number(b === current) - Number(a === current) || Number(b.group === 'map') - Number(a.group === 'map'),
   );
   showDialog(
-    '查找媒体 ID ' + id,
+    () => t('查找媒体 ID ', 'Find media ID ') + id,
     <LocationSearch id={id} queue={queue} entryScope={entryScope} onChoose={onChoose} />,
-    <>
-      <small>查询当前来源的全部对象和皮肤。关闭窗口即停止后续查询。</small>
-      <button className="btn btn-sec" id="end" onClick={closeDialog}>
-        关闭
-      </button>
-    </>,
   );
 }

@@ -1,0 +1,8 @@
+{
+  "invalid_language": {"zh": "软件语言和命名语言只能是 zh 或 en。", "en": "Use zh or en for the message and naming languages."},
+  "file_not_found": {"zh": "找不到所需文件或目录，请检查来源和保存位置。", "en": "A required file or folder is missing. Check the source and destination."},
+  "file_exists": {"zh": "目标已存在，请检查已有文件或另选位置。", "en": "The destination already exists. Check the existing file or choose another path."},
+  "permission_denied": {"zh": "没有访问权限，请检查目录权限或文件占用情况。", "en": "Access denied. Check folder permissions and whether the file is in use."},
+  "io_error": {"zh": "文件读写失败，请检查路径、权限和磁盘空间。", "en": "Could not read or write the file. Check the path, permissions and available disk space."},
+  "operation_failed": {"zh": "操作失败，请检查来源和选择后重试。", "en": "The operation failed. Check the source and your selection, then try again."}
+}

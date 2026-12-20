@@ -2,11 +2,23 @@
 
 from collections import Counter
 
+from ..messages import message
 from .positions import SavedSelection, group_positions, retry_groups
 
 
 def _target(value):
     return value.replace("map:", "map-", 1)
+
+
+def display_overall(overall):
+    """旧记录只保存了中文单位。保留未知单位，不按标题猜任务范围。"""
+    unit = overall.get("unit_id") or {"条": "tracks", "个对象": "objects"}.get(
+        overall.get("unit")
+    )
+    if unit not in ("tracks", "objects"):
+        return overall
+    code = "task_tracks_unit" if unit == "tracks" else "task_objects_unit"
+    return dict(overall, unit_id=unit, unit=message(code))
 
 
 class Progress:
@@ -84,12 +96,14 @@ class Progress:
         return self.snapshot()
 
     def snapshot(self):
-        return {
-            "total": self.total,
-            "completed": self.finished,
-            "unit": "条" if self.by_item else "个对象",
-            **self.display.get(self.current, {}),
-        }
+        return display_overall(
+            {
+                "total": self.total,
+                "completed": self.finished,
+                "unit_id": "tracks" if self.by_item else "objects",
+                **self.display.get(self.current, {}),
+            }
+        )
 
     def finalize(self, rows):
         for row in rows:

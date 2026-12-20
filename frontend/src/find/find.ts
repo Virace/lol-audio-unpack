@@ -1,4 +1,5 @@
 import { onReconnect } from '../shared/http';
+import { t } from '../shared/i18n';
 import { renderRoster, type CatalogEntry } from './FindRoster';
 import { searchMode } from '../shared/navigation';
 import { renderHeader } from './FindHeader';
@@ -234,7 +235,7 @@ async function enter(entry: CatalogEntry, number?: Choice, keep = false, mediaId
 
 function applyFilter(next: Partial<Selection & { view: string }>) {
   if (model.signal.aborted) return;
-  if (next.group === '音乐' || next.tag === '音乐' || next.type === 'MUS') {
+  if (next.group === 'music' || next.tag === 'music' || next.type === 'MUS') {
     next = { type: 'MUS', group: '', tag: '', raw: '', subject: '' };
   }
   Object.assign(model, next);
@@ -450,13 +451,19 @@ function renderSelection() {
         t.scope.map === scope.map &&
         t.stamp !== stamp,
     );
-  const warning = [
-    !review && model.warning,
-    !review && model.lobbyWarning,
-    changed && '部分已选声音的来源已变化，请在清单中移除并重新勾选。',
-  ]
-    .filter(Boolean)
-    .join(' · ');
+  const { warning: sourceWarning, lobbyWarning } = model;
+  const warning = () =>
+    [
+      !review && sourceWarning?.(),
+      !review && lobbyWarning?.(),
+      changed &&
+        t(
+          '部分已选声音的来源已变化，请在清单中移除并重新勾选。',
+          'Some selected sources changed. Remove those sounds from the list and select them again.',
+        ),
+    ]
+      .filter(Boolean)
+      .join(' · ');
   renderSelectionBar({
     warning,
     summary: model.summary,
@@ -500,9 +507,7 @@ function changeQuery(query: string) {
   const term = model.q.trim();
   if (
     /^id[:：]/i.test(term) ||
-    (/^\d+$/.test(term) &&
-      model.tracks.some((t) => String(t.id) === term && !t.events?.length) &&
-      !model.events.some((e) => e.words.includes(term)))
+    (/^\d+$/.test(term) && model.tracks.some((t) => String(t.id) === term && !t.events?.length))
   )
     model.view = 'media';
   refresh();

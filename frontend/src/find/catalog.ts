@@ -1,3 +1,6 @@
+import { language, t, type Language } from '../shared/i18n';
+import { localizedError } from '../shared/http';
+import { label, labelId, subjectName } from '../shared/labels';
 import { soundQuery } from '../shared/sound-query';
 import { choice } from './sound-selection';
 import type { Model, Option } from './filter-results';
@@ -19,116 +22,151 @@ type EventModel = {
 type CatalogModel = Model & { mixed?: boolean; busy?: boolean };
 type Result = Omit<Group, 'start'>;
 
-// 标签只帮助检索。关联和位置始终来自服务端的本版声明。
-export { types } from '../shared/track-types';
+// 目录顺序不随译文变化。关联和位置始终来自服务端的本版声明。
 const families = [
-  '大厅',
-  '战斗',
-  '技能',
-  '互动',
-  '行动',
-  '对局',
-  '音乐',
-  '界面与提示',
-  '玩法',
-  '场景',
-  '模式',
-  '其他',
+  'lobby',
+  'combat',
+  'ability',
+  'interaction',
+  'action',
+  'match',
+  'music',
+  'ui_alerts',
+  'gameplay',
+  'scene',
+  'mode',
+  'other',
 ];
 // 大厅 OGG 有可浏览的分类，没有 Wwise 事件名、动作或皮肤归属。
-const lobbySection = { group: '大厅', tag: '选人阶段', subjects: [] };
+const lobbySection = { group: 'lobby', tag: 'champion_select', subjects: [] };
 const order = [
-  '攻击',
-  '击杀',
-  '助攻',
+  'attack',
+  'kill',
+  'assist',
   'P',
   'Q',
   'W',
   'E',
   'R',
-  '技能',
-  '初遇',
-  '对话',
-  '互动',
-  '移动',
-  '待机',
-  '回城',
-  '死亡',
-  '复活',
-  '商店',
-  '装备',
-  '信号',
-  '升级',
-  '界面',
-  '系统播报',
-  '表情',
-  '符文',
-  '召唤师技能',
-  '强化符文',
-  '终极技能',
-  '环境',
-  '建筑',
-  '小兵',
-  '地图单位',
-  '音乐',
-  '音乐相关音效',
-  '棋子',
-  '棋盘',
-  '羁绊',
-  '赛季机制',
-  '活动',
-  '对局',
-  '模式',
+  'ability',
+  'first_encounter',
+  'dialogue',
+  'interaction',
+  'movement',
+  'idle',
+  'recall',
+  'death',
+  'respawn',
+  'shop',
+  'item',
+  'ping',
+  'level_up',
+  'interface',
+  'announcer',
+  'emote',
+  'rune',
+  'summoner_spell',
+  'augment',
+  'ultimate_ability',
+  'environment',
+  'building',
+  'minion',
+  'map_unit',
+  'music',
+  'music_sfx',
+  'unit',
+  'arena',
+  'trait',
+  'set_mechanic',
+  'event',
+  'match',
+  'mode',
 ];
 
-const labels: Record<string, string> = { P: '被动 P', Q: 'Q', W: 'W', E: 'E', R: 'R 大招' };
-const filters: Record<string, string> = { ...labels, 互动: '表情动作', 技能: '未分槽', 模式: '其他模式' };
+function actionTitle(tag: string, lang: Language) {
+  if (tag === 'P') return lang === 'zh' ? label('passive', lang) + ' P' : 'P ' + label('passive', lang);
+  if (tag === 'R') return 'R ' + label('ultimate', lang);
+  return label(tag, lang);
+}
+
+function filterTitle(tag: string) {
+  if (tag === 'interaction') return t('表情动作', 'Emotes');
+  if (tag === 'ability') return t('未分槽', 'No Ability Key');
+  if (tag === 'mode') return t('其他模式', 'Other Modes');
+  return actionTitle(tag, language());
+}
+
+/** 切换语言时重新组合说明，游戏自带的技能、皮肤和装备名保持原文。 */
+export function eventLabel(e: EventInfo, lang: Language = language()): string {
+  if (e.itemHint != null) return (lang === 'zh' ? '编号线索 ' : 'ID Hint ') + e.itemHint;
+  if (e.itemName) return e.itemName;
+  const names = e.subjects.map((subject) => {
+    const name = subjectName(subject.name, lang);
+    return subject.kind === 'skin_line' ? name + (lang === 'zh' ? '（系列）' : ' (skin line)') : name;
+  });
+  return [
+    e.mode && e.mode !== 'both_modes' && label(e.mode, lang),
+    e.tag === 'other' ? e.category : e.abilityName || actionTitle(e.tag, lang),
+    e.detail && label(e.detail, lang),
+    names.join(lang === 'zh' ? '、' : ', '),
+    e.control_only && label('control_only', lang),
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+function indexWords(e: EventInfo) {
+  // 关键词始终来自两套词义及本地资料，与打开页面时的界面语言无关。
+  const keys = new Set([e.group, e.tag, e.detail, ...e.subjects.map((s) => s.kind)]);
+  const words = [e.name, e.category, e.abilityName];
+  for (const key of keys) if (key) words.push(key, label(key, 'zh'), label(key, 'en'));
+  if (e.slot) words.push(e.slot + '技能', actionTitle(e.slot, 'zh'), actionTitle(e.slot, 'en'));
+  if (e.control_only) words.push(label('control_only', 'zh'), label('control_only', 'en'));
+  for (const s of e.subjects) {
+    words.push(s.name, s.title, s.hero, ...(s.series ?? []));
+    if (s.name.startsWith('subject_')) words.push(subjectName(s.name, 'zh'), subjectName(s.name, 'en'));
+    if (s.number != null) {
+      words.push('皮肤 ' + s.number + '号', 'skin ' + s.number);
+      if (s.hero) words.push(s.hero + s.number);
+    }
+  }
+  return words.filter(Boolean).join(' ').toLowerCase();
+}
+
+function normalizeSubject(subject: Section['subjects'][number]) {
+  const kind = labelId(subject.kind);
+  const id = labelId(subject.name);
+  const name = ['skin_line', 'region', 'monster'].includes(kind) && id.startsWith('subject_') ? id : subject.name;
+  return { ...subject, kind, name };
+}
 
 export function attachEvents(model: EventModel, events: RawEvent[]) {
   const index = new Map(model.tracks.map((t) => [JSON.stringify([t.id, t.source]), t]));
   for (const t of model.tracks) t.events = [];
   const linked = events.map((raw) => {
     const tracks = raw.targets.map((pair) => index.get(JSON.stringify(pair))).filter((t) => t !== undefined);
-    // 兼容仍由旧服务返回的单一关联对象和扁平标签。两侧引用同一个事件，不复制动作和诊断。
-    const e: EventInfo = Object.assign(raw, {
+    // 兼容旧服务的单一关联对象和扁平标签。双方引用同一事件，不复制动作和诊断。
+    const e: EventInfo = {
+      ...raw,
       fromParent: model.parentEvents?.has(JSON.stringify([raw.category, raw.name, raw.hash])),
       tracks,
-      group: raw.group ?? raw.tag,
-      subjects: raw.subjects ?? (raw.subject ? [raw.subject] : []),
-      label: '',
+      tag: labelId(raw.tag),
+      group: labelId(raw.group ?? raw.tag),
+      detail: raw.detail && labelId(raw.detail),
+      subjects: (raw.subjects ?? (raw.subject ? [raw.subject] : [])).map(normalizeSubject),
+      abilityName: raw.slot && model.abilities[raw.slot],
+      get label(): string {
+        return eventLabel(this);
+      },
       words: '',
-    });
+    };
     for (const t of tracks) t.events!.push(e);
     // 事件名中有 MUS，但实际只引用了音效库。保留原名、原始分类和关联。
-    if (e.tag === '音乐' && tracks.length && tracks.every((t) => t.type === 'SFX')) {
-      e.tag = '音乐相关音效';
-      if (e.group === '音乐') e.group = '音乐相关音效';
+    if (e.tag === 'music' && tracks.length && tracks.every((t) => t.type === 'SFX')) {
+      e.tag = 'music_sfx';
+      if (e.group === 'music') e.group = 'music_sfx';
     }
-    const related = e.subjects;
-    const names = related.map((s) => (s.kind === '皮肤系列' ? s.name + '（系列）' : s.name)).join('、');
-    const action = (e.slot && model.abilities[e.slot]) || labels[e.tag] || e.tag;
-    e.label = [e.tag === '其他' ? e.category : action, e.detail, names, e.control_only ? '控制动作' : '']
-      .filter(Boolean)
-      .join(' · ');
-    e.words = [
-      e.name,
-      e.category,
-      e.group,
-      e.tag,
-      e.label,
-      e.slot && labels[e.slot],
-      e.slot && e.slot + '技能',
-      ...related.flatMap((s) => [
-        s.kind,
-        s.title,
-        s.hero,
-        s.series?.join(' '),
-        s.number != null ? '皮肤 ' + s.number + '号 ' + s.hero + s.number : '',
-      ]),
-    ]
-      .filter(Boolean)
-      .join(' ')
-      .toLowerCase();
+    e.words = indexWords(e);
     return e;
   });
   model.events = linked;
@@ -156,18 +194,16 @@ export function visibleEvent(model: Model, event: EventInfo) {
 
 // 目录和筛选采用同一顺序，分类内沿用原始事件顺序。
 export function orderEvents<T extends Pick<Result, 'section'>>(list: T[]) {
-  const rank = (values: string[], key: string) => {
-    const i = values.indexOf(key);
-    return i < 0 ? values.length : i;
+  const compare = (values: string[], left: string, right: string) => {
+    if (left === right) return 0;
+    const a = values.indexOf(left);
+    const b = values.indexOf(right);
+    if (a === b) return left < right ? -1 : 1;
+    return a < 0 ? 1 : b < 0 ? -1 : a - b;
   };
   return list.sort(({ section: a }, { section: b }) => {
     if (!a || !b) return Number(!a) - Number(!b);
-    return (
-      rank(families, a.group) - rank(families, b.group) ||
-      a.group.localeCompare(b.group) ||
-      rank(order, a.tag) - rank(order, b.tag) ||
-      a.tag.localeCompare(b.tag)
-    );
+    return compare(families, a.group, b.group) || compare(order, a.tag, b.tag);
   });
 }
 
@@ -179,7 +215,10 @@ export function tags(results: { section: Section }[], current: string, field: 't
   const keys = field === 'group' ? families : order;
   return [...new Set([...keys, ...counts.keys()])]
     .filter((k) => counts.has(k))
-    .map((k) => [k, k === '音乐' ? k : (field === 'tag' ? filters[k] || k : k) + ' ' + counts.get(k)]);
+    .map((k) => [
+      k,
+      k === 'music' ? label(k) : (field === 'tag' ? filterTitle(k) : label(k)) + ' ' + counts.get(k),
+    ]);
 }
 
 function hasLobby(model: Model) {
@@ -279,7 +318,7 @@ export function groups(model: CatalogModel, query = soundQuery(model)) {
           return true;
         })
       : hits;
-    if (byEvent && list.length) result.push({ heading: '未关联事件的音乐', list });
+    if (byEvent && list.length) result.push({ heading: 'unlinked_music', list });
     if (!byEvent) {
       for (let i = 0; i < list.length; i += 80) result.push({ list: list.slice(i, i + 80) });
     }
@@ -294,14 +333,17 @@ export function groups(model: CatalogModel, query = soundQuery(model)) {
 }
 
 export function describeEvent(e: EventInfo) {
-  if (e.control_only) return '纯控制动作，无播放候选';
-  if (e.error) return e.error;
+  if (e.control_only) return t('纯控制动作，无播放候选', 'Control action only. No playable clips.');
+  if (e.error) return localizedError(e);
   const notes: string[] = [];
-  if (e.missing_media?.length) notes.push('缺少媒体 ' + e.missing_media.join('、'));
-  if (e.unresolved_events?.length) notes.push('嵌套事件未决');
+  if (e.missing_media?.length) notes.push(t('缺少媒体 ', 'Missing media ') + e.missing_media.join(t('、', ', ')));
+  if (e.unresolved_events?.length) notes.push(t('嵌套事件未决', 'Unresolved nested events'));
   const status = e.play_status || e.status;
-  if (status !== 'complete' && status !== 'empty') notes.push('播放关系未确认 · ' + status);
-  return notes.join(' · ') || (e.tracks.length ? '' : '该范围内没有播放候选');
+  if (status !== 'complete' && status !== 'empty')
+    notes.push(t('播放关系未确认 · ', 'Unverified playback links · ') + status);
+  return (
+    notes.join(' · ') || (e.tracks.length ? '' : t('该范围内没有播放候选', 'No playable clips in this selection.'))
+  );
 }
 
 export function size(bytes: number) {

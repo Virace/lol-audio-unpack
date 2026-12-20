@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { t, useLanguage } from '../shared/i18n';
 import { api } from '../shared/http';
 import { closeDialog, DialogFooter, problem, showDialog } from '../shared/dialog';
 import { HiddenSkins, SkinOption } from './SkinRows';
@@ -78,7 +79,7 @@ async function choose(options: PickerOptions, selected: SkinSelection, load: Loa
     .then(load)
     .then((family) => prepareSkins(family, selected, options.music));
   const dialog = showDialog(
-    options.music ? '选择有音乐的皮肤' : '选择皮肤',
+    () => (options.music ? t('选择有音乐的皮肤', 'Choose skins with music') : t('选择皮肤', 'Choose skins')),
     <SkinPicker {...options} request={request} />,
   );
   dialog.querySelector<HTMLInputElement>('#skin-search')?.focus();
@@ -94,6 +95,7 @@ function SkinPicker({
   apply,
   request,
 }: PickerOptions & { request: Promise<Prepared> }) {
+  const lang = useLanguage();
   const [data, setData] = useState<Prepared>();
   const [failed, setFailed] = useState(false);
   const [query, setQuery] = useState('');
@@ -128,7 +130,7 @@ function SkinPicker({
 
   const rows = useMemo(
     () => (data ? skinRows(data.groups, mode, query.trim().toLowerCase(), only, collapse, expanded) : []),
-    [data, mode, query, only, collapse, expanded],
+    [data, mode, query, only, collapse, expanded, lang],
   );
   const visible = new Set(rows.flatMap((row) => row.items.map((s) => s.id)));
   const all = visible.size > 0 && [...visible].every((id) => picks.has(id));
@@ -139,12 +141,15 @@ function SkinPicker({
   const picked = data?.groups.filter((group) => group.variants.some((s) => picks.has(s.id))).length;
   const shown = rows.filter((row) => !row.modeRow).length;
   const status = data
-    ? `显示 ${shown} / ${data.groups.length} 款 · 已选 ${picked}`
+    ? t(
+        `显示 ${shown} / ${data.groups.length} 款 · 已选 ${picked}`,
+        `Showing ${shown} of ${data.groups.length} · ${picked} selected`,
+      )
     : failed
-      ? '无法核对两种模式的皮肤'
+      ? t('无法核对两种模式的皮肤', 'Could not compare skins across modes.')
       : classic
-        ? '正在核对两种模式的声音…'
-        : '正在查找独立音频…';
+        ? t('正在核对两种模式的声音…', 'Comparing audio across modes…')
+        : t('正在查找独立音频…', 'Looking for unique audio…');
 
   function commit(ids: Set<number>) {
     if (!data || signal.aborted || !ids.size) return;
@@ -176,7 +181,8 @@ function SkinPicker({
       <input
         className="input"
         type="search"
-        placeholder="皮肤名、序号或完整 ID"
+        placeholder={t('皮肤名、序号或完整 ID', 'Skin name, number or full ID')}
+        aria-label={t('搜索皮肤', 'Search skins')}
         id="skin-search"
         ref={filter}
         value={query}
@@ -190,7 +196,7 @@ function SkinPicker({
           <select
             id="skin-mode"
             className="input"
-            aria-label="筛选模式"
+            aria-label={t('筛选模式', 'Filter by mode')}
             disabled={!data}
             value={mode}
             onChange={(event) => {
@@ -200,9 +206,9 @@ function SkinPicker({
           >
             {data && (
               <>
-                <option value="">全部模式</option>
-                <option value={data.family.ordinary.alias}>普通模式</option>
-                <option value={data.family.classic?.alias}>经典模式</option>
+                <option value="">{t('全部模式', 'All modes')}</option>
+                <option value={data.family.ordinary.alias}>{t('普通模式', 'Standard')}</option>
+                <option value={data.family.classic?.alias}>{t('经典模式', 'Classic')}</option>
               </>
             )}
           </select>
@@ -218,7 +224,7 @@ function SkinPicker({
               resetRows();
             }}
           />
-          仅显示原皮和有独立音频的皮肤
+          {t('仅显示原皮和有独立音频的皮肤', 'Show only the base skin and skins with unique audio')}
         </label>
         <label className="line" hidden={only || !data?.shared} id="shared-option">
           <input
@@ -230,10 +236,10 @@ function SkinPicker({
               resetRows();
             }}
           />
-          收起重复款式
+          {t('收起重复款式', 'Collapse shared skins')}
         </label>
       </div>
-      <div className="line space">
+      <div className="line space wrap">
         <span className="muted" id="skin-count">
           {status}
         </span>
@@ -244,10 +250,10 @@ function SkinPicker({
             disabled={!visible.size}
             onClick={() => toggle(visible, !all)}
           >
-            {all ? '取消当前' : '全选当前'}
+            {all ? t('取消当前', 'Deselect visible') : t('全选当前', 'Select visible')}
           </button>
           <button className="btn btn-ghost btn-sm" id="skin-none" onClick={() => setPicks(new Set())}>
-            清空
+            {t('清空', 'Clear')}
           </button>
         </div>
       </div>
@@ -260,7 +266,7 @@ function SkinPicker({
       <div id="skin-list" ref={list}>
         {data &&
           (!rows.length
-            ? '无匹配皮肤'
+            ? t('无匹配皮肤', 'No matching skins')
             : rows.map((row, index) => (
                 <SkinOption
                   key={(row.modeRow ? 'mode-' : 'skin-') + row.id}
@@ -278,13 +284,16 @@ function SkinPicker({
       <DialogFooter>
         <small>
           {data && !music && !data.independent
-            ? '独立音频未核实，已列出所有款式'
+            ? t('独立音频未核实，已列出所有款式', 'Showing all skins. Unique audio could not be verified.')
             : batch
-              ? '点名称只选该款，多选后应用'
-              : '点名称查看声音，勾选多款合并浏览'}
+              ? t('点名称只选该款，多选后应用', 'Click a name for one skin, or check several and apply.')
+              : t(
+                  '点名称查看声音，勾选多款合并浏览',
+                  'Click a name to browse, or check several skins to compare.',
+                )}
         </small>
         <button className="btn btn-primary" id="skin-apply" disabled={!picks.size} onClick={() => commit(picks)}>
-          应用选择
+          {t('应用选择', 'Apply')}
         </button>
       </DialogFooter>
     </>

@@ -1,4 +1,5 @@
 import { useSyncExternalStore, type ComponentProps } from 'react';
+import { t, useLanguage } from '../shared/i18n';
 
 type Availability = { blocked: boolean; singleSave: boolean; singleAllowed: boolean; taskId?: string };
 let current: Availability = { blocked: false, singleSave: false, singleAllowed: true };
@@ -36,12 +37,18 @@ export function useTaskBlocked() {
 
 type Props = ComponentProps<'button'> & { count: number };
 export function ExportButton({ count, children, disabled, ...attributes }: Props) {
+  useLanguage();
   const { blocked, singleSave, singleAllowed } = useExportAvailability();
   const unavailable = disabled || !count || (count === 1 ? !singleAllowed : blocked);
-  const title = !count || !blocked ? '' : unavailable ? '请等待当前任务结束' : '批量处理期间可单条另存到其他目录';
+  const title =
+    !count || !blocked
+      ? ''
+      : unavailable
+        ? t('请等待当前任务结束', 'Wait for the current task to finish')
+        : t('批量处理期间可单条另存到其他目录', 'Save a track in a different folder while the batch runs');
   return (
     <button type="button" {...attributes} data-export-count={count} disabled={unavailable} title={title}>
-      {count === 1 && singleSave ? '单条另存为…' : children}
+      {count === 1 && singleSave ? t('单条另存为…', 'Save track as…') : children}
     </button>
   );
 }

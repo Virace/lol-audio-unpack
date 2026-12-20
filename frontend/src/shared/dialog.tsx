@@ -4,6 +4,8 @@ import { createPortal, flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { api, ServiceDisconnected } from './http';
 import { directories } from './paths';
+import { t, useLanguage } from './i18n';
+import { LanguagePicker } from './LanguagePicker';
 
 const dialog = document.getElementById('dialog') as HTMLDialogElement;
 const dialogRoot = createRoot(dialog);
@@ -16,14 +18,15 @@ let sequence = 0;
 export async function copyText(value: string) {
   try {
     await navigator.clipboard.writeText(value);
-    toast('已复制到剪贴板');
+    toast(t('已复制到剪贴板', 'Copied to clipboard'));
   } catch {
-    toast('无法复制，请检查浏览器的剪贴板权限');
+    toast(t('无法复制，请检查浏览器的剪贴板权限', 'Could not copy. Check clipboard permissions in your browser.'));
   }
 }
 
 export function CopyNumber({ number }: { number: string }) {
-  const [label, setLabel] = useState('复制编号');
+  useLanguage();
+  const [status, setStatus] = useState<'ready' | 'copied' | 'failed'>('ready');
   return (
     <button
       type="button"
@@ -32,35 +35,42 @@ export function CopyNumber({ number }: { number: string }) {
         const owner = event.currentTarget.parentElement;
         try {
           await navigator.clipboard.writeText(number);
-          setLabel('已复制');
+          setStatus('copied');
         } catch {
           if (owner) owner.style.userSelect = 'text';
-          setLabel('请手动复制');
+          setStatus('failed');
         }
       }}
     >
-      {label}
+      {status === 'copied'
+        ? t('已复制', 'Copied')
+        : status === 'failed'
+          ? t('请手动复制', 'Copy manually')
+          : t('复制编号', 'Copy ID')}
     </button>
   );
 }
 
 export function toast(text: string, folder?: () => void) {
   if (!text) return;
-  const number = String(text).match(/ · 编号 ([0-9a-f]{12})$/)?.[1];
+  const number = String(text).match(/ · (?:编号|ID) ([0-9a-f]{12})$/)?.[1];
   notices.render(
     <>
       {text}
       {folder ? (
-        <button onClick={folder}>打开所在文件夹</button>
+        <button onClick={folder}>{t('打开所在文件夹', 'Open folder')}</button>
       ) : (
         number && <CopyNumber key={number} number={number} />
       )}
     </>,
   );
   notice.hidden = false;
+  // 浏览器自动切换语言时，导出确认框也可能正开着。提示须能出现在模态框上方。
+  if (!notice.matches(':popover-open')) notice.showPopover();
   clearTimeout(timer);
   timer = window.setTimeout(
     () => {
+      notice.hidePopover();
       notice.hidden = true;
       notices.render(null);
     },
@@ -84,6 +94,7 @@ export function closeDialog() {
 }
 
 function DialogProblem() {
+  useLanguage();
   const [error, setError] = useState<Issue | null>(null);
   useLayoutEffect(() => {
     report = setError;
@@ -110,11 +121,12 @@ function DialogContent({
   footer,
   locked,
 }: {
-  title: string;
+  title: string | (() => string);
   children: ReactNode;
   footer?: ReactNode;
   locked: boolean;
 }) {
+  useLanguage();
   const [host, setHost] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => {
     if (!locked) return;
@@ -125,10 +137,11 @@ function DialogContent({
   return (
     <>
       <header className="modal-hd">
-        <b>{title}</b>
+        <b>{typeof title === 'function' ? title() : title}</b>
+        <LanguagePicker id="dialog-language" />
         <button
           className="btn btn-ghost btn-sm"
-          aria-label="关闭"
+          aria-label={t('关闭', 'Close')}
           id="close"
           hidden={locked}
           onClick={closeDialog}
@@ -148,7 +161,12 @@ function DialogContent({
 }
 
 // 先挂载输入控件再交给浏览器定位焦点。连续切换对话框时，迟到的 close 不能卸载新内容。
-export function showDialog(title: string, body: ReactNode, footer?: ReactNode, lockClose = false) {
+export function showDialog(
+  title: string | (() => string),
+  body: ReactNode,
+  footer?: ReactNode,
+  lockClose = false,
+) {
   flushSync(() =>
     dialogRoot.render(
       <DialogContent key={++sequence} title={title} footer={footer} locked={lockClose}>
@@ -185,7 +203,7 @@ export function PathField({
 }: PathProps) {
   const input = useRef<HTMLInputElement>(null);
   const [picking, setPicking] = useState(false);
-  const title = disabled ? '请等待当前任务结束' : undefined;
+  const title = disabled ? t('请等待当前任务结束', 'Wait for the current task to finish') : undefined;
   async function browse() {
     const current = input.current;
     const previous = current?.value;
@@ -227,7 +245,7 @@ export function PathField({
             title={title}
             onClick={browse}
           >
-            浏览…
+            {t('浏览…', 'Browse…')}
           </button>
         )}
       </span>

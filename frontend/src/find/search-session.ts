@@ -1,4 +1,5 @@
 import { errorText } from '../shared/http';
+import { t } from '../shared/i18n';
 import { $, api, toast } from '../shared/common';
 import { chooseSkin, chooseFamily } from '../skins/skins';
 import { scopeFor, type SearchCatalog, type SourceModel } from './find-source';
@@ -14,8 +15,8 @@ export type Search = SourceModel & {
   filters?: string;
   review?: Review;
   available: Row[];
-  summary: string;
-  empty?: { message: string; reveal: boolean };
+  summary: () => string;
+  empty?: { message: () => string; reveal: boolean };
   offset: number;
 };
 export type Choice = number | number[] | Map<string, number[]>;
@@ -58,7 +59,7 @@ export async function checkSource(m: Search, enter: Enter, renderSelection: () =
       const { stamp } = await api('media', { ...m.scope, known_stamp: m.stamp }, m.signal);
       if (m.signal.aborted) return;
       if (stamp === m.stamp) {
-        toast('当前来源未变化');
+        toast(t('当前来源未变化', 'The current source is unchanged.'));
         return;
       }
     }
@@ -147,7 +148,7 @@ export function prepareSearch(
     busy: true,
     showEmpty: false,
     available: [],
-    summary: '',
+    summary: () => '',
     offset: 0,
   };
   if (previous) {

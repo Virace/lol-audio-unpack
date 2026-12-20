@@ -4,9 +4,12 @@ import json
 import re
 from dataclasses import dataclass
 
+from ..messages import error
+from .labels import label
 from .resources import ChoiceRequired, Client
 
-CLASSIC = "经典召唤师峡谷"
+CLASSIC = label("classic_rift")
+_CLASSIC_EN = {label(key, "en").casefold() for key in ("classic", "classic_rift")}
 
 
 def is_special_alias(name: str) -> bool:
@@ -59,14 +62,14 @@ class Catalog:
             for p in (root, root / "LeagueClient")
             if (p / "Plugins/rcp-be-lol-game-data").is_dir()
         ]
-        if len(folders) != 1:
-            raise ValueError(
-                f"需要唯一的本地 rcp-be-lol-game-data 目录，找到 {folders}"
-            )
+        if not folders:
+            raise error("game_data_folder_missing")
+        if len(folders) > 1:
+            raise error("game_data_folder_ambiguous")
         folder = folders[0]
         self.language = "default"
         if locale and not re.fullmatch(r"[a-zA-Z]{2}_[a-zA-Z]{2}", locale):
-            raise ValueError(f"语言名称无效 {locale}")
+            raise error("audio_locale_invalid", requested=locale)
         if locale and client.track(folder / f"{locale}-assets.wad"):
             self.language = locale
         archives = client.catalog = Client(client.stack)
@@ -88,7 +91,7 @@ class Catalog:
                 self._ordinary[row["id"]] = row
                 self.heroes.append(self._summary(row))
         if not self.heroes:
-            raise ValueError("本地名单没有匹配的英雄资源包")
+            raise error("champion_archives_missing")
 
     @staticmethod
     def _summary(row):
@@ -105,7 +108,7 @@ class Catalog:
             or not row.get("contentId")
             or detail.get("contentId") != row["contentId"]
         ):
-            raise ValueError(f"无法核实 {row['alias']} 的原英雄及资源包")
+            raise error("prime_champion_unverified", champion=row["alias"])
         return dict(
             self._summary(row),
             special=CLASSIC,
@@ -128,7 +131,11 @@ class Catalog:
         results = [hero for hero in self.heroes if matches(hero)]
         # 只有命中关键词的经典英雄才需要读详情以核实共用包。
         for row in self._classic:
-            if word not in CLASSIC and not matches(self._summary(row)):
+            if (
+                word not in CLASSIC
+                and word not in _CLASSIC_EN
+                and not matches(self._summary(row))
+            ):
                 continue
             try:
                 results.append(self._linked(row))
@@ -154,14 +161,21 @@ class Catalog:
                 for h in self.heroes
                 if name.casefold() in {str(v).casefold() for v in h.values()}
             ]
-        if len(matches) != 1:
-            raise ChoiceRequired("champions", f"英雄名称无匹配或不唯一 {name}")
+        if not matches:
+            raise ChoiceRequired("champions", "champion_not_found", requested=name)
+        if len(matches) > 1:
+            raise ChoiceRequired(
+                "champions",
+                "champion_ambiguous",
+                requested=name,
+                available=[row["alias"] for row in matches],
+            )
         return matches[0]
 
     def details(self, hero):
         data = self.read(f"champions/{hero['id']}")
         if data["id"] != hero["id"] or data["alias"].lower() != hero["alias"].lower():
-            raise ValueError("英雄详情与名单不符")
+            raise error("champion_details_mismatch", champion=hero["alias"])
         return data
 
     def abilities(self, hero):
@@ -185,8 +199,12 @@ class Catalog:
                 row.get("relatedPrimeItemId"),
                 row.get("relatedPrimeContentId"),
             )
-            if not base <= item.id < base + 1000 or item.number in skins:
-                raise ValueError(f"皮肤 ID 超出英雄范围或重复 {item.id}")
+            if not base <= item.id < base + 1000:
+                raise error(
+                    "skin_id_out_of_range", skin_id=item.id, champion=hero["alias"]
+                )
+            if item.number in skins:
+                raise error("skin_id_duplicate", skin_id=item.id)
             skins[item.number] = item
 
         for skin in data["skins"]:
@@ -197,5 +215,5 @@ class Catalog:
             for chroma in skin.get("chromas") or ():
                 add(chroma, skin["id"], skins[skin["id"] % 1000].depth + 1)
         if 0 not in skins:
-            raise ValueError("英雄详情中没有基础皮肤")
+            raise error("base_skin_missing", champion=hero["alias"])
         return dict(sorted(skins.items()))

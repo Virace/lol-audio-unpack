@@ -1,18 +1,14 @@
 """把工作台勾选的媒体位置按来源和查询范围交给应用层。"""
 
-from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
 
-from ..app.collection import query_offline
-from ..app.layout import destinations
 from ..app.library import directory
 from ..app.paths import layout, local_path
 from ..app.report import compact, failure, totals
 from ..app.run import prepare
-from ..lookup.query import select
-from ..lookup.resources import Client
-from .browse import checked_request, selected_media
+from ..messages import error
+from .browse import checked_request
 from .delivery import (
     ExportLocation,
     export_options,
@@ -20,8 +16,15 @@ from .delivery import (
     layout_options,
     multiple_heroes,
     output_plan,
+    preview_paths,
 )
-from .positions import SavedSelection, failed_files, group_positions, retry_groups
+from .positions import (
+    RestoredSelection,
+    SavedSelection,
+    failed_files,
+    group_positions,
+    retry_groups,
+)
 
 
 def _label(scope):
@@ -47,31 +50,13 @@ def preview(payload):
             export=Path(layout()["output"]),
             format=payload["format"],
             select_ids=[number],
+            prefix_lobby=payload.get("prefix_lobby") is True,
             **layout_options(payload),
             layout_skin_ids=item["scope"].get("skin_ids", ()),
             preferred_events={(number, source): item.get("preferred")},
         )
     )
-    with ExitStack() as stack:
-        client = Client(stack)
-        result = {}
-        if args.offline:
-            locations, relations = query_offline(args, result)
-        else:
-            locations, relations = selected_media(
-                args, client, result, [(number, source)], evidence
-            )
-        pairs = [(number, select(locations, number, source))]
-        paths = destinations(args, locations, pairs, relations, None, result)
-        client.check()
-        return [
-            {
-                "folder": str(p.parent) if p.parent.parts else "",
-                "stem": p.stem,
-                "suffix": p.suffix,
-            }
-            for p in paths
-        ]
+    return preview_paths(args, keys={(number, source)}, evidence=evidence)
 
 
 def _export(group, options, retry, notify, products, primes):
@@ -119,14 +104,15 @@ def _hero_names(payload, groups, merge):
 def execute(payload: dict, on_progress=None, *, merge_history=None, capture=None):
     """每个范围独立复核，取消时保留已经交付的文件和未启动数量。"""
     if payload["action"] != "export":
-        raise ValueError("勾选的音频只支持导出")
+        raise error("selection_export_only")
     root = directory(local_path(payload["output"]))
     items = payload["items"]
     groups = group_positions(items)
+    multiple = items.multiple_ids if isinstance(items, RestoredSelection) else {}
     products = output_plan(payload, merge_history)
     prefix_lobby, primes = _hero_names(payload, groups, products.merge)
     if payload.get("filename") and len(groups) != 1:
-        raise ValueError("自定义文件名只能用于一个媒体位置")
+        raise error("export_single_position_required")
     options = {
         **export_options(payload),
         "export": root,
@@ -147,6 +133,8 @@ def execute(payload: dict, on_progress=None, *, merge_history=None, capture=None
     cancelled = False
     for key, retry in retries:
         group = groups[key]
+        ids = (retry or {}).get("multiple_ids", multiple.get(key))
+        options["layout_multiple_ids"] = frozenset(ids) if ids is not None else None
         name = _label(group.scope)
         row = {"target": name, "group": key}
         rows.append(row)

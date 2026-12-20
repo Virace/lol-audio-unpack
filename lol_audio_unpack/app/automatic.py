@@ -12,6 +12,7 @@ from time import time_ns
 
 from ..lookup.catalog import Catalog
 from ..lookup.resources import Client, Clip
+from ..messages import error
 from . import file_jobs, portraits
 from .library import Objects, directory, encode, fingerprint, read_json, store, versions
 from .manifest import link_events, record_of, scope_of, target_name
@@ -29,7 +30,7 @@ def is_automatic(folder):
 def _connect(folder, *, write=False):
     path = directory(folder) / _INDEX
     if path.is_symlink():
-        raise ValueError(f"媒体库索引不能是链接 {path}")
+        raise error("library_index_link", path=str(path))
     mode = "rwc" if write else "ro"
     return sqlite3.connect(f"{path.as_uri()}?mode={mode}", uri=True, timeout=15)
 
@@ -43,10 +44,10 @@ def _header(folder):
 def open_index(folder):
     """只读本版已发布的自动记录，计数和分页共用一次快照。"""
     if not _NAME.fullmatch(folder.name):
-        raise ValueError("无法识别自动保存的版本名")
+        raise error("automatic_version_invalid")
     info = _header(folder)
     if folder.name.split("-")[1] != fingerprint(encode(info))[:24]:
-        raise ValueError("媒体库版本与来源记录不符")
+        raise error("automatic_version_mismatch")
     with closing(_connect(folder)) as db:
         db.execute("BEGIN")
         yield info, db
@@ -71,8 +72,10 @@ def _target(db, name):
         "SELECT name,scope,revision,prime FROM targets WHERE revision>0 AND (? IS NULL OR name=? COLLATE NOCASE)",
         (name, name),
     ).fetchall()
+    if name is not None and not rows:
+        raise error("automatic_target_unavailable", name=name)
     if len(rows) != 1:
-        raise ValueError("请指定已自动保存的英雄或地图")
+        raise error("automatic_target_required")
     return rows[0]
 
 
@@ -237,10 +240,10 @@ def origin_for(options, client, result, *, lobby_source=None):
 def saved_version(name):
     """只接受媒体库内的自动版本名，存储位置迁移后按新根目录定位。"""
     if not isinstance(name, str) or not _NAME.fullmatch(name):
-        raise ValueError("媒体库版本无效")
+        raise error("library_version_invalid")
     folder = directory(versions(Path(layout()["library"])) / name)
     if not (folder / _INDEX).is_file():
-        raise ValueError("找不到对应的媒体库版本，请检查存储位置")
+        raise error("library_version_missing")
     return folder
 
 
@@ -283,7 +286,7 @@ def stored(options, pairs, *, client=None, result=None):
                     continue
                 item = json.loads(row[0])
                 if item["id"] != number or item["source"] != source:
-                    raise ValueError("媒体库索引与原件位置不符")
+                    raise error("library_position_mismatch")
                 item.pop("saved_at", None)
                 if not options.offline:
                     origin = origins.get(item.get("wad", item["path"]).casefold())
@@ -355,7 +358,7 @@ class Originals:
                 self.stats["version"] = str(folder)
                 break
         else:
-            raise ValueError("无法确认自动媒体库的来源版本")
+            raise error("automatic_source_unknown")
         self.inputs = {
             p.name.casefold(): fingerprint(encode(s)) for p, s in client.stamps.items()
         }
@@ -385,7 +388,7 @@ class Originals:
         if row:
             old = json.loads(row[0])
             if origin != row[1] or item["bytes"] != old["bytes"]:
-                raise ValueError("媒体库记录的物理来源已变化，请核对客户端版本")
+                raise error("original_source_changed")
             read = schedule(old["sha256"], self.objects.read, old)
             indexed = members.issubset(old.get("indexed", ()))
             return partial(
@@ -408,7 +411,7 @@ class Originals:
         self.client.check()
         path = self.objects.path(item["sha256"], lobby=bool(item.get("lobby")))
         if path.is_symlink():
-            raise ValueError(f"媒体库原件不能是链接 {path}")
+            raise error("library_original_link", path=str(path))
         written = schedule(item["sha256"], store, path, data, self.client.check)
         return partial(self._register, key, item, origin, data, written, False)
 
@@ -454,7 +457,7 @@ class Originals:
                 if row:
                     old = json.loads(row[0])
                     if old["sha256"] != item["sha256"]:
-                        raise ValueError("相同来源的原件内容不一致，已保留旧记录")
+                        raise error("original_content_conflict")
                     _union(item, old)
                     item["indexed"] = sorted(
                         set(item["indexed"]).union(old.get("indexed", ()))

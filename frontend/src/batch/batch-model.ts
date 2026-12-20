@@ -4,17 +4,7 @@ import type { Task, TaskContext } from '../tasks/task-types';
 import type { SkinSelection } from '../skins/skin-model';
 import { organizedOptions } from '../tasks/task-view';
 import { cleanPath } from '../shared/paths';
-
-export const actions = { archive: '保存到媒体库', export: '导出音频', audit: '检查事件' };
-export const modes = { archive: '批量入库', export: '音频导出', audit: '事件检查' };
-export const filters = { all: '全部', VO: '语音', SFX: '音效', MUS: '音乐', onlyLobby: '仅选人' };
-export const lobbyLabels = {
-  all: '选用语音、禁用语音和选人音效',
-  VO: '选用语音和禁用语音',
-  SFX: '选人音效',
-  MUS: '',
-  onlyLobby: '',
-};
+import { t } from '../shared/i18n';
 import type { Entry, Source } from '../shared/game-source';
 export type { Entry, Source } from '../shared/game-source';
 export type BatchContext = Omit<TaskContext, 'source'> & {
@@ -23,7 +13,7 @@ export type BatchContext = Omit<TaskContext, 'source'> & {
   task?: Task | null;
   choose: () => void;
   pick: (kind: 'directory') => Promise<string | null>;
-  start: (payload: BatchPayload) => Promise<unknown>;
+  start: (payload: BatchPayload & { label: string }) => Promise<unknown>;
 };
 
 type Target = { id: string; skins: number[] | null };
@@ -33,8 +23,8 @@ export type BatchState = {
   preset: string;
   tab: string;
   search: string;
-  action: keyof typeof actions;
-  filter: keyof typeof filters;
+  action: Task['action'];
+  filter: 'all' | 'VO' | 'SFX' | 'MUS' | 'onlyLobby';
   lobby: boolean;
   unique_only: boolean;
   output: string;
@@ -96,13 +86,11 @@ export function loadDraft(source: Source, options: typeof settings, previous?: B
 export const onlyLobby = (state: BatchState) => state.action !== 'audit' && state.filter === 'onlyLobby';
 export const onlyMusic = (state: BatchState) => state.action !== 'audit' && state.filter === 'MUS';
 
-export function scopeHint(unique: boolean, lobby: boolean, includesMap: boolean) {
-  if (!unique) return lobby ? '包含所选模式的共用选人音频。' : '包含所选皮肤共用的声音，无需另选原皮。';
-  if (lobby) return '若选普通模式，保留全部选人音频。经典模式只取与普通版不同的选人音频。';
-  return (
-    '普通皮肤跳过与原皮或主款共用的声音，已选原皮保留。经典模式只取普通版所有皮肤都没有的声音。' +
-    (includesMap ? '地图不受影响。' : '')
-  );
+export const supportsLobby = (filter: BatchState['filter']) =>
+  filter === 'all' || filter === 'VO' || filter === 'SFX';
+
+export function targetMode(group: Entry[], id: string) {
+  return group.length > 1 ? (id === group[0].id ? 'regular' : 'classic') : '';
 }
 
 // 确认框与提交共用此快照，避免确认期间的音乐查询改变处理范围。
@@ -115,13 +103,13 @@ export function buildPayload(
   const { action, filter, format } = state;
   const { selected, hasHero } = range;
   const isExport = action === 'export';
-  if (!selected.length) throw new Error('本次没有可用目标');
+  if (!selected.length) throw new Error(t('本次没有可用目标', 'No targets match this selection.'));
   const targets = selected.flatMap(({ group, targets }) =>
     targets.map((target) => ({
       ...target,
       object: group[0].id,
       name: group[0].name,
-      mode: group.length > 1 ? (target.id === group[0].id ? '普通' : '经典') : '',
+      mode: targetMode(group, target.id),
     })),
   );
   const shared = {
@@ -133,13 +121,12 @@ export function buildPayload(
     targets,
     filter: action === 'audit' ? ('all' as const) : filter === 'onlyLobby' ? ('category' as const) : filter,
     category: onlyLobby(state) ? 'Lobby' : '',
-    lobby: hasHero && (onlyLobby(state) || (action !== 'audit' && state.lobby && !!lobbyLabels[filter])),
+    lobby: hasHero && (onlyLobby(state) || (action !== 'audit' && state.lobby && supportsLobby(filter))),
     unique_only: hasHero && action !== 'audit' && state.unique_only,
-    label: actions[action] + ' · ' + selected.length + ' 个对象' + (isExport ? ' · ' + formats[format] : ''),
   };
   if (!isExport) return shared;
   const output = cleanPath(state.output);
-  if (!output) throw new Error('请选择导出目录');
+  if (!output) throw new Error(t('请选择导出目录', 'Choose an export folder.'));
   const layout = organizedOptions(!state.saveAs || state.organized, state.saveAs && state.includeVersion, state);
   return {
     ...shared,

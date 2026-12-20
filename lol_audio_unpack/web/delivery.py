@@ -7,8 +7,8 @@ from time import perf_counter
 from ..app import Request, diagnostics, file_jobs
 from ..app.automatic import Originals
 from ..app.collection import query_offline
-from ..app.export import export_files
-from ..app.layout import media_kind
+from ..app.export import export_files, export_order
+from ..app.layout import destinations, media_kind, needs_source_suffix
 from ..app.products import Products
 from ..app.report import batch_stats, compact, delivery_status, failure, ticker
 from ..app.run import multiple_sources, prepare
@@ -16,6 +16,7 @@ from ..formats import DEFAULT_SAMPLE_FORMAT
 from ..lookup.exclusive import exclusive_pairs
 from ..lookup.query import query, select
 from ..lookup.resources import Client
+from ..messages import current_language, error, error_fields, message
 from .browse import selected_media
 from .positions import pack_selection
 
@@ -24,6 +25,8 @@ def layout_options(payload):
     """单条预览、清单与批量共享本次选择，平铺时不带入记住的分组偏好。"""
     organized = bool(payload.get("organized"))
     return {
+        "language": current_language(),
+        "naming_language": payload.get("naming_language", current_language()),
         "organized": organized,
         "descriptive": True,
         "include_version": bool(payload.get("include_version")),
@@ -95,8 +98,8 @@ def multiple_heroes(targets):
 def _archive(args, client, row, pairs, relations, progress):
     """直接登记所选原件，按实际提交的位置统计，不规划导出文件或固定基线。"""
     if len({(n, clip.location["source"]) for n, clip in pairs}) != len(pairs):
-        raise ValueError("同一容器中的媒体位置重复，无法唯一登记")
-    pairs.sort(key=lambda pair: (pair[1].location["source"], pair[1].offset))
+        raise error("archive_position_duplicate")
+    pairs.sort(key=export_order)
     stats = row["batch"] = batch_stats(len(pairs))
     update = ticker(row, progress)
     originals = Originals(args, client, row, pairs, relations)
@@ -132,7 +135,7 @@ def _archive(args, client, row, pairs, relations, progress):
                         {
                             "id": number,
                             "source": clip.location["source"],
-                            "error": f"{type(exc).__name__}: {exc}",
+                            **error_fields(exc),
                         }
                     )
                     stats["unavailable"] += 1
@@ -168,13 +171,13 @@ def _shared_lobby(client, clip, prime_id):
     folder = location["path"].rsplit("/", 1)[0]
     entry = client.lobby.unique(f"{folder}/{prime_id}.ogg")
     if not entry.record.size:
-        raise ValueError("缺少普通版选人音频，无法核实独有范围")
+        raise error("standard_lobby_missing")
     if entry.record.size != location["bytes"]:
         return False
     with entry.open() as stream:
         data = stream.read()
     if len(data) != entry.record.size or not data.startswith(b"OggS"):
-        raise ValueError("普通版选人音频不完整，无法核实独有范围")
+        raise error("standard_lobby_incomplete")
     return clip.read() == data
 
 
@@ -196,7 +199,7 @@ def _select_pairs(locations, row, offline, keys, kind, retry_files):
             continue
         pairs.append((number, select(locations, number, source)))
     if kind and any(media_kind(clip.location) != kind for _, clip in pairs):
-        raise ValueError("失败项的音频分类已变化，请重新选择")
+        raise error("retry_type_changed")
     return pairs
 
 
@@ -211,7 +214,7 @@ def _missing_position(row, number, source, retry_files):
                 "id": number,
                 "source": source,
                 "file": name,
-                "error": f"媒体库缺少所选位置 {number}，请核对原件",
+                **error_fields(error("export_position_missing", media_id=number)),
             }
         )
 
@@ -220,14 +223,16 @@ def _mark_empty(row, bytes_read):
     row["wad_bytes"] = bytes_read
     if row.get("export_errors"):
         row["status"] = "failed"
-    elif row.get("lobby_missing"):
-        row.update(status="partial", reason="缺少选人音频，未能取得匹配内容")
+        return
+    if row.get("lobby_missing"):
+        status, reason = "partial", "batch_lobby_unavailable"
     elif row.get("ownership_issues"):
-        row.update(status="partial", reason="媒体归属未能完整核实")
+        status, reason = "partial", "batch_ownership_unverified"
     elif row.get("shared_positions"):
-        row.update(status="skipped", reason="所选范围全部共用，没有独有音频")
+        status, reason = "skipped", "batch_shared_only"
     else:
-        row.update(status="skipped", reason="没有匹配的音频类型")
+        status, reason = "skipped", "batch_no_audio_match"
+    row.update(status=status, reason_code=reason, reason=message(reason))
 
 
 def _retry_keys(keys, retry_files):
@@ -235,10 +240,10 @@ def _retry_keys(keys, retry_files):
     if retry_files is not None:
         failed = {(n, source) for n, source, _ in retry_files}
         if keys is not None and not failed <= keys:
-            raise ValueError("失败文件不在原选择范围内")
+            raise error("retry_position_mismatch")
         keys = failed
     if keys is not None and not keys:
-        raise ValueError("请先选择要处理的媒体位置")
+        raise error("export_position_required")
     return keys
 
 
@@ -264,7 +269,7 @@ def _resolve(
     else:
         locations, relations = query(args, client, row, catalog)
     if row.get("unresolved") and not args.offline:
-        raise ValueError("来源不完整，无法确认所选媒体")
+        raise error("export_sources_incomplete")
     client.check()
     if statistics or unique_only:
         row.update(
@@ -284,13 +289,59 @@ def _resolve(
         client.check()
         row["shared_positions"] = before - len(pairs)
         if keys and row["shared_positions"]:
-            raise ValueError("失败项已不属于独有音频范围，请重新核对")
+            raise error("retry_unique_changed")
     row["positions"] = len(pairs)
     if args.lobby or row.get("scope", {}).get("lobby"):
         row["lobby_positions"] = sum("lobby" in c.location for _, c in pairs)
     if not pairs:
         _mark_empty(row, client.bytes_read)
     return locations, relations, pairs
+
+
+def preview_paths(
+    args,
+    *,
+    catalog=None,
+    kind=None,
+    unique_only=False,
+    keys=None,
+    evidence=None,
+    prime_hero=None,
+):
+    """按交付次序为第一个有效位置规划文件名，不解码、不登记原件或创建目录。"""
+    with ExitStack() as stack:
+        client = Client(stack)
+        row = {}
+        locations, relations, pairs = _resolve(
+            args, client, row, catalog, kind, unique_only, keys=keys, evidence=evidence
+        )
+        if missing := row.get("export_errors"):
+            raise error("export_position_missing", media_id=missing[0]["id"])
+        if not pairs:
+            return []
+        # 路径取决于同号位置和完整事件声明，只缩小命名范围，不裁剪查询证据。
+        paths = destinations(
+            args,
+            locations,
+            [min(pairs, key=export_order)],
+            relations,
+            None,
+            row,
+            prime=prime_hero,
+        )
+        client.check()
+        # 批量确认只展示第一组路径；单条预览仍列出不同事件下的全部成品。
+        preview = list(paths)
+        if keys is None:
+            preview = preview[: 2 if args.format == "both" else 1]
+        return [
+            {
+                "folder": str(path.parent) if path.parent.parts else "",
+                "stem": path.stem,
+                "suffix": path.suffix,
+            }
+            for path in preview
+        ]
 
 
 def deliver(
@@ -338,6 +389,11 @@ def deliver(
         else:
             if remember:
                 row["_picked"] = pack_selection(pairs)
+            if remember or keys:
+                # 可重跑的组即使没有同号来源，也要记下空列表，区别于未保存该信息的旧记录。
+                row["_multiple_ids"] = sorted(
+                    {n for n, _ in pairs if needs_source_suffix(args, locations, n)}
+                )
             export_files(
                 args,
                 client,
@@ -385,7 +441,7 @@ def export_selection(
         or args.select_ids
         or any(not key[1] for key in pairs)
     ):
-        raise ValueError("请提供单个对象、导出目录和每个媒体的具体来源")
+        raise error("export_selection_incomplete")
     row = {"status": "ok"}
     start = perf_counter()
     try:

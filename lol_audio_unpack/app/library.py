@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..lookup.catalog import is_special_alias
+from ..messages import error
 from .delivery import output
 
 
@@ -22,7 +23,7 @@ def fingerprint(data):
 
 def directory(path, *, create=False):
     if path.is_symlink() or path.is_junction():
-        raise ValueError(f"媒体库目录不能是链接 {path}")
+        raise error("library_directory_link", path=str(path))
     if create:
         path.mkdir(exist_ok=True)
     return path
@@ -39,13 +40,13 @@ def store(path, data, check):
             if not path.exists():
                 raise
     if path.is_symlink() or not path.is_file() or path.read_bytes() != data:
-        raise FileExistsError(f"已有内容与本次不符，拒绝覆盖 {path}")
+        raise error("file_content_conflict", FileExistsError, path=str(path))
     return False
 
 
 def read_json(path):
     if path.is_symlink() or not path.is_file():
-        raise ValueError(f"缺少普通清单文件 {path}")
+        raise error("manifest_missing", path=str(path))
     return json.loads(path.read_bytes())
 
 
@@ -57,10 +58,10 @@ def versions(root, *, create=False):
     marker = root / "library.json"
     if create and not marker.exists():
         if any(root.iterdir()):
-            raise ValueError(f"非空目录缺少本地媒体库标记，请另选目录 {root}")
+            raise error("library_marker_missing", path=str(root))
         store(marker, MARKER, lambda: None)
     if marker.is_symlink() or not marker.is_file() or marker.read_bytes() != MARKER:
-        raise ValueError(f"无法识别本地媒体库 {root}")
+        raise error("library_not_recognized", path=str(root))
     return directory(root / "versions", create=create)
 
 
@@ -68,7 +69,7 @@ def target_dir(version, name, *, create=False):
     if not (
         name.isalnum() or is_special_alias(name) or re.fullmatch(r"map-[0-9]+", name)
     ):
-        raise ValueError(f"无效的媒体库目标 {name}")
+        raise error("library_target_invalid", name=name)
     return directory(version / name, create=create)
 
 
@@ -89,14 +90,14 @@ def begin_version(root, builds, plan, snapshot, check):
             read_json(directory(p) / "targets.json")["plan"] == plan
             for p in folder.glob(f"v*-{key}")
         ):
-            raise ValueError("新增快照须与首次入库范围一致")
+            raise error("snapshot_scope_mismatch")
         name = f"snap-{snapshot}"
     else:
         match = re.match(r"[0-9]+(?:\.[0-9]+)*", builds.get("code", ""))
         build = match[0][:32] if match else "local"
         locale = plan.get("locale") or "auto"
         if not re.fullmatch("[a-zA-Z0-9_]+", locale):
-            raise ValueError(f"无效的媒体库语言 {locale}")
+            raise error("library_locale_invalid", locale=locale)
         name = f"v{build}-{locale}-{fingerprint(encode(builds))[:12]}-{key}"
     version = directory(folder / name, create=True)
     store(version / "targets.json", encode({"versions": builds, "plan": plan}), check)
@@ -112,15 +113,19 @@ def resolve_version(path, snapshot):
             path = folder / f"snap-{snapshot}"
         else:
             choices = sorted(folder.glob("v*"))
+            if not choices:
+                raise error("library_version_missing_baseline", path=str(folder))
             if len(choices) != 1:
-                raise ValueError(
-                    f"请指定版本目录 {folder}，可选 {[p.name for p in choices]}"
+                raise error(
+                    "library_version_required",
+                    path=str(folder),
+                    available=[p.name for p in choices],
                 )
             path = choices[0]
     elif snapshot:
-        raise ValueError("指定 --snapshot 时请提供媒体库根目录")
+        raise error("snapshot_root_required")
     elif path.parent.name != "versions":
-        raise ValueError(f"请指定媒体库根目录或版本目录 {path}")
+        raise error("library_path_invalid", path=str(path))
     else:
         versions(path.parent.parent)
     return directory(path), read_json(path / "targets.json")
@@ -134,14 +139,18 @@ def resolve_target(path, snapshot, name=None):
         and (path.parent / "targets.json").is_file()
     ):
         if name and name.casefold() != path.name.casefold():
-            raise ValueError(f"指定的对象 {name} 与媒体库目录不符 {path}")
+            raise error("library_target_mismatch", name=name, path=str(path))
         name = path.name
         path = path.parent
     version, info = resolve_version(path, snapshot)
     names = info["plan"]["targets"]
     matches = [n for n in names if name is None or n.casefold() == name.casefold()]
+    if name is not None and not matches:
+        raise error("library_target_unavailable", name=name, available=sorted(names))
     if len(matches) != 1:
-        raise ValueError(f"请指定目标目录 {version}，可选 {sorted(names)}")
+        raise error(
+            "library_target_required", path=str(version), available=sorted(names)
+        )
     return target_dir(version, matches[0]), info
 
 
@@ -156,7 +165,7 @@ class Objects:
 
     def path(self, digest, *, lobby=False):
         if not re.fullmatch("[0-9a-f]{64}", digest):
-            raise ValueError("媒体库清单中的 SHA-256 无效")
+            raise error("manifest_digest_invalid")
         parent = self.root
         if not self.flat:
             prefix = digest[:2]
@@ -167,14 +176,14 @@ class Objects:
                 parent = self.shards.setdefault(prefix, checked)
         path = parent / (digest + (".ogg" if lobby else ".wem"))
         if not self.write and path.is_symlink():
-            raise ValueError(f"媒体库引用了符号链接 {path}")
+            raise error("library_object_symlink", path=str(path))
         return path
 
     def read(self, item):
         path = self.path(item["sha256"], lobby=bool(item.get("lobby")))
         if self.write and path.is_symlink():
-            raise ValueError(f"媒体库引用了符号链接 {path}")
+            raise error("library_object_symlink", path=str(path))
         data = path.read_bytes()
         if len(data) != item["bytes"] or fingerprint(data) != item["sha256"]:
-            raise ValueError(f"媒体库文件内容已变化 {path}")
+            raise error("library_object_changed", path=str(path))
         return data

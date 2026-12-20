@@ -1,4 +1,6 @@
 import { $, toast } from '../shared/common';
+import { t as tr } from '../shared/i18n';
+import { eventLabel } from './catalog';
 import { searchMode } from '../shared/navigation';
 import { showCover } from '../shell/Studio';
 import { openTrackMenu } from './TrackMenu';
@@ -92,7 +94,8 @@ export function trackActions(
     const event = e || t.events?.[0];
     return {
       ...t,
-      title: trackTitle(row, e ? e.tracks.indexOf(t) : 0),
+      // 收藏保留旧记录的默认说明和稳定标签。换语言只改标题呈现，不重写选择快照。
+      title: trackTitle(row, e ? e.tracks.indexOf(t) : 0, 'zh'),
       version: label,
       object:
         t.object ||
@@ -101,7 +104,8 @@ export function trackActions(
       group: event?.group,
       tag: event?.tag,
       category: event?.category,
-      event: event?.label,
+      detail: event?.detail,
+      event: event && 'tracks' in event ? eventLabel(event as NonNullable<Row['e']>, 'zh') : event?.label,
     };
   }
 
@@ -117,15 +121,7 @@ export function trackActions(
     const track = row?.t;
     renderExport();
     showCurrentCover(current);
-    renderDetails(
-      row,
-      !!model?.mixed,
-      searchMode === 'favorites'
-        ? '选择已保存的声音，查看来源和试听。'
-        : model?.busy
-          ? ''
-          : '选择一条音频，查看来源和试听。',
-    );
+    renderDetails(row, !!model?.mixed, searchMode === 'favorites', !!model?.busy);
     if (!track || !row) {
       stop();
       return;
@@ -208,7 +204,8 @@ export function trackActions(
               ? favoriteSelection()
               : [...chosen.values()]
             : [library ? t : exportTrack(row)];
-        if (tracks.length !== quickCount) return toast('勾选已变化，请重新选择');
+        if (tracks.length !== quickCount)
+          return toast(tr('勾选已变化，请重新选择', 'The selection changed. Select the sounds again.'));
         ctx.quickWav(tracks);
       }),
       deliver: guarded(() => (library ? deliverFavorites([t]) : exportOne(row))),

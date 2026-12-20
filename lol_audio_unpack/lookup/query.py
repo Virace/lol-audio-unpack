@@ -1,9 +1,12 @@
 """按用户选择发现本地来源，保留声明范围内的全部媒体位置。"""
 
 import json
+from collections.abc import Collection
 
+from ..messages import current_language, error, error_fields
 from .catalog import Catalog, is_special_alias
 from .events import EventIndex, declarations
+from .labels import label
 from .ownership import (
     describe_owners,
     grouped_media,
@@ -11,7 +14,7 @@ from .ownership import (
     read_units,
     skin_path,
 )
-from .resources import ChoiceRequired, find_media
+from .resources import ChoiceRequired, find_media, record_issue, recovery_error
 from .search import search
 
 
@@ -22,6 +25,29 @@ def game_versions(game, client):
         if client.track(metadata):
             versions[kind] = json.loads(metadata.read_text("utf-8-sig"))["version"]
     return versions
+
+
+def audio_locale(
+    requested: str | None, available: Collection[str], *, required: bool = False
+) -> str | None:
+    """按实际包名选择音频。无语言包的通用资源可单独读取，工作台要求有包。"""
+    if requested is not None:
+        if requested not in available:
+            raise error(
+                "audio_locale_unavailable",
+                requested=requested,
+                available=sorted(available),
+            )
+        return requested
+    if len(available) == 1:
+        return next(iter(available))
+    if available:
+        raise ChoiceRequired(
+            "locale", "audio_locale_required", available=sorted(available)
+        )
+    if required:
+        raise error("audio_packs_missing")
+    return None
 
 
 def discover(options, client, result):
@@ -43,7 +69,7 @@ def discover(options, client, result):
             name = hero["prime_alias"]
     base = folder / f"{name}.wad.client"
     if not base.is_file():
-        raise FileNotFoundError(f"找不到资源 {base}")
+        raise error("game_archive_missing", FileNotFoundError, archive=base.name)
     # Windows 可以用不同大小写打开同一文件，来源键使用磁盘中的拼写。
     base = next(folder.glob(base.name), base)
     languages = {
@@ -51,13 +77,7 @@ def discover(options, client, result):
         for p in folder.glob(f"{name}.*.wad.client")
         if len(p.name.split(".")) == 4
     }
-    locale = options.locale
-    if locale is None and len(languages) == 1:
-        locale = next(iter(languages))
-    if locale is not None and locale not in languages:
-        raise ValueError(f"语言 {locale} 不可用，可选 {sorted(languages)}")
-    if not locale and languages:
-        raise ChoiceRequired("locale", f"指定语言 {sorted(languages)}")
+    locale = audio_locale(options.locale, languages)
     result.update(locale=locale, versions=game_versions(game, client))
     client.add(base)
     if locale:
@@ -87,8 +107,8 @@ def query(options, client, result, catalog=None):
         result.update(sources=[], categories=["Lobby"])
         if options.all_skins or any(options.skin_ids):
             skins = catalog.skins(hero)
-            if not set(options.skin_ids) <= skins.keys():
-                raise ValueError("所选皮肤不在当前英雄名单中")
+            if missing := set(options.skin_ids).difference(skins):
+                raise error("skin_unavailable", skins=sorted(missing))
         if options.all_skins or len(options.skin_ids) > 1:
             result["skin_ids"] = (
                 list(skins) if options.all_skins else list(options.skin_ids)
@@ -151,13 +171,13 @@ def _query(options, client, result, catalog):
     else:
         result["bin"], units = read_units(client, path)
     if not units:
-        raise ValueError("BIN 没有可用音频声明")
+        raise error("bin_audio_missing")
     index = EventIndex(client, units)
     result["categories"] = list(dict.fromkeys(unit.category for unit in units))
     if options.category:
         units = [unit for unit in units if unit.category == options.category]
         if not units:
-            raise ValueError("BIN 未声明该分类，请检查 categories")
+            raise error("category_unavailable", requested=options.category)
     if options.events is not None:
         if options.ownership:
             describe_owners(
@@ -182,7 +202,7 @@ def _query(options, client, result, catalog):
     if options.ownership:
         describe_owners(client, references, banks, result)
     if not locations:
-        raise ValueError("声明范围内未找到媒体")
+        raise error("declared_media_missing")
     return locations, relations
 
 
@@ -219,8 +239,10 @@ def _resolve_media(options, client, units, index, result):
         missing = {n for n, clips in locations.items() if not clips}
         try:
             evidence = index.companions(resolution, missing, allowed)
-        except (OSError, EOFError, ValueError) as exc:
-            result.setdefault("unresolved", []).append(f"关联事件库未核实 {exc}")
+        except OSError, EOFError, ValueError:
+            record_issue(
+                result, error("companion_bank_unverified", event=options.event)
+            )
             evidence = []
         if evidence:
             row["companions"] = result["companions"] = evidence
@@ -235,9 +257,20 @@ def _resolve_media(options, client, units, index, result):
     return (locations if allowed else dict(sorted(locations.items()))), relations, banks
 
 
+def display_location(location: dict) -> dict:
+    """只转换返回给用户的说明，不改动原件登记、来源与命名所用的位置。"""
+    if issue := location.get("recovery_issue"):
+        details = error_fields(recovery_error(issue))
+        details["reason"] = details.pop("error")
+        return dict(location, recovery_issue={**issue, **details})
+    if location.get("lobby") and location.get("title"):
+        return dict(location, title=label(location["title"], current_language()))
+    return location
+
+
 def describe(locations, result):
     result["candidates"] = [
-        {"id": number, "locations": [clip.location for clip in clips]}
+        {"id": number, "locations": [display_location(clip.location) for clip in clips]}
         for number, clips in locations.items()
     ]
     if any(
@@ -248,14 +281,26 @@ def describe(locations, result):
 
 def select(locations, number, source):
     if number not in locations:
-        raise ValueError("所选媒体不在当前候选内")
+        raise error("media_id_unavailable", media_id=number)
     matches = locations[number]
+    if not matches:
+        raise error("media_candidate_missing", media_id=number)
     if source:
         matches = [clip for clip in matches if clip.location["source"] == source]
-    if not matches:
-        raise ValueError(f"所选候选缺少对应媒体或来源 {number}")
+        if not matches:
+            raise error(
+                "media_source_unavailable",
+                media_id=number,
+                requested=source,
+                available=[clip.location["source"] for clip in locations[number]],
+            )
     if len(matches) != 1:
         if source:
-            raise ValueError(f"同一容器中有多份媒体 {number}，无法唯一选择")
-        raise ChoiceRequired("source", f"所选媒体来源歧义 {number}")
+            raise error("media_source_duplicate", media_id=number, source=source)
+        raise ChoiceRequired(
+            "source",
+            "media_source_required",
+            media_id=number,
+            available=[clip.location["source"] for clip in matches],
+        )
     return matches[0]

@@ -8,6 +8,7 @@ from hashlib import file_digest, sha256
 from pathlib import Path
 
 from ..lookup.resources import identity
+from ..messages import error
 from .delivery import (
     BufferedWave,
     CompareWriter,
@@ -27,7 +28,7 @@ def checked_path(root, relative, *, create=False):
         folder = directory(folder / part, create=create)
     path = root / relative
     if path.is_symlink() or path.is_junction():
-        raise FileExistsError(f"输出位置为链接，拒绝写入 {path}")
+        raise error("output_path_link", FileExistsError, path=str(path))
     return path
 
 
@@ -111,10 +112,10 @@ class Products:
             return None
         path = checked_path(root, receipt.relative)
         if identity(path.stat()) != receipt.stamp:
-            raise ValueError(f"已合并的文件发生变化，请重新核对 {path}")
+            raise error("merged_file_changed", path=str(path))
         # 两次执行之间用户可自行编辑文件，重试时不能只比较大小和时间。
         if self.retry and not _matches(path, receipt.digest):
-            raise ValueError(f"已合并的文件内容已变化，请重新核对 {path}")
+            raise error("merged_content_changed", path=str(path))
         return receipt
 
     def prepare(
@@ -209,7 +210,7 @@ class Products:
             if fmt == "wav":
                 if path.exists():
                     if not path.is_file():
-                        raise FileExistsError(f"已有目标不是普通文件 {path}")
+                        raise error("output_not_file", FileExistsError, path=str(path))
                     existing = stack.enter_context(path.open("rb"))
                     pending = None
                     sink = CompareWriter(existing)
@@ -252,7 +253,9 @@ class Products:
                     created = raw_write(checked_path(root, relative, create=True))
                 elif pending is None:
                     if not sink.matches or existing.read(1):
-                        raise FileExistsError(f"已有 WAV 内容不同，未覆盖 {path}")
+                        raise error(
+                            "wav_content_conflict", FileExistsError, path=str(path)
+                        )
                     created = False
                 else:
                     publish(pending, checked_path(root, relative, create=True), check)
@@ -265,8 +268,10 @@ class Products:
                 if fmt == "wav":
                     if path.exists():
                         if not path.is_file() or not _matches(path, digest):
-                            raise FileExistsError(
-                                f"备用 WAV 文件名也已被占用，未覆盖 {path}"
+                            raise error(
+                                "wav_alternate_conflict",
+                                FileExistsError,
+                                path=str(path),
                             ) from None
                         created = False
                     else:

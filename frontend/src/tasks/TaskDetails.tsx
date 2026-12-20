@@ -1,29 +1,31 @@
-import { errorText, ServiceDisconnected } from '../shared/http';
+import { errorText, localizedError, ServiceDisconnected, type ErrorRecord } from '../shared/http';
+import { formatNumber, t, useLanguage } from '../shared/i18n';
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { CopyNumber } from '../shared/dialog';
-import { directories } from '../shared/paths';
-import { active, statuses } from './task-view';
+import { directories, displayFolder } from '../shared/paths';
+import { active, historyError, progressCount, statusText, targetCount, taskLabel } from './task-view';
 import { date, optionsFor, scopeRows, text, type Names } from './task-history';
 import { resultInfo } from './task-report';
 import { TaskReport } from './TaskReport';
 import type { Task, TaskContext, TaskRecord, TaskStatus } from './task-types';
 
-const phases = {
-  submitted: '已提交',
-  start: '开始处理',
-  done: '来源处理结束',
-  cancelling: '已请求取消',
-  finished: '任务结束',
-};
-type EventRow = { at: string; target?: string; phase: keyof typeof phases; status?: TaskStatus; error?: string };
+type EventRow = ErrorRecord & { at: string; target?: string; phase: string; status?: TaskStatus };
 
 export function Badge({ status }: { status: TaskStatus }) {
   const tone = status === 'ok' ? 'b-ok' : status === 'failed' ? 'b-err' : 'b-CTRL';
-  return <span className={'badge ' + tone}>{statuses[status]}</span>;
+  return <span className={'badge ' + tone}>{statusText(status)}</span>;
 }
 
 function Log({ id, api }: { id: string; api: TaskContext['api'] }) {
-  const [lines, setLines] = useState<string[]>([]);
+  const [lines, setLines] = useState<EventRow[]>([]);
+  const [error, setError] = useState<unknown>();
+  const phases: Record<string, string> = {
+    submitted: t('已提交', 'Submitted'),
+    start: t('开始处理', 'Started'),
+    done: t('来源处理结束', 'Source processed'),
+    cancelling: t('已请求取消', 'Cancellation requested'),
+    finished: t('任务结束', 'Task ended'),
+  };
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
   async function toggle(open: boolean) {
@@ -32,29 +34,31 @@ function Log({ id, api }: { id: string; api: TaskContext['api'] }) {
     const controller = (request.current = new AbortController());
     try {
       const rows = (await api('log', { id }, controller.signal)) as EventRow[];
-      if (!controller.signal.aborted)
-        setLines(
-          rows.map((row) =>
-            text([
-              row.at.slice(11, 19),
-              row.target,
-              phases[row.phase],
-              row.status && statuses[row.status],
-              row.error,
-            ]),
-          ),
-        );
+      if (!controller.signal.aborted) {
+        setError(undefined);
+        setLines(rows);
+      }
     } catch (err) {
-      if (!controller.signal.aborted) setLines(err instanceof ServiceDisconnected ? [] : [errorText(err)]);
+      if (!controller.signal.aborted) setError(err);
     }
   }
   return (
     <details className="record-log" onToggle={(e) => toggle(e.currentTarget.open)}>
-      <summary>本次过程</summary>
+      <summary>{t('本次过程', 'Task activity')}</summary>
       <div>
-        {lines.map((line, index) => (
-          <div key={index}>{line}</div>
-        ))}
+        {error
+          ? errorText(error)
+          : lines.map((row, index) => (
+              <div key={index}>
+                {text([
+                  date(row.at, true),
+                  row.target,
+                  phases[row.phase] || row.phase,
+                  row.status && statusText(row.status),
+                  localizedError(row),
+                ])}
+              </div>
+            ))}
       </div>
     </details>
   );
@@ -62,14 +66,17 @@ function Log({ id, api }: { id: string; api: TaskContext['api'] }) {
 
 function Selection({ record, names }: { record: TaskRecord; names: Names }) {
   const [limit, setLimit] = useState(40);
-  const { rows, count } = useMemo(() => scopeRows(record, names, limit), [record, names, limit]);
+  const lang = useLanguage();
+  const { rows, count } = useMemo(() => scopeRows(record, names, limit), [record, names, limit, lang]);
+  const n = formatNumber(count);
   return (
     <section data-scope="">
       <div className="record-line">
-        <b>{record.retry_failed ? '重试范围' : '当时选择'}</b>
+        <b>{record.retry_failed ? t('重试范围', 'Retry scope') : t('当时选择', 'Original selection')}</b>
         <span>
-          {count}
-          {record.targets.length ? ' 个对象' : ' 条声音'}
+          {record.targets.length
+            ? targetCount(count)
+            : t(`${n} 条声音`, `${n} ${count === 1 ? 'track' : 'tracks'}`)}
         </span>
       </div>
       <div className="record-scopes">
@@ -88,7 +95,7 @@ function Selection({ record, names }: { record: TaskRecord; names: Names }) {
         ))}
       </div>
       <button className="btn btn-ghost btn-xs" hidden={limit >= count} onClick={() => setLimit((n) => n + 40)}>
-        显示更多
+        {t('显示更多', 'Show more')}
       </button>
     </section>
   );
@@ -98,8 +105,8 @@ type Props = { record: TaskRecord; task?: Task | null; ctx: TaskContext; blocked
 type Action = 'repeat' | 'retryFailed' | 'retry';
 
 function Actions({ record, task, ctx, blocked }: Omit<Props, 'names'>) {
-  const [error, setError] = useState<{ message: string; requestId?: string }>();
-  const { output, folder } = task?.result ?? {};
+  const [error, setError] = useState<{ cause: unknown; requestId?: string }>();
+  const { output, folder, reveal_file } = task?.result ?? {};
   const retry = task && ['cancelled', 'failed', 'partial'].includes(record.status);
   async function send(action: Action) {
     if (ctx.blocked()) return;
@@ -112,7 +119,7 @@ function Actions({ record, task, ctx, blocked }: Omit<Props, 'names'>) {
         err instanceof Error && 'requestId' in err && typeof err.requestId === 'string'
           ? err.requestId
           : undefined;
-      setError({ message: errorText(err), requestId });
+      setError({ cause: err, requestId });
     }
   }
   const button = (action: Action, title: string) => (
@@ -120,7 +127,7 @@ function Actions({ record, task, ctx, blocked }: Omit<Props, 'names'>) {
       className={'btn btn-sm ' + (action === 'repeat' ? 'btn-primary' : 'btn-sec')}
       data-record-write={action}
       disabled={blocked}
-      title={blocked ? '请等待当前任务结束' : ''}
+      title={blocked ? t('请等待当前任务结束', 'Wait for the current task to finish') : ''}
       onClick={() => send(action)}
     >
       {title}
@@ -129,22 +136,26 @@ function Actions({ record, task, ctx, blocked }: Omit<Props, 'names'>) {
   return (
     <>
       <div className="record-actions">
-        {record.repeatable && button('repeat', '重新执行')}
-        {task?.retryable && button('retryFailed', '仅重试失败项')}
-        {retry && button('retry', '按原范围重试')}
+        {record.repeatable && button('repeat', t('重新执行', 'Repeat export'))}
+        {task?.retryable && button('retryFailed', t('仅重试失败项', 'Retry failed items only'))}
+        {retry && button('retry', t('按原范围重试', 'Retry original selection'))}
         {directories.desktop && output && (
-          <button className="btn btn-sec btn-sm" data-folder="" onClick={() => ctx.openFolder(folder || output)}>
-            打开所在文件夹
+          <button
+            className="btn btn-sec btn-sm"
+            data-folder=""
+            onClick={() => ctx.openFolder(folder || output, reveal_file)}
+          >
+            {t('打开所在文件夹', 'Open folder')}
           </button>
         )}
         {record.action === 'archive' && (
           <button className="btn btn-sec btn-sm" data-library="" onClick={ctx.showLibrary}>
-            查看媒体库
+            {t('查看媒体库', 'View library')}
           </button>
         )}
       </div>
       <div className="batch-error" role="alert" data-action-error="">
-        {error?.message}
+        {error && errorText(error.cause)}
         {error?.requestId && <CopyNumber number={error.requestId} />}
       </div>
     </>
@@ -153,25 +164,35 @@ function Actions({ record, task, ctx, blocked }: Omit<Props, 'names'>) {
 
 // 归档只保留选择与汇总。过程日志、重试及逐项报告只属于同编号的当前主任务。
 export function TaskDetails({ record, task, ctx, blocked, names }: Props) {
-  const issue = task?.result?.history_error || task?.history_error || task?.error || task?.result?.error;
+  const issue =
+    task &&
+    (historyError(task.result) ||
+      historyError(task) ||
+      localizedError(task) ||
+      (task.result && localizedError(task.result)));
   const requestId = (issue || ['partial', 'failed'].includes(record.status)) && task?.request_id;
   const overall = record.overall;
   const stats = resultInfo(record.totals || {});
-  const duration = record.elapsed ? '耗时 ' + record.elapsed + ' 秒' : '耗时不足 1 秒';
-  const progress =
-    !active(record) && overall?.total ? `已处理 ${overall.completed} / ${overall.total} ${overall.unit}` : '';
+  const duration = record.elapsed
+    ? t(`耗时 ${formatNumber(record.elapsed)} 秒`, `Elapsed ${formatNumber(record.elapsed)} s`)
+    : t('耗时不足 1 秒', 'Less than 1 s');
+  const count = progressCount(overall);
+  const progress = !active(record) && count && t('已处理 ', 'Processed ') + count;
+  // 只有当前任务持有实际成品路径，不能拿新语言或当前默认目录重建旧记录的去向。
+  const saved = task?.result?.folder;
+  const filename = task?.result?.reveal_file;
   return (
     <>
       <div className="record-heading">
         <div className="record-line">
-          <strong>{record.label}</strong>
+          <strong>{taskLabel(record)}</strong>
           <Badge status={record.status} />
         </div>
         <div className="record-meta">
           {text([
             date(record.at),
             !active(record) && record.elapsed != null && duration,
-            record.retry_of && '重试',
+            record.retry_of && t('重试', 'Retry'),
           ])}
         </div>
         <div className="record-options">
@@ -179,11 +200,17 @@ export function TaskDetails({ record, task, ctx, blocked, names }: Props) {
             <div key={i}>{line}</div>
           ))}
         </div>
+        {saved && (
+          <div>
+            {t('已保存到', 'Saved to')}
+            <div className="mono">{filename ? displayFolder(saved, filename) : saved}</div>
+          </div>
+        )}
         {issue && <div className="batch-error">{issue}</div>}
         <div className="record-number">
           {requestId && (
             <>
-              排错编号 {requestId} <CopyNumber number={requestId} />
+              {t('排错编号', 'Diagnostic ID')} {requestId} <CopyNumber number={requestId} />
             </>
           )}
         </div>

@@ -18,7 +18,8 @@
   overflow-wrap: anywhere;
 }
 .batch .batch-label { padding: 9px 6px 6px; font-weight: 600; }
-.batch .right-hd .batch-hint { max-width: 68%; font-size: 11px; }
+.batch .right-hd > b { flex: none; }
+.batch .right-hd .batch-hint { max-width: 68%; min-width: 0; font-size: 11px; }
 .batch button:disabled,
 .batch-results button:disabled { opacity: .5; cursor: not-allowed; }
 .batch-paste { width: 100%; margin-top: 6px; }
@@ -66,7 +67,7 @@
 .batch-tile label:has(:checked) { color: var(--primary); background: var(--active-bg); }
 .batch-tile input:is(:checked, :focus-visible) + .av { box-shadow: 0 0 0 2px var(--primary); }
 .batch-tile .batch-name,
-.batch-tile .skin-pill-btn,
+.batch-tile .skin-pill-btn span,
 .batch .right-hd .batch-hint {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -110,7 +111,7 @@
 .batch.lobby-only .skin-pill-btn { display: none; }
 /* 皮肤入口叠在头像与名称的空隙内，勾选时不改变行高。 */
 .batch-tile .skin-pill-btn {
-  display: block;
+  display: flex;
   position: absolute;
   top: 52px;
   inset-inline: 0;
@@ -118,7 +119,8 @@
   width: fit-content;
   max-width: 100%;
   height: 20px;
-  padding: 0 5px;
+  padding: 0 4px;
+  gap: 1px;
   background: var(--surface);
   font-size: 11px;
 }
@@ -144,6 +146,8 @@
 #batch-options .batch-actions { padding: 3px; background: var(--surface-2); }
 #batch-options .batch-actions button { height: 31px; }
 #batch-options .batch-contents { grid-template-columns: repeat(4, minmax(0, 1fr)) 1.25fr; }
+#batch-options:lang(en) .batch-contents { grid-template-columns: .75fr 1fr .85fr 1.05fr 1.15fr; }
+#batch-options:lang(en) .batch-contents button { padding-inline: 1px; }
 #batch-options .seg button:hover:enabled:not(.active) { background-color: var(--hover); }
 #batch-options .seg button.active { border: none; background: transparent; }
 #batch-options .seg button:disabled { cursor: not-allowed; }
@@ -159,6 +163,10 @@
 .batch-path .btn { height: 32px; }
 .batch-sample { grid-template-columns: auto minmax(0, 1fr); gap: 15px; }
 .batch .batch-sample select { padding-inline: 9px; }
+@media (max-width: 912px) {
+  .batch .right-scroll { padding-inline: 9px; }
+  .batch-sample { gap: 6px; }
+}
 @media (prefers-reduced-motion: no-preference) {
   .batch-advanced[open] > .batch-fields, #batch-action-options > :not(button) { animation: reveal-content .16s ease-out; }
 }
@@ -182,12 +190,15 @@
 .batch-results::backdrop { background: rgba(9,11,15,.56); }
 .batch-skins { width: min(420px, 90vw); }
 .batch-skins .modal-body { font-size: 13px; max-height: 60vh; overflow-wrap: anywhere; }
+.batch-skins .modal-ft { flex-wrap: wrap; gap: 8px; }
+#batch-preview { margin-top: 8px; }
 .batch-skins textarea.input { min-height: 88px; resize: vertical; }
 .batch-skins [data-review] { white-space: pre-line; }
 .batch-targets summary { cursor: pointer; }
 .batch-targets details[open] { padding-bottom: 4px; }
 .batch-targets .batch-hint { padding-inline-start: 16px; }
 .batch-targets {
+  flex-shrink: 0;
   max-height: 26vh;
   overflow-y: auto;
   background: var(--bg-rail);

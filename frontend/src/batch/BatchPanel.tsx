@@ -1,4 +1,6 @@
 import { errorText, useOnline } from '../shared/http';
+import { t, useLanguage } from '../shared/i18n';
+import { sourceLabel } from '../shared/track-labels';
 import { Icon } from '../shared/Icon';
 import { useCallback, useLayoutEffect, useMemo, useState } from 'react';
 import { BatchTargets } from './BatchTargets';
@@ -6,7 +8,7 @@ import { BatchDelivery } from './BatchDelivery';
 import { ConfirmTask, PasteTargets, type Confirmation } from './BatchDialogs';
 import { TaskHistory } from '../tasks/TaskHistory';
 import { TaskProgress } from '../tasks/TaskProgress';
-import { active } from '../tasks/task-view';
+import { active, batchTaskLabel } from '../tasks/task-view';
 import { persist, versionLabel } from '../settings/preferences';
 import {
   buildPayload,
@@ -34,7 +36,7 @@ export type BatchPage = {
   showHistory: () => void;
   closeHistory: () => void;
   refreshKey: number;
-  finished?: { message: string; open?: (() => void) | null };
+  finished?: { message: () => string; open?: (() => void) | null };
 };
 
 const preferences = ['hardlink', 'format', 'sample_format', 'group_type', 'group_event', 'separate'] as const;
@@ -76,16 +78,18 @@ function useDraft(draft: BatchDraft, closeHistory: () => void) {
 }
 
 function HistoryLink({ history, showHistory }: Pick<BatchPage, 'history' | 'showHistory'>) {
+  useLanguage();
+  const title = t('任务记录', 'Task history');
   return (
     <button
       className="roster-item"
       id="batch-history-link"
       data-b="history"
-      aria-label="任务记录"
+      aria-label={title}
       aria-current={history ? 'page' : undefined}
       onClick={showHistory}
     >
-      任务记录 <Icon name="chevronRight" />
+      {title} <Icon name="chevronRight" />
     </button>
   );
 }
@@ -98,6 +102,7 @@ function History({ ctx, history, task, closeHistory, refreshKey }: BatchPage) {
 function SelectionPanel({ page, selection }: { page: BatchPage; selection: NonNullable<BatchPage['selection']> }) {
   const { ctx, task, signal, history, showHistory, closeHistory, finished, musicRevision } = page;
   const { source, draft, music } = selection;
+  const sourceTitle = sourceLabel(source.label);
   const { state, patch, resetKey } = useDraft(draft, closeHistory);
   const [dialog, setDialog] = useState<'paste' | Confirmation | null>(null);
   const [retryKey, setRetryKey] = useState(0);
@@ -162,10 +167,15 @@ function SelectionPanel({ page, selection }: { page: BatchPage; selection: NonNu
       report(error);
     }
   }
-  function submit({ payload }: Confirmation) {
+  function submit({ payload, range }: Confirmation) {
     if (signal.aborted || ctx.blocked()) return;
+    const label = batchTaskLabel(
+      payload.action,
+      range.selected.length,
+      'format' in payload ? payload.format : undefined,
+    );
     ctx
-      .start(payload)
+      .start({ ...payload, label })
       .then(() => {
         if (payload.action === 'export' && !signal.aborted) reset();
       })
@@ -196,17 +206,17 @@ function SelectionPanel({ page, selection }: { page: BatchPage; selection: NonNu
       />
       <aside className="col col-right">
         <div className="right-hd">
-          <b>批量任务</b>
-          <span className="batch-hint" data-tip={source.label}>
-            {versionLabel(source.label)}
+          <b>{t('批量任务', 'Batch task')}</b>
+          <span className="batch-hint" data-tip={sourceTitle}>
+            {versionLabel(sourceTitle)}
           </span>
         </div>
         <div id="batch-live" className="live-task" hidden={!active(task)} data-job={task?.id}>
           <TaskProgress task={task} inspect={showHistory} cancel={ctx.cancel} />
         </div>
         <div id="batch-finished" role="status" hidden={!finished}>
-          {finished?.message}
-          {finished?.open && <button onClick={finished.open}>打开目录</button>}
+          {finished?.message()}
+          {finished?.open && <button onClick={finished.open}>{t('打开目录', 'Open folder')}</button>}
         </div>
         <div className="right-scroll">
           <BatchDelivery
@@ -228,7 +238,7 @@ function SelectionPanel({ page, selection }: { page: BatchPage; selection: NonNu
         dialog && (
           <ConfirmTask
             {...dialog}
-            label={source.label}
+            label={sourceTitle}
             library={ctx.settings.library}
             busy={busy}
             submit={() => submit(dialog)}
@@ -241,12 +251,13 @@ function SelectionPanel({ page, selection }: { page: BatchPage; selection: NonNu
 }
 
 export function BatchPanel(page: BatchPage) {
+  useLanguage();
   if (page.selection) return <SelectionPanel page={page} selection={page.selection} />;
   return (
     <div className="tri-layout batch show-records">
       <aside className="col col-left">
         <div className="right-hd">
-          <b>批量处理</b>
+          <b>{t('批量处理', 'Batch')}</b>
         </div>
         <div className="roster-scroll">
           <button
@@ -255,7 +266,7 @@ export function BatchPanel(page: BatchPage) {
             disabled={page.ctx.blocked()}
             onClick={() => page.ctx.choose()}
           >
-            选择客户端
+            {t('选择客户端', 'Choose game client')}
           </button>
           <HistoryLink {...page} />
         </div>

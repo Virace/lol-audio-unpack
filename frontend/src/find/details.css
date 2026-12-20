@@ -41,6 +41,64 @@ body:not([data-theme='hextech']) .right-scroll:has(#cover:not([hidden])) {
 .right-foot .btn-primary {
   height: 39px;
 }
+/* 左栏能单独调宽。英文分类和数量按栏宽折行，保留目录各项的完整名称。 */
+#find:lang(en) > .col-left {
+  container: catalog / inline-size;
+}
+#categories:lang(en):has(:nth-child(4)) {
+  grid-template-columns: 1.55fr 1fr .9fr .95fr;
+}
+#categories:lang(en) .cat-tab {
+  min-height: 28px;
+  height: auto;
+  white-space: normal;
+  padding-inline: 1px;
+}
+@container catalog (max-width: 275px) {
+  #categories:lang(en):has(:nth-child(4)) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+#selection-bar:lang(en) .selection-tools {
+  flex-wrap: wrap;
+}
+#hero:lang(en) .skin-inline-btn {
+  max-width: min(230px, 100%);
+}
+#skin-list:lang(en) .skin-labels {
+  max-width: 45%;
+}
+#skin-list:lang(en) .badge {
+  white-space: normal;
+}
+#skin-list:lang(en) .skin-fold {
+  width: 120px;
+  height: auto;
+  min-height: 24px;
+  white-space: normal;
+}
+#skin-list:lang(en):has(.skin-fold) .skin-row:not(:has(.skin-fold)) .skin-opt {
+  margin-right: 128px;
+}
+@media (max-width: 520px) {
+  #skin-list:lang(en) .skin-row {
+    flex-wrap: wrap;
+  }
+  #skin-list:lang(en) .skin-row .skin-opt {
+    flex-basis: 70%;
+  }
+  #skin-list:lang(en):has(.skin-fold) .skin-row:not(:has(.skin-fold)) .skin-opt {
+    margin-right: 0;
+  }
+  #skin-list:lang(en) .skin-fold {
+    margin-left: auto;
+  }
+}
+#actions:lang(en) .btn-primary {
+  height: auto;
+  min-height: 39px;
+  white-space: normal;
+}
 @media (max-width: 1200px) {
   #source-label {
     max-width: 15vw;
@@ -85,6 +143,7 @@ body:not([data-theme='hextech']) .right-scroll:has(#cover:not([hidden])) {
   .topbar .src-btn { padding-inline: 6px; min-width: 0; }
   #source-label { display: none; }
   #source::after { content: '来源'; order: -1; }
+  #source:lang(en)::after { content: 'Source'; }
   #source .dot { display: none; }
   #roster { padding-inline: 4px; }
   #roster .roster-item { padding-inline: 5px; gap: 0; }

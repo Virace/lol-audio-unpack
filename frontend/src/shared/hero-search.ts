@@ -1,6 +1,7 @@
 import table from '../../../lol_audio_unpack/web/hero_keywords.json' with { type: 'json' };
 import terms from '../../../lol_audio_unpack/web/search_terms.json' with { type: 'json' };
 import { initials } from './initials';
+import { labels } from './labels';
 
 export type SearchEntry = {
   id: string;
@@ -32,6 +33,14 @@ export function entryMatcher(query: string) {
     if (!words.length) return true;
     const hero = entry.group === 'champion' ? entry.prime_alias || entry.id : null;
     const aliases = entry.group === 'item' && !entry.hint ? items[entry.name] : null;
+    // 软件添加的目录名也有两种写法，不依赖当前页面语言，不替游戏专名生成译名。
+    const extra = [];
+    if (entry.group === 'map') {
+      extra.push(labels.map_number.zh, labels.map_number.en);
+      if (entry.number === 0) extra.push(labels.common_map.zh, labels.common_map.en);
+    }
+    if (entry.prime_alias) extra.push(labels.classic.zh, labels.classic.en, entry.prime_alias);
+    if (entry.id === 'items') extra.push('全部装备事件', 'All item events');
     const text = [
       entry.id,
       entry.number,
@@ -41,6 +50,7 @@ export function entryMatcher(query: string) {
       hero && initials[hero],
       heroKeywords(hero),
       aliases?.join(' '),
+      ...extra,
     ]
       .join(' ')
       .toLowerCase();

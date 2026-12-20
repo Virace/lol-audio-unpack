@@ -10,6 +10,8 @@ from pathlib import Path
 
 from league_tools import BNK, WAD, WPK
 
+from ..messages import describe_error, error, error_fields, message
+
 # 变体可能在角色名后带后缀，例如分别声明的 eventsOLD 和 audioOLD。
 EVENT_BANK = re.compile(r"(.+)_events([a-z0-9]*)\.bnk", re.IGNORECASE)
 
@@ -17,9 +19,17 @@ EVENT_BANK = re.compile(r"(.+)_events([a-z0-9]*)\.bnk", re.IGNORECASE)
 class ChoiceRequired(ValueError):
     """调用方可按缺少的选择继续引导用户，无需解析错误文本。"""
 
-    def __init__(self, field, message):
-        super().__init__(message)
+    def __init__(self, field: str, code: str, **params):
+        super().__init__(message(code, **params))
         self.field = field
+        describe_error(self, code, params)
+
+
+def record_issue(result: dict, exc: BaseException, field: str = "unresolved") -> None:
+    """保留已有的字符串列表，同时提供可按界面语言重绘的原因与参数。"""
+    details = error_fields(exc)
+    result.setdefault(field, []).append(details["error"])
+    result.setdefault(field + "_details", []).append(details)
 
 
 def identity(stat):
@@ -34,7 +44,7 @@ def check_sources(stamps):
         except FileNotFoundError:
             now = None
         if now != before:
-            raise RuntimeError(f"查询期间来源变化，请重新查询 {path}")
+            raise error("source_changed", RuntimeError)
 
 
 class Reader(io.BufferedReader):
@@ -78,7 +88,7 @@ class Client:
 
     def add(self, path):
         if not hasattr(WAD, "find_entries"):
-            raise RuntimeError("需要联调版 league-tools，请按 README 更新本地构建")
+            raise error("wad_reader_outdated", RuntimeError)
         reader = self.stack.enter_context(Reader(io.FileIO(path, "r")))
         self.stamps[path] = identity(os.fstat(reader.fileno()))
         self.files[path] = reader, self.stack.enter_context(WAD(reader))
@@ -98,18 +108,31 @@ class Client:
         for file, (_, wad) in self.files.items():
             records = wad.find_entries(path)
             if len(records) > 1:
-                raise ValueError(f"{file} 内路径哈希冲突 {path}")
+                raise error("wad_path_collision", archive=file.name, path=path)
             if records:
                 matches.append(Entry(wad, records[0], {"wad": str(file), "path": path}))
         if not matches:
-            raise FileNotFoundError(f"所选对象和语言包缺少 {path}")
+            raise error("wad_entry_missing", FileNotFoundError, path=path)
         return matches
 
     def unique(self, path):
         matches = self.entries(path)
         if len(matches) != 1:
-            raise ValueError(f"来源歧义 {path} {[m.origin['wad'] for m in matches]}")
+            raise error(
+                "wad_entry_ambiguous",
+                path=path,
+                archives=[Path(m.origin["wad"]).name for m in matches],
+            )
         return matches[0]
+
+
+def recovery_error(issue: dict) -> Exception:
+    """格式库的 reason 来自异常正文，只用已核实的结构化信息说明恢复失败。"""
+    if (count := issue.get("candidates")) is not None:
+        return error(
+            "media_recovery_candidates", media_id=issue["media_id"], count=count
+        )
+    return error("media_recovery_failed", media_id=issue["media_id"])
 
 
 @dataclass
@@ -120,12 +143,10 @@ class Clip:
 
     def read(self):
         if issue := self.location.get("recovery_issue"):
-            raise ValueError(
-                f"媒体 {issue['media_id']} 无法唯一恢复，{issue['reason']}"
-            )
+            raise recovery_error(issue)
         data = self.load()
         if not data or len(data) != self.location["bytes"]:
-            raise EOFError(f"WEM 为空或长度不符 {self.location['source']}")
+            raise error("media_size_mismatch", EOFError, source=self.location["source"])
         return data
 
 
@@ -140,12 +161,10 @@ def media(stream, origin, stack, wanted=None, *, bulk=False):
         index = stack.enter_context(WPK(stream, source=path))
     else:
         if not hasattr(BNK, "recovery_issues"):
-            raise RuntimeError(
-                "请执行 uv sync --locked --reinstall-package league-tools 更新 BNK 接口"
-            )
+            raise error("bnk_reader_outdated", RuntimeError)
         index = stack.enter_context(BNK(stream))
         if index.files and not index.has_data:
-            raise ValueError(f"BNK 有 DIDX，缺少 DATA {path}")
+            raise error("bnk_data_missing", path=path)
         blocked = {issue.offset: issue for issue in index.recovery_issues}
         if index.restored_crlf:
             origin["restored_crlf"] = index.restored_crlf
@@ -169,7 +188,7 @@ def find_media(client, banks, locations, allowed, result, *, bulk=False):
         try:
             entries = client.entries(path)
         except FileNotFoundError as exc:
-            result.setdefault("unresolved", []).append(str(exc))
+            record_issue(result, exc)
             continue
         for entry in entries:
             result["sources"].append(entry.origin)

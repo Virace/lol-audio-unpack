@@ -15,7 +15,10 @@ export default defineConfig({
         chunkFileNames: '[name].js',
         assetFileNames: '[name][extname]',
         codeSplitting: {
-          groups: [{ name: 'react', test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/ }],
+          groups: [
+            { name: 'react', test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/ },
+            { name: 'messages', test: /lol_audio_unpack[\\/](i18n|lookup)[\\/].*\.json$/ },
+          ],
         },
       },
     },

@@ -1,17 +1,17 @@
 import { Icon } from '../shared/Icon';
+import { LanguagePicker } from '../shared/LanguagePicker';
+import { CopyNumber } from '../shared/dialog';
+import { formatNumber, t } from '../shared/i18n';
+import { errorText } from '../shared/http';
+import { entryName } from '../shared/track-labels';
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { CopyWarning } from '../tasks/TaskWarnings';
 import { batchFormats as formats, batchSamples as samples } from '../delivery/formats';
+import { fileLabel, useExportPreview } from '../delivery/preview';
 import { versionLabel } from '../settings/preferences';
-import {
-  actions,
-  filters,
-  lobbyLabels,
-  scopeHint,
-  type BatchPayload,
-  type Entry,
-  type ObjectRange,
-} from './batch-model';
+import { targetMode, type BatchPayload, type Entry, type ObjectRange } from './batch-model';
+import { batchActionLabel, modeText, targetCount } from '../tasks/task-view';
+import { filterLabels, lobbyLabel, scopeHint } from './batch-labels';
 import type { BatchRange } from './batch-range';
 
 type DialogProps = {
@@ -36,11 +36,12 @@ function Dialog({ title, children, footer, apply, dismiss }: DialogProps) {
     Promise.allSettled(dialog.getAnimations().map((animation) => animation.finished)).then(dismiss);
   }
   return (
-    <dialog className="batch-skins" ref={ref} onClose={close}>
+    <dialog className="batch-skins" ref={ref} onClose={close} aria-label={title}>
       <form method="dialog">
         <div className="modal-hd">
           <b>{title}</b>
-          <button value="cancel" aria-label="关闭">
+          <LanguagePicker id="batch-language" />
+          <button value="cancel" className="btn btn-ghost btn-sm" aria-label={t('关闭', 'Close')}>
             <Icon name="close" />
           </button>
         </div>
@@ -67,9 +68,12 @@ function parseTargets(text: string, entries: Entry[]) {
       );
     });
     if (matches.length === 1) found.add(matches[0].id);
-    else problems.push(token + '（' + (matches.length ? '编号有歧义' : '未找到') + '）');
+    else
+      problems.push(
+        token + (matches.length ? t('（编号有歧义）', ' (ambiguous ID)') : t('（未找到）', ' (not found)')),
+      );
   }
-  return { found, problems, names: entries.filter((e) => found.has(e.id)).map((e) => e.name) };
+  return { found, problems, names: entries.filter((e) => found.has(e.id)).map(entryName) };
 }
 
 export function PasteTargets({
@@ -84,36 +88,41 @@ export function PasteTargets({
   const [text, setText] = useState('');
   const { found, problems, names } = parseTargets(text, entries);
   const disabled = !found.size || !!problems.length;
+  const separator = t('、', ', ');
+  const count = formatNumber(names.length);
   return (
     <Dialog
-      title="按 ID 添加对象"
+      title={t('按 ID 添加对象', 'Add targets by ID')}
       dismiss={dismiss}
       apply={() => {
         if (!disabled) add(found);
       }}
       footer={
         <>
-          <span className="batch-hint">保留已选皮肤范围</span>
+          <span className="batch-hint">{t('保留已选皮肤范围', 'Keeps your skin selection')}</span>
           <button value="apply" className="btn btn-primary" disabled={disabled}>
-            添加到已选
+            {t('添加到已选', 'Add to selection')}
           </button>
         </>
       }
     >
       <span className="batch-hint">
-        用空格、逗号或换行分隔。英雄编号和内部名只添加对应模式。编号重复时用 hero:11 或 map:11 区分。
+        {t(
+          '用空格、逗号或换行分隔。英雄编号和内部名只添加对应模式。编号重复时用 hero:11 或 map:11 区分。',
+          'Separate IDs with spaces, commas or line breaks. Champion IDs and internal names add only the matching mode. Use hero:11 or map:11 if an ID matches both.',
+        )}
       </span>
       <textarea
         className="input mono"
         rows={4}
         placeholder="Annie, Jade_Annie, map:11"
-        aria-label="批量对象 ID"
+        aria-label={t('批量对象 ID', 'Batch target IDs')}
         value={text}
         onChange={(event) => setText(event.currentTarget.value)}
       />
-      <div data-review="" className={'batch-hint' + (problems.length ? ' batch-error' : '')}>
-        {text && '匹配 ' + names.length + ' 项 · ' + names.join('、')}
-        {!!problems.length && '\n请修正 ' + problems.join('、')}
+      <div data-review="" role="status" className={'batch-hint' + (problems.length ? ' batch-error' : '')}>
+        {text && t(`匹配 ${count} 项`, `${count} matched`) + (names.length ? ' · ' + names.join(separator) : '')}
+        {!!problems.length && t('\n请修正 ', '\nCheck these IDs · ') + problems.join(separator)}
       </div>
     </Dialog>
   );
@@ -124,27 +133,75 @@ function TargetSummary({ item: { group, targets }, lobby }: { item: ObjectRange;
     group.length < 2
       ? ''
       : targets.length > 1
-        ? '含经典'
+        ? t('含经典', 'Includes Classic')
         : targets[0].id === group[0].id
-          ? '仅普通模式'
-          : '仅经典模式';
+          ? t('仅普通模式', 'Standard only')
+          : t('仅经典模式', 'Classic only');
   const scope =
-    group[0].group !== 'champion' || lobby ? '' : targets.some((t) => t.skins) ? '指定皮肤' : '全部皮肤';
+    group[0].group !== 'champion' || lobby
+      ? ''
+      : targets.some((target) => target.skins)
+        ? t('指定皮肤', 'Selected skins')
+        : t('全部皮肤', 'All skins');
   return (
     <details>
-      <summary>{[group[0].name, modes, scope].filter(Boolean).join(' · ')}</summary>
+      <summary>{[entryName(group[0]), modes, scope].filter(Boolean).join(' · ')}</summary>
       {targets.map(({ id, skins }) => {
-        const entry = group.find((e) => e.id === id)!;
-        const mode = group.length > 1 ? (entry.special ? '经典' : '普通') + ' · ' : '';
+        const mode = targetMode(group, id);
         const label =
-          entry.group !== 'champion' || lobby ? '' : skins ? ' · 皮肤 ' + skins.join('、') : ' · 全部皮肤';
+          group[0].group !== 'champion' || lobby
+            ? ''
+            : skins
+              ? t(' · 皮肤 ', ' · Skin IDs ') + skins.join(t('、', ', '))
+              : t(' · 全部皮肤', ' · All skins');
         return (
           <div key={id} className="batch-hint">
-            {mode + id + label}
+            {(mode ? modeText(mode) + ' · ' : '') + id + label}
           </div>
         );
       })}
     </details>
+  );
+}
+
+// 只看第一个目标的示例。它可能恰好没有匹配项，仍需允许其余已选目标正常提交。
+function BatchPreview({ payload }: { payload: Extract<BatchPayload, { output: string }> }) {
+  const { files, error } = useExportPreview(payload);
+  if (error) {
+    const reason = errorText(error);
+    return (
+      reason && (
+        <div className="batch-error" role="alert">
+          {t('无法预览路径 · ', 'Path preview unavailable · ') + reason}
+          {error instanceof Error && 'requestId' in error && typeof error.requestId === 'string' && (
+            <CopyNumber number={error.requestId} />
+          )}
+        </div>
+      )
+    );
+  }
+  return (
+    <div className="batch-hint" role="status" id="batch-preview">
+      {files && !files.length ? (
+        t('首个对象没有匹配音频，暂无路径示例。', 'No matching audio in the first target to preview.')
+      ) : (
+        <>
+          {t(
+            '路径示例 · 中文自动命名',
+            files && files.length > 1 ? 'Example paths · English names' : 'Example path · English names',
+          )}
+          {files ? (
+            files.map((file) => (
+              <div className="mono" key={file.suffix}>
+                {fileLabel(payload.output, '', [file])}
+              </div>
+            ))
+          ) : (
+            <div className="mono">{fileLabel(payload.output, '')}</div>
+          )}
+        </>
+      )}
+    </div>
   );
 }
 
@@ -157,7 +214,14 @@ type ConfirmProps = Confirmation & {
   dismiss: () => void;
 };
 export function ConfirmTask({ payload, range, library, label, busy, submit, dismiss }: ConfirmProps) {
-  const title = '确认' + actions[payload.action];
+  const title = t(
+    '确认' + batchActionLabel(payload.action),
+    {
+      export: 'Confirm export',
+      archive: 'Confirm archive',
+      audit: 'Confirm audit',
+    }[payload.action],
+  );
   const isExport = 'format' in payload;
   const filter = payload.filter;
   const lobby = filter === 'category';
@@ -168,7 +232,7 @@ export function ConfirmTask({ payload, range, library, label, busy, submit, dism
       apply={submit}
       footer={
         <>
-          <b>共 {range.selected.length} 个对象</b>
+          <b>{t('共 ', '') + targetCount(range.selected.length)}</b>
           <button value="apply" data-submit-task="" className="btn btn-primary" disabled={busy}>
             {title}
           </button>
@@ -181,10 +245,10 @@ export function ConfirmTask({ payload, range, library, label, busy, submit, dism
       {payload.action !== 'audit' && (
         <>
           <div>
-            音频内容 ·{' '}
+            {t('音频内容', 'Audio')} ·{' '}
             {lobby
-              ? '仅英雄选人阶段的' + lobbyLabels.all
-              : filters[filter] + (payload.lobby ? ' · 含' + lobbyLabels[filter] : '')}
+              ? t('仅英雄选人阶段的', 'Lobby only · ') + lobbyLabel('all')
+              : filterLabels()[filter] + (payload.lobby ? t(' · 含', ' · Includes ') + lobbyLabel(filter) : '')}
           </div>
           {range.hasHero && (
             <div className="batch-hint">{scopeHint(payload.unique_only, lobby, range.includesMap)}</div>
@@ -195,7 +259,7 @@ export function ConfirmTask({ payload, range, library, label, busy, submit, dism
         .filter((f) => f.checked)
         .map((f) => (
           <div key={f.id} className="batch-error">
-            {f.id} 音乐读取失败，本次不处理 · {f.error}
+            {f.id} {t('音乐读取失败，本次不处理', 'was skipped because its music could not be read')} · {f.error()}
           </div>
         ))}
       <div className="batch-targets">
@@ -208,30 +272,52 @@ export function ConfirmTask({ payload, range, library, label, busy, submit, dism
           <div>
             {formats[payload.format]}
             {payload.format !== 'wem' && ' · ' + samples[payload.sample_format]}
-            {payload.group_type && ' · 按类型'}
-            {payload.group_event && ' · 按事件'}
-            {!payload.separate && <div className="batch-hint">本次所选范围内，相同的成品只导出一份。</div>}
+            {payload.group_type && t(' · 按类型', ' · By type')}
+            {payload.group_event && t(' · 按事件', ' · By event')}
+            {!payload.separate && (
+              <div className="batch-hint">
+                {t('本次所选范围内，相同的成品只导出一份。', 'Identical files in this batch are exported once.')}
+              </div>
+            )}
           </div>
           <CopyWarning options={payload} />
           <div>
-            导出到<div className="mono">{payload.output}</div>
+            {t('导出到', 'Export to')}
+            <div className="mono">{payload.output}</div>
+            <BatchPreview payload={payload} />
           </div>
         </>
       )}
       {payload.action === 'audit' ? (
-        <div className="batch-hint">只检查对应关系，不写入媒体库或导出文件。</div>
+        <div className="batch-hint">
+          {t(
+            '只检查对应关系，不写入媒体库或导出文件。',
+            'Checks event links without writing to the library or exporting files.',
+          )}
+        </div>
       ) : (
         <>
           <div>
-            {isExport ? '原件同时保留在媒体库' : '保存到媒体库'}
+            {isExport
+              ? t('原件同时保留在媒体库', 'Originals also saved to the library')
+              : batchActionLabel('archive')}
             <div className="mono">{library}</div>
           </div>
           <div className="batch-hint">
             {isExport && payload.hardlink
-              ? '原始文件与库内原件须在同一卷，共用一份数据。原地修改会影响原件。WAV 单独保存。'
+              ? t(
+                  '原始文件与库内原件须在同一卷，共用一份数据。原地修改会影响原件。WAV 单独保存。',
+                  'Hard links require the same drive as the library. In-place edits affect the original. WAV files are saved separately.',
+                )
               : isExport
-                ? '媒体库保留原件，导出文件另占空间。'
-                : '相同内容只保存一份。可离线试听，之后按需导出。'}
+                ? t(
+                    '媒体库保留原件，导出文件另占空间。',
+                    'The library keeps the originals. Exports use additional space.',
+                  )
+                : t(
+                    '相同内容只保存一份。可离线试听，之后按需导出。',
+                    'Identical files are stored once. Listen offline or export them later.',
+                  )}
           </div>
         </>
       )}

@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from ..app import Request, diagnostics, run
 from ..app.delivery import deliver
+from ..messages import error, error_fields, localized
 from .browse import listen, preview_request, retain
 from .cache import Recent
 
@@ -19,7 +20,12 @@ def probe(request: Request):
     """只解码首块，供用户在播放或导出前核对声道、采样率和时长。"""
     result = run(replace(request, pcm=True, sample_format="auto"))
     if result["status"] != "ok":
-        raise ValueError(result.get("error") or "无法读取音频信息")
+        problem = error(
+            result.get("error_code", "probe_failed"), **result.get("error_params", {})
+        )
+        if "choice" in result:
+            problem.field = result["choice"]
+        raise problem
     return result["pcm"]
 
 
@@ -41,12 +47,12 @@ class Previews:
 
     def register(self, item):
         if not item.get("source"):
-            raise ValueError("试听需要指定媒体的具体来源")
+            raise error("preview_source_required")
         request = preview_request(item)
         key = uuid4().hex
         with self.lock:
             if self.closed:
-                raise ValueError("工作台正在退出")
+                raise error("workbench_closing")
             if len(self.clips) >= 32:
                 self._discard(next(iter(self.clips)))
             self.clips[key] = Preview(self, key, item, request)
@@ -73,10 +79,12 @@ class Previews:
         with self.lock:
             if key in self.saving:
                 return {"status": "saving"}
-            if result := self.completed.get(key):
-                return result
-            clip = self.clips.get(key)
-            return {"status": "waiting" if clip and clip.save else "skipped"}
+            result = self.completed.get(key)
+            if result is None:
+                clip = self.clips.get(key)
+                return {"status": "waiting" if clip and clip.save else "skipped"}
+        # 保存线程和音频 GET 没有页面语言。轮询时按当前请求重绘，保留原排查编号。
+        return localized(result)
 
     def load(self, clip):
         key = clip.key
@@ -94,25 +102,30 @@ class Previews:
             if clip.key not in self.clips or not clip.save:
                 return
             clip.save = False
+            number = diagnostics.request_id()
+            cause = None
             if self.closed or (self.setup and self.setup.moving):
-                reason = "工作台正在退出或迁移媒体库"
+                problem = error("preview_save_unavailable")
             elif (
                 len(self.saving) >= 16
                 or self.queued_bytes + len(data) > 192 * 1024 * 1024
             ):
-                reason = "试听保存队列已满，请用收藏保存这条声音"
+                problem = error("preview_queue_full")
             else:
-                number = diagnostics.request_id()
                 try:
                     self.worker.submit(self._retain, clip.key, clip.item, data, number)
                 except RuntimeError as exc:
-                    diagnostics.background("preview-save", number, exc)
-                    reason = f"无法启动试听保存任务。{exc} · 编号 {number}"
+                    cause = exc
+                    problem = error("preview_save_start_failed")
                 else:
                     self.saving.add(clip.key)
                     self.queued_bytes += len(data)
                     return
-            self.completed.put(clip.key, {"status": "failed", "error": reason})
+            self.completed.put(
+                clip.key,
+                {"status": "failed", "request_id": number, **error_fields(problem)},
+            )
+        diagnostics.background("preview-save", number, cause or problem)
 
     def _retain(self, key, item, data, number):
         try:
@@ -120,7 +133,7 @@ class Previews:
             result = {"status": "saved"}
         except Exception as exc:  # noqa: BLE001  入库失败不能中断已经开始的试听。
             diagnostics.background("preview-save", number, exc)
-            result = {"status": "failed", "error": f"{exc} · 编号 {number}"}
+            result = {"status": "failed", "request_id": number, **error_fields(exc)}
         with self.lock:
             self.queued_bytes -= len(data)
             self.saving.remove(key)
@@ -154,7 +167,7 @@ def byte_range(value, size):
 
 def _pcm16_header(length, rate, channels):
     if not 0 < length <= 0xFFFFFFFF - 36 or rate <= 0:
-        raise ValueError("音频长度或采样率超出 WAV 试听范围")
+        raise error("preview_wav_limits")
     width = channels * 2
     return HEADER.pack(
         b"RIFF",
@@ -187,11 +200,13 @@ class Preview:
 
     def waveform(self):
         with self.lock:
-            return dict(self.info, peaks=self.peaks.copy())
+            info = dict(self.info, peaks=self.peaks.copy())
+        return localized(info)
 
-    def failed(self, reason):
+    def failed(self, exc, request_id):
+        problem = error_fields(exc)
         with self.lock:
-            self.info["error"] = reason
+            self.info.update(problem, request_id=request_id)
         with self.owner.lock:
             self.save = False
 
@@ -264,12 +279,12 @@ class Preview:
             write(header[start:end])
         while offset < end:
             if not block or len(block) % width or offset + len(block) > size:
-                raise ValueError("试听数据不完整")
+                raise error("preview_incomplete")
             self._sample(block, frame, frames, channels)
             chunk = block[max(0, start - offset) : end - offset]
             offset += len(block)
             if offset == size and (stream.read_frames(1) or not stream.done):
-                raise ValueError("试听帧数与声明不符")
+                raise error("preview_frame_count_mismatch")
             if offset >= end:
                 check()
             write(chunk)

@@ -1,5 +1,6 @@
 import { settings } from '../settings/preferences';
-import { libraryQuery } from '../shared/sound-query';
+import { localizedError, requestSuffix, type ErrorRecord } from '../shared/http';
+import { t } from '../shared/i18n';
 import type { Row, SelectionItem, Track, TrackScope } from '../shared/track-types';
 
 export type Entry = {
@@ -14,14 +15,27 @@ export type Entry = {
 export type Target = { id: string; label: string; count: number; entry: Entry };
 export type Edition = { id: string; locale: string; patch?: string; label: string; count: number };
 export type Directory = { targets: Target[]; versions: Edition[] };
-export type Page = Directory & {
-  total: number;
-  page: number;
-  pages: number;
-  tracks: Track[];
-  skins: Record<string, string>;
+export type LibraryWarnings = {
   warnings: string[];
+  warning_details?: (ErrorRecord & { request_id?: string })[];
 };
+export type Page = Directory &
+  LibraryWarnings & {
+    total: number;
+    page: number;
+    pages: number;
+    tracks: Track[];
+    skins: Record<string, string>;
+  };
+
+export function warningText({ warnings, warning_details }: LibraryWarnings) {
+  return warnings
+    .map((warning, i) => {
+      const detail = warning_details?.[i];
+      return detail ? (localizedError(detail) || warning) + requestSuffix(detail.request_id) : warning;
+    })
+    .join(' · ');
+}
 
 export type Filters = {
   starred: boolean;
@@ -69,7 +83,7 @@ export function pageQuery(filters: Filters) {
     ...directoryQuery(filters),
     target: section,
     recent,
-    search: libraryQuery(search).join(' '),
+    search,
     type: kind === 'ALL' ? '' : kind,
     tag,
     skins,
@@ -77,16 +91,18 @@ export function pageQuery(filters: Filters) {
 }
 
 type Location = Pick<Track, 'id' | 'source' | 'scope'>;
-export type Selection = {
+export type Selection = LibraryWarnings & {
   total: number;
-  warnings: string[];
   selection: { scope: TrackScope; sources: Record<string, [number, string | null][]> }[];
 };
 
 // 同一份声音可能对应不同版本、对象和容器。旧收藏缺少入库凭据时只认原查询的 key。
 export function locationKey(track: Location & { key?: string }, identity = track.scope.library) {
   if (!identity) {
-    if (!track.key) throw new Error('媒体库缺少版本信息，请刷新后重新选择');
+    if (!track.key)
+      throw new Error(
+        t('媒体库缺少版本信息，请刷新后重新选择', 'Missing library version. Refresh and select the audio again.'),
+      );
     return track.key;
   }
   const object = track.scope.champion?.toLowerCase() ?? 'map-' + track.scope.map;
@@ -95,8 +111,11 @@ export function locationKey(track: Location & { key?: string }, identity = track
 
 // 服务端只返回位置和首选事件。核对整批完成后再合并，取消或失效不能更改已有勾选。
 export function checkedSelection(result: Selection, count: number, rows: Row[]) {
-  const mismatch = '媒体库已变化，请刷新后重新选择';
-  if (result.warnings.length || result.total !== count) throw new Error(result.warnings.join(' · ') || mismatch);
+  const mismatch = t(
+    '媒体库已变化，请刷新后重新选择',
+    'The library has changed. Refresh and select the audio again.',
+  );
+  if (result.warnings.length || result.total !== count) throw new Error(warningText(result) || mismatch);
   const items = new Map<string, SelectionItem>();
   for (const { scope, sources } of result.selection) {
     for (const [source, numbers] of Object.entries(sources)) {

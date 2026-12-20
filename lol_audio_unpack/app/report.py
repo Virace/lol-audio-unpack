@@ -4,7 +4,7 @@ from collections import Counter
 from time import monotonic
 
 from ..lookup.events import incomplete
-from ..lookup.resources import ChoiceRequired
+from ..messages import error_fields, localized
 from . import diagnostics
 
 
@@ -14,11 +14,7 @@ def failure(result, exc):
         "wem" in result or "wav" in result or result.get("batch", {}).get("written")
     )
     result["status"] = "partial" if written else "failed"
-    if isinstance(exc, ChoiceRequired):
-        result["choice"] = exc.field
-        result["error"] = str(exc)
-    else:
-        result["error"] = f"{type(exc).__name__}: {exc}"
+    result.update(error_fields(exc))
 
 
 def progress(on_progress, result, phase, **fields):
@@ -74,8 +70,10 @@ def problem(event):
 
 
 def relations_report(events, result):
-    issues = result["relation_issues"] = [e for e in events if incomplete(e)]
-    missing = result["missing_media"] = [e for e in events if e.get("missing_media")]
+    issues = result["relation_issues"] = [localized(e) for e in events if incomplete(e)]
+    missing = result["missing_media"] = [
+        localized(e) for e in events if e.get("missing_media")
+    ]
     result["relations"] = {
         "events": len(events),
         "links": sum(len(e["targets"]) for e in events),

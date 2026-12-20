@@ -13,12 +13,15 @@ from threading import Lock, local
 from time import perf_counter
 from uuid import uuid4
 
+from ..messages import error as user_error
+from ..messages import known_error_code, message
 from . import paths
 from .library import directory
 
 _lock = Lock()
 _request = local()
 _issue = ""
+_terminal_language = "zh"
 _LEVELS = {
     "error": logging.ERROR,
     "warning": logging.WARNING,
@@ -54,14 +57,19 @@ def _folder(*, create=False):
 
 def _warning(error):
     global _issue
-    message = (
-        f"本机诊断日志不可用（{type(error).__name__}），请检查配置目录权限和剩余空间。"
-    )
-    if message != _issue:
-        _issue = message
+    kind = type(error).__name__
+    if kind != _issue:
+        _issue = kind
         try:
             if sys.stderr:
-                print(message, file=sys.stderr)
+                print(
+                    message(
+                        "diagnostics_unavailable",
+                        language=_terminal_language,
+                        kind=kind,
+                    ),
+                    file=sys.stderr,
+                )
         except OSError, ValueError:
             pass
 
@@ -71,7 +79,7 @@ class _LogFile(RotatingFileHandler):
         path = Path(self.baseFilename)
         directory(path.parent)
         if path.is_symlink() or (path.exists() and path.stat().st_nlink != 1):
-            raise ValueError("日志文件不能是链接")
+            raise user_error("log_link")
         return super()._open()
 
     def handleError(self, record):
@@ -81,21 +89,23 @@ class _LogFile(RotatingFileHandler):
 
 def _level(value):
     if not isinstance(value, str) or value not in _LEVELS:
-        raise ValueError("日志等级无效，请选择错误、警告、信息或调试")
+        raise user_error("log_level_invalid")
     return _LEVELS[value]
 
 
-def configure():
+def configure(language="zh"):
     """兼容旧开关，等用户下次保存时再按等级写入配置。"""
+    global _terminal_language
+    _terminal_language = language
     _logger.setLevel(logging.WARNING)
     try:
         file = paths.config_dir() / "diagnostics.json"
         if file.is_symlink():
-            raise ValueError("日志设置不能是链接")
+            raise user_error("log_settings_link")
         if file.is_file():
             config = json.loads(file.read_bytes())
             if not isinstance(config, dict):
-                raise ValueError("日志设置无效")
+                raise user_error("log_settings_invalid")
             default = "debug" if config.get("detailed") is True else "warning"
             _logger.setLevel(_level(config.get("level", default)))
     except (OSError, ValueError) as exc:
@@ -110,7 +120,7 @@ def settings(data):
         if level is not None:
             file = folder.parent / "diagnostics.json"
             if file.is_symlink():
-                raise ValueError("日志设置不能是链接")
+                raise user_error("log_settings_link")
             with NamedTemporaryFile(dir=file.parent, delete_on_close=False) as temp:
                 temp.write(json.dumps({"level": data["level"]}).encode())
                 temp.close()
@@ -120,7 +130,8 @@ def settings(data):
         return {
             "folder": str(folder),
             "level": logging.getLevelName(_logger.level).lower(),
-            "issue": _issue,
+            "issue": message("diagnostics_unavailable", kind=_issue) if _issue else "",
+            "issue_type": _issue,
         }
 
 
@@ -162,6 +173,8 @@ def _exception(error):
         frames.append(f"{Path(code.co_filename).name}:{tb.tb_lineno} {code.co_name}")
         tb = tb.tb_next
     info = {"error": type(error).__name__, "stack": frames[-24:]}
+    if code := known_error_code(error):
+        info["error_code"] = code
     if isinstance(error, OSError):
         info["errno"] = error.errno
     return info
@@ -206,9 +219,11 @@ def http(route, status, error=None):
         return
     else:
         level = logging.INFO if route in _OPERATIONS else logging.DEBUG
-    timing = {}
+    details = {}
+    if status == 409 and error is not None and (code := known_error_code(error)):
+        details["error_code"] = code
     if _logger.isEnabledFor(logging.DEBUG):
-        timing["ms"] = round((perf_counter() - _request.started) * 1000, 2)
+        details["ms"] = round((perf_counter() - _request.started) * 1000, 2)
     _write(
         "conflict" if status == 409 else "request",
         request_id(),
@@ -216,7 +231,7 @@ def http(route, status, error=None):
         level=level,
         route=route if re.fullmatch(r"[a-z-]{1,48}", route) else "unknown",
         status=status,
-        **timing,
+        **details,
     )
 
 
@@ -243,7 +258,7 @@ def page_error(data):
     frames = data.get("frames")
     name = data.get("name")
     if not isinstance(frames, list) or not isinstance(name, str):
-        raise TypeError("页面诊断信息无效")
+        raise user_error("page_report_invalid", TypeError)
     page = data.get("page")
     number = request_id()
     _write(

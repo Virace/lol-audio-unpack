@@ -1,4 +1,5 @@
 import { Icon } from '../shared/Icon';
+import { t } from '../shared/i18n';
 import { api, portraitUrl, toast } from '../shared/common';
 import { artworkColor } from './palette';
 import { settings as local, persist } from '../settings/preferences';
@@ -9,9 +10,9 @@ export function Tools({ dense, save }: { dense: boolean; save: (patch: { dense: 
     <>
       <button
         className="toolbar-icon"
-        aria-label="紧凑列表"
+        aria-label={t('紧凑列表', 'Compact list')}
         aria-pressed={dense}
-        data-tip={dense ? '切换标准行高' : '切换紧凑行高'}
+        data-tip={dense ? t('切换标准行高', 'Use standard rows') : t('切换紧凑行高', 'Use compact rows')}
         onClick={() => {
           save({ dense: !dense });
           window.dispatchEvent(new Event('density'));
@@ -22,9 +23,9 @@ export function Tools({ dense, save }: { dense: boolean; save: (patch: { dense: 
       <button
         id="restore-layout"
         className="toolbar-icon"
-        aria-label="恢复布局"
+        aria-label={t('恢复布局', 'Reset layout')}
         aria-controls="find batch"
-        data-tip="恢复布局"
+        data-tip={t('恢复布局', 'Reset layout')}
         onClick={restoreLayout}
       >
         <Icon name="columns" size={17} />
@@ -66,7 +67,7 @@ function restoreLayout() {
   layout.style.removeProperty('--left');
   layout.style.removeProperty('--right');
   persist({ left: null, right: null });
-  toast('已恢复默认栏宽');
+  toast(t('已恢复默认栏宽', 'Column widths reset'));
 }
 
 for (const side of ['left', 'right'] as const) {
