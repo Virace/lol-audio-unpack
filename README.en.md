@@ -26,7 +26,7 @@
 - [Quick Start](#quick-start)
   - [1. Local Audio Workbench (Web UI)](#1-local-audio-workbench-web-ui)
   - [2. Command Line (`lau`)](#2-command-line-lau)
-- [Why Upgrade to V4](#why-upgrade-to-v4)
+- [V3 vs. V4](#v3-vs-v4)
   - [What Changed](#what-changed)
   - [V3 vs. V4 Benchmarks](#v3-vs-v4-benchmarks)
 - [Documentation & Development](#documentation--development)
@@ -37,8 +37,11 @@
 
 The standalone portable builds bundle the Python runtime and native audio decoders. No Python installation is required, and startup plus first-audio response are faster than running from source.
 
-Downloads: [GitHub Releases](https://github.com/Virace/lol-audio-unpack/releases) · [Gitee Mirror](https://gitee.com/x-item/lol-audio-unpack/releases)
-*(New releases are published on GitHub first and mirrored to Gitee. Until the first V4 release is tagged, the release page shows the latest V3 stable build.)*
+**[Download the V4 preview](https://github.com/Virace/lol-audio-unpack/releases/tag/v4.0.0-pre.1)** · [All releases](https://github.com/Virace/lol-audio-unpack/releases) · [Gitee mirror](https://gitee.com/x-item/lol-audio-unpack/releases) · [V3.11.1 stable](https://github.com/Virace/lol-audio-unpack/releases/tag/v3.11.1)
+
+Choose `full` for the graphical workbench. Gitee may lag behind GitHub. The macOS arm64 build passed packaging and dependency checks. Playback and export with a real Mac client still need verification.
+
+> **Used V3? Rebuild your V4 library in a new folder.** V4 cannot import V3 output directly. After checking the new library, keep WAVs in use, edited files and sounds missing from the current client. You can delete the remaining V3 output if you no longer need it. [What to keep](docs/en/audio-and-output.md#v3-output)
 
 | OS | Full Edition (Workbench UI + CLI, Recommended) | CLI-Only Edition (Smaller Archive) | Executables |
 | --- | --- | --- | --- |
@@ -111,12 +114,11 @@ $client = 'C:\Riot Games\League of Legends'
 
 Exit code `3` means partial completion. In a same-patch comparison on the CN 16.24 client, all 256,431 audio positions matched and 6,012 events remained unverified. See `content_counts` and `event_counts` under `totals` for the two results.
 
-> [!IMPORTANT]
-> **Upgrading from V3**: (1) Pass the client or library directory as the **first positional argument** (`--game-path` was removed); (2) `--champions` now searches the champion roster — pass a single champion as the second positional argument, or use `--target 'Champion:*'` / `--all-champions` for batch jobs; (3) V3 output folders cannot be opened directly as a V4 library — please use a fresh directory.
+In V4, pass the client or library folder first and the champion second. `--champions` searches the roster. See the [V3 and V4 command comparison (Chinese)](docs/v3-v4.md#命令对照).
 
 For a step-by-step tutorial, multi-source selection, JSON output fields, and exit codes, see [CLI Quick Start](docs/en/cli-package.md) and [CLI Reference](docs/en/api/cli_api.md).
 
-## Why Upgrade to V4
+## V3 vs. V4
 
 In V3, even if you only wanted to hear a single Yasuo ultimate voice line, you first had to select the champion, build resource indices, extract audio containers, and generate event mappings — and the single-file Windows executable had to self-extract into a temp directory on every run.
 
@@ -165,7 +167,7 @@ Core CLI, media library, and Python API references are available in English unde
 | Media library structure, export rules & cross-patch comparison | [Media Library, Exports & Versions](docs/en/audio-and-output.md) |
 | **Calling the Python API (`Request` / `run`)** | [Python API Reference](docs/en/api/python_api.md) |
 | Workbench tour, skin comparison, shortcuts, favorites and storage migration | [Local Audio Workbench](docs/en/workbench.md) |
-| Full V3 → V4 command migration table & benchmark breakdown | [Migrating from V3.11.1 to V4 *(Chinese)*](docs/v3-v4.md) |
+| Compare commands, features and performance | [V3 vs. V4 *(Chinese)*](docs/v3-v4.md) |
 | V3 vs. V4 pure-Python vs. Rust `league-tools` wheel comparison | [3-Configuration Benchmark Comparison *(Chinese)*](docs/performance-comparison.md) |
 | **Running from source with `uv`, building the frontend & packaging portable builds** | [Development & Packaging Guide *(Chinese)*](docs/development.md) |
 | How on-demand WAD/BNK/WPK resolution works under the hood | [From "Yasuo R" to a Voice Line *(Chinese)*](HOW_IT_WORKS.md) · [Architecture *(Chinese)*](docs/architecture.md) |

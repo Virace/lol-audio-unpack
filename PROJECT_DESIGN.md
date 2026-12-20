@@ -26,6 +26,10 @@
 
 [桌面操作](lol_audio_unpack/web/picker.py)由服务所在系统决定。Windows 在请求线程用 [IFileOpenDialog](lol_audio_unpack/web/windows_dialog.py)，macOS 通过系统 osascript 调用“选择文件夹”。同一服务一次只打开一个选择器，取消返回空路径。Linux 仅手填。前端从初始化响应读取桌面能力与路径分隔符，[存储预览](lol_audio_unpack/web/setup.py)由服务只读计算，保存时复核目标和迁移条件。
 
+### 文档网站
+
+[VitePress 站点](docs/doc-site.md)独立构建到 `.temp/.docs-site/dist/`。V4 直接读取仓库 README、指南和工作台截图，V3 使用归档正文。构建时按版本生成导航、搜索索引、下载入口和发行记录，浏览器访问文档不需要启动本机工作台。站点不随便携包或 Python 库分发。
+
 ### 工作台前端
 
 [前端工程](frontend)独立管理 npm 依赖。[Vite](frontend/vite.config.js) 从 [index.html](frontend/index.html) 加载 [src](frontend/src) 中的代码和样式，将构建结果和 [public](frontend/public) 中的 SVG 直接写到 `lol_audio_unpack/web/dist`。本机服务启动时只登记该目录顶层的 HTML、JS、CSS 和 SVG。CLI 不导入工作台模块。

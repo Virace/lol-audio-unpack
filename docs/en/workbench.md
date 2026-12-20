@@ -12,6 +12,8 @@ Open the URL printed in the terminal, normally `http://127.0.0.1:17632/`. Use `-
 - Pick an installed audio pack and confirm the storage location. The client button at the top lets you switch clients or audio packs later. Each client remembers its last confirmed audio language.
 - With an existing workbench library, choose **Open existing library** and select the folder containing `library.json` or its parent storage folder. The workbench opens the library in place. For a separate archive made with `lau --collect`, use [CLI offline mode](audio-and-output.md#offline-selection).
 
+**Used V3?** Choose a new folder and use **Batch → Archive** to rebuild from the game client. **Open existing library** cannot import V3 output. [Which files should I keep?](audio-and-output.md#v3-output)
+
 ## Language and game audio
 
 Use the globe at the top right, including on the first screen and in export dialogs. Choose **English**, **简体中文** or **Auto (browser)**. Auto uses the first supported language in the browser's preferences, falling back to English. A manual choice is saved in the local workbench profile. If saving fails, the current tab still changes language.

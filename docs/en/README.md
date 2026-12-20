@@ -1,8 +1,8 @@
 # Lol Audio Unpack V4 Documentation
 
-[Back to Repository Home](../../README.en.md) · [简体中文](../README.md)
+[Back to Repository Home](../../README.en.md) · [简体中文](../README.md) · [Releases](https://github.com/Virace/lol-audio-unpack/releases) · [V3 documentation (Chinese)](../v3/docs/README.md)
 
-This directory contains usage guides, CLI & Python API references, migration notes, benchmarks, and architecture documentation for Lol Audio Unpack V4.
+This directory contains usage guides, CLI & Python API references, version comparisons, benchmarks, and architecture documentation for Lol Audio Unpack V4.
 
 - **End users**: Download the standalone portable archive and run `lau-web` or `lau` directly — no Python environment required.
 - **Developers & script authors**: Running the CLI or Python API from source does not require Node.js or building the frontend. Distributable Python wheels include only the Python API.
@@ -14,11 +14,12 @@ This directory contains usage guides, CLI & Python API references, migration not
 | Archive raw originals, export offline, and diff audio/events across patches | [Media Library, Exported Files & Versions](audio-and-output.md) |
 | Call search, decoding, and audit workflows from Python scripts | [Python API Reference](api/python_api.md) |
 | Switch languages, listen, save favorites, export and run batch jobs | [Local Audio Workbench](workbench.md) |
-| Migrate V3 commands and review V3 vs. V4 benchmark records | [From V3.11.1 to V4 *(Chinese)*](../v3-v4.md) |
+| Compare workflows, commands and performance | [V3 vs. V4 *(Chinese)*](../v3-v4.md) |
 | Compare V3, V4 pure-Python, and V4 Rust `league-tools` performance | [3-Configuration Benchmark Comparison *(Chinese)*](../performance-comparison.md) |
 | Set up a source checkout, build the frontend, and package portable builds | [Development & Packaging *(Chinese)*](../development.md) |
 | Trace how a query resolves WAD/BIN/BNK/WPK data into audio bytes | [Architecture *(Chinese)*](../architecture.md) · [From "Yasuo R" to a Voice Line *(Chinese)*](../../HOW_IT_WORKS.md) |
 | Reproduce benchmarks and Python 3.15 sampling profiles | [Reproducing V4 Benchmarks *(Chinese)*](../performance.md) |
+| Preview and update both versions of the documentation site | [Website maintenance *(Chinese)*](../doc-site.md) |
 
 ## Start From What You Have
 

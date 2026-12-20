@@ -1,13 +1,13 @@
 # Lol Audio Unpack V4 文档
 
-[返回项目主页](../README.md) · [English](en/README.md)
+[返回项目主页](../README.md) · [English](en/README.md) · [V4 发行记录](https://github.com/Virace/lol-audio-unpack/releases) · [V3 文档](v3/docs/README.md)
 
-这里整理了 V4 的使用指南、迁移对照、性能数据、架构说明与开发环境配置。普通用户可直接下载免安装便携包运行 `lau-web` 或 `lau`；从源码仅使用 CLI 或 Python API 时无需构建前端，第三方 Python 安装包仅包含 Python API。
+这里整理了 V4 的使用指南、版本对比、性能数据、架构说明与开发环境配置。普通用户可直接下载免安装便携包运行 `lau-web` 或 `lau`；从源码仅使用 CLI 或 Python API 时无需构建前端，第三方 Python 安装包仅包含 Python API。
 
 | 想做什么 | 文档 |
 | --- | --- |
 | 切换中英文界面、试听、收藏和批量导出 | [本机声音工作台使用指南](workbench.md) |
-| 从 V3 迁移命令、查看升级变化和实测对照 | [从 V3.11.1 到 V4](v3-v4.md) |
+| 比较两代的用法、命令和处理速度 | [V3 与 V4 对比](v3-v4.md) |
 | 对比 V3、V4 通用包与 Rust 平台包的性能 | [三种配置实测对比](performance-comparison.md) |
 | 用命令行查找、试听并导出第一条语音 | [命令行快速入门](cli-package.md) |
 | 查完整 CLI 参数、JSON 输出与退出码 | [CLI 参数与返回值](api/cli_api.md) |
@@ -16,6 +16,7 @@
 | 准备开发环境、构建前端、打包便携版和 Python 库 | [开发环境与构建](development.md) |
 | 追踪一次查找请求怎样变成可读音频 | [查找、解包与应用架构](architecture.md) · [从“亚索大招”到一条语音](../HOW_IT_WORKS.md) |
 | 复测性能基准与 Python 3.15 采样 | [复测 V4 性能](performance.md) |
+| 预览和更新双版本文档网站 | [文档网站维护](doc-site.md) |
 
 ## 先看你手里有什么
 

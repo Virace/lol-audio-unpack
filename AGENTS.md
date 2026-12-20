@@ -35,5 +35,6 @@ python "$HOME/.agents/scripts/resolve_project_document_root.py" --project (Get-L
 - 同一次改动同步维护受影响的 README（含 [README.en.md](README.en.md)）、PROJECT_CONSTRAINTS、PROJECT_DESIGN、PROJECT_STANDARD 和 [V4 文档](docs/README.md)（含 [docs/en/](docs/en/README.md) 中对应的英文指南），核对新旧路径、CLI 示例与 Python 调用的实际行为。产品目标变化再更新 PRODUCT。打包与正式发布时按成品实测刷新中英 README 的安装与性能说明。
 - 优先减少无用工作，保持原始身份、可解释来源、完整内容与用户选择。每项优化同时检查结果和成本。
 - 项目可以独立从本地来源工作。工作台沿用维护者确认的紧凑三栏、清爽与海克斯双主题。修改 [frontend](frontend) 或[共用词表与错误说明](docs/development.md#构建工作台前端)后在仓库根目录运行 `npm --prefix frontend run build`，Python 仅从 `lol_audio_unpack/web/dist` 提供页面资源。两套主题共用组件、交互和数据（React、React Aria 与 Motion），操作图标使用本地 SVG，不依赖外部图标字体或整套样式组件库。命令行与工作台共用应用层和查找规则。外部存量文件兼容和原生实现留待单独决定。
+- [文档站](docs/doc-site.md)沿用 V3 的 VitePress 主题，默认 V4。V4 复用仓库中英文 README、指南与截图，V3 资料留在 `docs/v3/`。网站和文档可独立推送和部署，无需发软件版本。按本次授权执行，明确要求只看本地时不推送、不部署。
 - 调研或讨论不授权写代码。没有实际入口时不编造安装、运行、测试或发布说明。仓库文档保持简明，外部资料记录取舍与证据。
 - 中英文 README 和面向用户的指南用日常说法写清怎么操作、能得到什么。少用项目内部术语，必须用时，先用读者熟悉的话解释含义，再引入术语。只保留影响操作或结果的提醒，省去反复限定和防御性说明。技术分析和设计文档按专业读者的需要展开。

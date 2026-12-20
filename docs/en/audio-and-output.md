@@ -4,6 +4,14 @@
 
 Use `--wav` or `--export --format wav` when you need standalone files for an editor. Keep a V4 media library when you want to retrieve raw originals after the game updates. Run `--collect` before a patch if you also want to compare what audio or event links changed between two versions.
 
+## V3 output
+
+**Choose a new folder and rebuild your V4 library from the game client.** V4 uses a different folder layout and index, so it cannot open a V3 output folder as a library.
+
+For a few clips, search the client directly. Saving a favorite or exporting a clip adds the original to the library. To save a larger selection, choose **Batch → Archive**. In a [development benchmark](../performance-comparison.md#三种配置实测) on the CN 16.24 client, the CLI took about two minutes to archive the full set of originals with `--collect`.
+
+**Once you have checked the new library, you can delete V3 output you no longer need.** Keep WAVs used by active projects, edited files, and sounds missing from the current game client. If an editor still references the old paths, relink the files first or leave them in place.
+
 ## Which Operations Write Files
 
 | Request Against a Game Client | Archives Raw Originals | Additional Output |
@@ -20,7 +28,7 @@ Everyday playback, favorites, and exports incrementally save the originals you t
 
 The workbench and CLI default to PCM16 WAV. For mono and stereo Wwise Vorbis WEMs, the same input and sample format produced byte-identical WAV files on Windows x64 and Linux x86_64 in our checks. With `auto`, these tracks use Float32. Other codecs, surround sound and macOS arm64 still need separate verification.
 
-Earlier development builds rounded integer samples differently. You can keep your library. To compare files byte for byte with the new decoder, export the same originals to a fresh folder and keep the old WAVs.
+V4 uses the `wwise-vorbis-v1` rule in pyvgmstream 0.2.0 for these files. Integer samples may round differently than in V3. You can keep playing and editing your existing WAVs. For a byte-for-byte comparison, export the same originals to a new folder with V4. Existing V4 libraries still work.
 
 ## Language and export paths
 

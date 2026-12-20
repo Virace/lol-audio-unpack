@@ -1,0 +1,3 @@
+/docs/* /v3/docs/:splat 301
+/project /v3/project 301
+/project.html /v3/project 301

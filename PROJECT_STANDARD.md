@@ -32,9 +32,10 @@
 | --- | --- |
 | Python | `uv run --locked python -B tools/quality.py --python-only` |
 | 工作台源码及词表 | `npm --prefix frontend run check` 和 `npm --prefix frontend run build`，在构建后的页面复核相关操作 |
+| [文档网站](docs/doc-site.md) | 在 `docs/` 运行 `npm ci`、`npm run build`，用 `npm run preview` 检查两个版本的首页、下载、搜索和改动的页面 |
 | 跨端、版本发布前 | `uv run --locked python -B tools/quality.py` 覆盖两端静态检查和业务回归，另做前端构建与真实入口验证 |
 
-检查失败先找原因，保留原验收依据。不要为通过门禁放宽阈值、屏蔽诊断或取消断言。纯文档改动复核事实、链接和差异即可。
+检查失败先找原因，保留原验收依据。不要为通过门禁放宽阈值、屏蔽诊断或取消断言。纯文档改动复核事实、链接和差异即可。网站和文档可随仓库单独更新，使用 `docs-deploy` 发布站点，无需改软件版本、打标签或重打便携包。程序功能和修复按软件发布流程交付。
 
 ## 配置和依赖
 
