@@ -2,7 +2,7 @@
 
 [返回项目主页](../README.md) · [English](en/README.md) · [V4 发行记录](https://github.com/Virace/lol-audio-unpack/releases) · [V3 文档](v3/docs/README.md)
 
-这里整理了 V4 的使用指南、版本对比、性能数据、架构说明与开发环境配置。普通用户可直接下载免安装便携包运行 `lau-web` 或 `lau`；从源码仅使用 CLI 或 Python API 时无需构建前端，第三方 Python 安装包仅包含 Python API。
+普通用户可直接下载免安装便携包运行 `lau-web` 或 `lau`。从同级源码构建两个 Python 依赖需要 Rust 和 C/C++ 工具链，详见[开发环境与构建](development.md)。仅使用 CLI 或 Python API 时无需构建前端，第三方 Python 安装包仅包含 Python API。
 
 | 想做什么 | 文档 |
 | --- | --- |

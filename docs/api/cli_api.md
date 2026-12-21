@@ -117,6 +117,7 @@ uv run --locked lau $client --locale zh_CN --all-champions --all-maps --media --
 | `audio_locale_unavailable` | 已指定的 `error_params.requested` 不可用，核对 `available`。没有缺选标记 |
 | `media_source_required` | `choice="source"`，把候选位置的 `source` 传给 `--source` |
 | `source_changed` | 来源发生变化，重新查询并核对选择 |
+| `wav_stream_failed` | 无法写出完整 WAV。`error_params.expected` 是预计帧数。检查原件是否完整、音频是否超过 WAV 大小限制 |
 
 正常进入应用后，标准输出为一个 JSON 对象。在 PowerShell 中用 `ConvertFrom-Json` 解析，紧接着读取 `$LASTEXITCODE`。采集进度时分开两个输出流。
 

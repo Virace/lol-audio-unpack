@@ -1,24 +1,13 @@
 """只标记有对应完整音乐、且字节证据吻合的预加载片段。"""
 
+from league_tools import compare_wem, inspect_wem
+
 from ..app.layout import media_kind
 
 
-def _pack(client, streams, loc):
-    # WPK 偏移由媒体目录给出，只读未压缩条目中与片段等长的前缀。
-    key = loc["wad"], loc["path"]
-    if key not in streams:
-        streams[key] = None
-        for entry in client.entries(loc["path"]):
-            if entry.origin["wad"] == loc["wad"] and entry.record.type == 0:
-                streams[key] = client.stack.enter_context(entry.open())
-                break
-    return streams[key]
-
-
-def mark_fragments(client, locations, tracks):
+def mark_fragments(locations, tracks):
     # 浏览的额外读取有上限，超限、来源不明或比较失败的条目仍正常展示。
     remaining = 4 * 1024 * 1024
-    streams = {}
     for track in tracks:
         size = track["bytes"]
         if (
@@ -36,7 +25,7 @@ def mark_fragments(client, locations, tracks):
             c
             for c in clips
             if c.location["bytes"] > size
-            and c.location["path"].lower().endswith(".wpk")
+            and c.read_prefix is not None
             and media_kind(c.location) == "MUS"
         ]
         if len(samples) != 1 or not packs:
@@ -44,18 +33,16 @@ def mark_fragments(client, locations, tracks):
         try:
             remaining -= size
             prefix = samples[0].read()
-            if prefix[:4] != b"RIFF" or prefix[8:12] != b"WAVE":
+            info = inspect_wem(prefix)
+            if info.status != "short":
                 continue
-            declared = int.from_bytes(prefix[4:8], "little") + 8
             for full in packs:
-                if remaining < size or full.location["bytes"] != declared:
-                    continue
-                stream = _pack(client, streams, full.location)
-                if stream is None:
+                length = full.location["bytes"]
+                if remaining < size or length != info.declared_length:
                     continue
                 remaining -= size
-                stream.seek(full.offset)
-                if stream.read(size) == prefix:
+                candidate = full.read_prefix(limit=size)
+                if compare_wem(prefix, candidate, length=length) == "exact":
                     track["fragment"] = True
                     break
         except EOFError, OSError, ValueError:

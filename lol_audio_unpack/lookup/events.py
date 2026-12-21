@@ -1,71 +1,27 @@
 """从 BIN 原始声明查找事件，仅使用播放动作给出的候选。"""
 
-from dataclasses import asdict, dataclass
-from io import BytesIO
+from contextlib import nullcontext
+from dataclasses import asdict, dataclass, replace
 
-from league_tools import BNK, NativeHIRC
+from league_tools import BNK, EventResult, FormatError, NativeHIRC, PlaybackResult
 
 from ..messages import error, error_fields
 from .resources import EVENT_BANK, ChoiceRequired, record_issue
 
-# Wwise 145 中实测的静音、音量、滤波、效果和参数控制。只认明确的动作码。
-CONTROLS_145 = {
-    0x0602,
-    0x0603,
-    0x0703,
-    0x0A02,
-    0x0A03,
-    0x0B02,
-    0x0B03,
-    0x0C02,
-    0x0C03,
-    0x0D02,
-    0x0D03,
-    0x0F02,
-    0x1302,
-    0x1A02,
-}
-PLAY_EVENT = 0x2103
+
+def describe_resolution(resolution: EventResult) -> dict:
+    """只公开查询结果，避免把格式库的内部索引写进 CLI 和 API 响应。"""
+    return {k: v for k, v in asdict(resolution).items() if not k.startswith("_")}
 
 
-def control_action(code, version):
-    return (
-        code >> 8 == 1
-        or code in (0x1204, 0x1901)
-        or (version == 145 and code in CONTROLS_145)
-    )
-
-
-def action_evidence(bank, resolution, play):
-    """播放分支由格式库遍历。仅当整条同库引用链都可解释时标作纯控制。"""
-    if not resolution.actions:
-        return {}
+def action_evidence(playback: PlaybackResult) -> dict:
+    """沿用清单的稀疏字段，控制链和嵌套事件由同一次播放查询判定。"""
     evidence = {}
-    events = [resolution.event_id]
-    nested = [a.id_ext for a in resolution.actions if a.action_type == PLAY_EVENT]
-    if nested:
-        linked = {target for _, role, target in play.edges if role == "event"}
-        evidence["nested_events"] = sorted(linked)
-        # 旧联调库可能只认识直接 Play，不能忽略尚未展开的 PlayEvent。
-        unresolved = set(nested).difference(linked) | linked.difference(bank.events)
-        if unresolved:
-            evidence["unresolved_events"] = sorted(unresolved, key=str)
-            return evidence
-        if play.status != "empty":
-            return evidence
-        events.extend(linked)
-    if all(
-        bank.events[event].event_ids
-        and all(
-            (action := bank.event_actions.get(key)) is not None
-            and (
-                control_action(action.action_type, bank.version)
-                or action.action_type == PLAY_EVENT
-            )
-            for key in bank.events[event].event_ids
-        )
-        for event in events
-    ):
+    if playback.nested_events or playback.unresolved_events:
+        evidence["nested_events"] = list(playback.nested_events)
+    if playback.unresolved_events:
+        evidence["unresolved_events"] = sorted(playback.unresolved_events, key=str)
+    if playback.control_only:
         evidence["control_only"] = True
     return evidence
 
@@ -76,19 +32,7 @@ def diagnostics(play):
     for field in ("missing_ids", "empty_ids", "unsupported_ids", "ambiguous_banks"):
         if values := getattr(play, field):
             details[field] = list(values)
-    missing_banks = {
-        (action.bank_id, action.bank_type)
-        for action in play.actions
-        if action.action_type >> 8 == 4
-        and action.bank_id
-        and action.id_ext in play.missing_ids
-        and any(
-            parent == action.object_id and role == "target" and owner is None
-            for (parent, role, _), (_, owner) in zip(
-                play.edges, play.edge_banks, strict=True
-            )
-        )
-    }
+    missing_banks = {(ref.bank_id, ref.bank_type) for ref in play.missing_banks}
     if missing_banks:
         details["missing_banks"] = sorted(missing_banks)
     return details
@@ -158,10 +102,11 @@ class EventIndex:
             for path in event_paths(unit.bank_path):
                 self.linked.setdefault(path, set()).update(unit.bank_path)
 
-    def verify_audio(self, path, bank):
+    def verify_audio(self, path):
         """仅在本皮肤的独立声明、完整 Sound 引用和 DIDX 三者一致时关联。"""
         if path not in self.verified:
             entry = self.client.unique(self.split[path])
+            bank = self.load(path)[1].banks[path]
             sounds = {s.source_id for s in bank.sounds.values() if s.source_id}
             with entry.open() as stream, BNK(stream) as audio:
                 ids = {record.id for record in audio.files}
@@ -182,22 +127,19 @@ class EventIndex:
             origin = entry.origin
             if others:
                 # 地图与 Common 同路径时只共用经完整比对的事件图，不合并媒体位置。
-                with entry.open() as stream:
-                    data = stream.read()
-                for other in others:
-                    with other.open() as stream:
-                        if data != stream.read():
-                            raise error("event_bank_conflict", path=path)
+                data = entry.read()
+                if any(data != other.read() for other in others):
+                    raise error("event_bank_conflict", path=path)
                 origin = {**origin, "identical": [o.origin for o in others]}
-                source = BytesIO(data)
+                source = nullcontext(data)
             else:
                 source = entry.open()
-            with source:
+            with source as stream:
                 try:
-                    graph = NativeHIRC.from_stream(source, name=path)
-                except Exception as exc:  # 格式库有多种独立的解析异常。
+                    graph = NativeHIRC.from_stream(stream, name=path)
+                except FormatError as exc:
                     raise error("event_bank_invalid", path=path) from exc
-            self.loaded[path] = origin, graph.banks[path]
+            self.loaded[path] = origin, graph
         return self.loaded[path]
 
     def resolve(self, declaration):
@@ -207,52 +149,34 @@ class EventIndex:
         if len(paths) > 1:
             raise error("event_bank_ambiguous", event=declaration.name, paths=paths)
         path = paths[0]
-        origin, bank = self.load(path)
+        origin, graph = self.load(path)
         if path in self.split:
-            origin = dict(origin, paired_audio=self.verify_audio(path, bank))
-        graph = NativeHIRC()
-        graph.add_bank(bank)
-        resolution = graph.resolve_event(declaration.hash, bank=path)
-        kinds = {a.action_type >> 8 for a in resolution.actions}
-        mixed = (4 in kinds and len(kinds) > 1) or any(
-            a.action_type == PLAY_EVENT for a in resolution.actions
-        )
-        play = (
-            graph.resolve_event(declaration.hash, bank=path, play_only=True)
-            if mixed
-            else resolution
-        )
+            origin = dict(origin, paired_audio=self.verify_audio(path))
+        playback = graph.resolve_playback(declaration.hash, bank=path)
+        # 仅显式缺库时扩展到同一声明范围。混合动作仍保留单库的原始诊断。
+        if playback.play.missing_banks and len(self.linked) > 1:
+            combined = self.combined().resolve_playback(declaration.hash, bank=path)
+            if playback.play is not playback.resolution:
+                combined = replace(combined, resolution=playback.resolution)
+            playback = combined
 
-        # 仅显式 Play 引用无法定位目标库时扩大查询，不能按相同对象 ID 猜来源。
-        external = any(
-            role == "target" and owner is None
-            for (_, role, _), (_, owner) in zip(
-                play.edges, play.edge_banks, strict=True
-            )
-        )
-        if external:
-            play = self.combined().resolve_event(
-                declaration.hash, bank=path, play_only=mixed
-            )
-            if not mixed:
-                resolution = play
-
-        allowed = {number: set() for number in play.media_ids}
-        for (_, role, number), (owner, _) in zip(
-            play.edges, play.edge_banks, strict=True
-        ):
-            if role == "media" and number in allowed:
-                paths = declaration.banks if owner == path else self.linked[owner]
-                allowed[number].update(paths)
-                if owner in self.split:
-                    allowed[number].add(self.verify_audio(owner, self.load(owner)[1]))
-        return origin, resolution, play, allowed
+        allowed = {number: set() for number in playback.play.media_ids}
+        for source in playback.play.media_sources:
+            # 结构引用也有来源，只有播放候选才能获得物理位置。
+            if source.media_id not in allowed:
+                continue
+            owner = source.bank
+            paths = declaration.banks if owner == path else self.linked[owner]
+            allowed[source.media_id].update(paths)
+            if owner in self.split:
+                allowed[source.media_id].add(self.verify_audio(owner))
+        return origin, playback, allowed
 
     def combined(self):
         if self.graph is None:
             graph = NativeHIRC()
             for path in self.linked:
-                graph.add_bank(self.load(path)[1])
+                graph.add_bank(self.load(path)[1].banks[path])
             self.graph = graph
         return self.graph
 
@@ -260,29 +184,14 @@ class EventIndex:
         """缺位置时核对同一声明范围中的其他图，仅补动作和全部边一致的分支。"""
         if not missing or resolution.status != "complete":
             return []
-        graph = self.combined()
+        playback = self.combined().resolve_playback(
+            resolution.event_id, bank=resolution.bank, missing_media=missing
+        )
         evidence = []
-        for path, bank in graph.banks.items():
-            if path == resolution.bank or resolution.event_id not in bank.events:
-                continue
-            other = graph.resolve_event(resolution.event_id, bank=path)
-            if other.status != "complete" or other.edges != resolution.edges:
-                continue
-            if [a.action_type for a in other.actions] != [
-                a.action_type for a in resolution.actions
-            ]:
-                continue
-            numbers = {
-                number
-                for (_, role, number), (owner, _) in zip(
-                    other.edges, other.edge_banks, strict=True
-                )
-                if role == "media" and owner == path and number in missing
-            }
-            if numbers:
-                for number in numbers:
-                    allowed[number].update(self.linked[path])
-                evidence.append({"bank": path, "media_ids": sorted(numbers)})
+        for path, numbers in playback.companions:
+            for number in numbers:
+                allowed[number].update(self.linked[path])
+            evidence.append({"bank": path, "media_ids": list(numbers)})
         return evidence
 
     def lookup(self, units, name, result):
@@ -299,15 +208,16 @@ class EventIndex:
             )
         declaration = matches[0]
         result.update(category=declaration.category, event_hash=declaration.hash)
-        origin, resolution, play, allowed = self.resolve(declaration)
+        origin, playback, allowed = self.resolve(declaration)
+        resolution, play = playback.resolution, playback.play
         result["event_bank"] = origin
         result["actions"] = [a.action_type for a in resolution.actions]
-        result["resolution"] = asdict(resolution)
-        result.update(action_evidence(self.load(resolution.bank)[1], resolution, play))
+        result["resolution"] = describe_resolution(resolution)
+        result.update(action_evidence(playback))
         if result.get("unresolved_events"):
             record_issue(result, error("play_event_unresolved", event=name))
         if play is not resolution:
-            result["play_resolution"] = asdict(play)
+            result["play_resolution"] = describe_resolution(play)
         if not allowed:
             raise error("event_not_playable", event=name, status=resolution.status)
         if play.status != "complete":
@@ -324,7 +234,8 @@ class EventIndex:
         for declaration in declarations(units):
             row = declaration.describe()
             try:
-                origin, resolution, play, allowed = self.resolve(declaration)
+                origin, playback, allowed = self.resolve(declaration)
+                resolution, play = playback.resolution, playback.play
                 if "paired_audio" in origin:
                     row["paired_audio"] = origin["paired_audio"]
                 if play is not resolution:
@@ -352,7 +263,7 @@ class EventIndex:
                 # 原始声明还会写入固定清单，不能因两次执行的界面语言不同而冲突。
                 yield dict(row, status="failed", **error_fields(exc, language="zh")), {}
                 continue
-            row.update(action_evidence(self.load(resolution.bank)[1], resolution, play))
+            row.update(action_evidence(playback))
             if not row.get("control_only") and (
                 play.status not in ("complete", "empty")
                 or row.get("missing_media")

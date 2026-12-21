@@ -109,8 +109,7 @@ def _music_banks(client, alias, skins):
     for number in skins:
         path = skin_path(alias, number)
         entry = client.unique(path)
-        with entry.open() as stream:
-            data = stream.read()
+        data = entry.read()
         if len(data) != entry.record.size:
             raise error("music_declaration_incomplete", EOFError, asset=path)
         # 当前两种音乐容器名都含 MUS_。原始字节只用于排除，不能据此判定命中。

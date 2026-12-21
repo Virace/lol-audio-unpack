@@ -24,9 +24,9 @@ def digest(value):
 
 
 def checked_package(folder):
-    """只允许指定目录的安装包，避免扩展加载失败后把 Python 回退当作 Rust。"""
+    """确认 Python 包和 Rust 扩展均来自指定的安装目录。"""
     sys.path[:0] = [str(folder), str(ROOT)]
-    import league_tools
+    import league_tools._native
 
     from lol_audio_unpack import app
 
@@ -38,18 +38,15 @@ def checked_package(folder):
         or Path(app.__file__).resolve().parents[2] != ROOT
     ):
         raise RuntimeError(f"导入位置与指定的 V4 或依赖目录不符 {folder}")
-    native = sys.modules.get("league_tools._native")
-    if native is None and any(package.glob("_native.*")):
-        raise RuntimeError(f"包内扩展未加载 {package}")
-    if native and Path(native.__file__).resolve().parent != package:
+    native = league_tools._native
+    if Path(native.__file__).resolve().parent != package:
         raise RuntimeError(f"扩展路径不符 {native.__file__}")
     return {
         "directory": str(folder),
         "version": dist.version,
-        "native": Path(native.__file__).name if native else None,
+        "native": Path(native.__file__).name,
         "python": sys.version,
         "pyvgmstream": version("pyvgmstream"),
-        "xxhash": version("xxhash"),
     }
 
 

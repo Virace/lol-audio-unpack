@@ -124,7 +124,7 @@ print(audit["status"], audit.get("totals"), audit.get("error"))
 
 | Keyword Argument | Data & Lifecycle |
 | --- | --- |
-| `wav_buffer=buffer` | Pass an empty `io.BytesIO()` to receive a complete WAV stream (header + verified frame count). Read via `buffer.getvalue()` or `buffer.seek(0)` after `run(...)` succeeds |
+| `wav_buffer=buffer` | Pass an empty `io.BytesIO()` and read the WAV with `buffer.getvalue()` on success. A non-seekable binary stream also works if `write(data)` returns the number of bytes accepted. The caller handles flushing and closing |
 | `on_pcm=callback` | Signature: `callback(stream, block, check)`. Consume the already-decoded initial `block` first, then pull subsequent chunks via `stream.read_frames(4096)`. Call `check()` to verify that underlying source files have not changed mid-stream. The decoder closes automatically when `callback` returns |
 
-See [`delivery.py`](../../../lol_audio_unpack/app/delivery.py) for exact streaming implementation details.
+The writer retries short writes and checks the final block and frame count. Use the WAV only when `status == "ok"`. A failed request may have written part of the stream. See [`delivery.py`](../../../lol_audio_unpack/app/delivery.py) for details.

@@ -94,13 +94,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Virace/league-tools
-          ref: f244740b25f217fd1d7168c5282108d3e831eb85 # v2.3.0
+          ref: 1cc306e75deafe4f701b523efbfc0a311cd310c6 # v3.0.0
           path: league-tools
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Virace/pyvgmstream
-          ref: 82ce5c5373abd470cab2efe0457533b17a80c9f2 # v0.2.0
+          ref: eedcd60d989297bd3f5a5273544f9bd777db7696 # v0.3.0
           submodules: recursive
           path: pyvgmstream
           persist-credentials: false
@@ -140,7 +140,7 @@ jobs:
         env:
           TAG: ${{ needs.prepare.outputs.tag }}
         run: |
-          uv run --no-sync python -B -c 'import pyvgmstream._native, league_tools, xxhash'
+          uv run --no-sync python -B -c 'import pyvgmstream._native, league_tools._native'
           args=()
           if [[ -n "$TAG" ]]; then args+=(--release-tag "$TAG"); fi
           uv run --no-sync python -B tools/package_app.py "${args[@]}"
@@ -157,7 +157,7 @@ jobs:
             bundle="$RUNNER_TEMP/$(basename "$archive" .tar.gz)"
             native=("$bundle"/lib/pyvgmstream/_native*.so)
             [[ -f "${native[0]}" ]] || { echo "::error::$archive 缺少解码器"; exit 1; }
-            # 0.2.0 静态链接 Vorbis 和 Ogg，便携包应能脱离 Homebrew 运行。
+            # 解码器静态链接 Vorbis 和 Ogg，便携包应能脱离 Homebrew 运行。
             otool -l "${native[@]}" |
               awk '$1 == "cmd" { load = ($2 == "LC_LOAD_DYLIB") } load && $1 == "name" { print $2 }' |
               while read -r dep; do

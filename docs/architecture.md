@@ -47,7 +47,7 @@ Python 脚本 ─────────────┴─ Request → prepare 
 以国服 16.24、`zh_CN`、亚索 0 号皮肤为例。
 
 1. [英雄名单](../lol_audio_unpack/lookup/catalog.py)从本地 `rcp-be-lol-game-data` 读取英雄摘要，核对基础资源包，把“亚索”和编号 `157` 对应到 `Yasuo`。查皮肤和技能时再读英雄详情。若已知常规英雄内部名和准确事件，单皮肤查询可以跳过名单。
-2. `discover` 定位 `Yasuo.wad.client` 和 `Yasuo.zh_CN.wad.client`。WAD 自带目录，按包内路径的哈希定位 `data/characters/yasuo/skins/skin0.bin`。第一次按路径查找时在内存中建表，无需先生成全客户端的持久索引。地图的查找范围还包含 Common。
+2. `discover` 定位 `Yasuo.wad.client` 和 `Yasuo.zh_CN.wad.client`。格式库在 WAD 目录中按路径哈希二分查找 `data/characters/yasuo/skins/skin0.bin`，无需先生成全客户端的持久索引。地图的查找范围还包含 Common。
 3. [读取 BIN](../lol_audio_unpack/lookup/ownership.py) 得到分类、事件原名和哈希、对应声音库路径。`--events` 在此处按原名筛选。[技能查找](../lol_audio_unpack/lookup/search.py)用[通用词表](../lol_audio_unpack/lookup/skill_terms.json)把“大招”和 `ultimate` 对应到 R，也会匹配当前资料中的“狂风绝息斩”，再检查原名中的动作、主体和技能段。
 
 例如 `Play_vo_Yasuo_YasuoR_cast3D` 的 `evidence` 包含 `Play`、`vo`、`Yasuo` 和 `YasuoR`。同一次搜索也会找到 `Stop_sfx_…`。要看每个事件能播放哪些录音，再用 `--event` 查询。
@@ -67,7 +67,7 @@ Python 脚本 ─────────────┴─ Request → prepare 
 
 这些数字各有用途：查声明用原始事件名，选具体音频用最右侧的媒体 ID。三个候选都是该事件关联的音频，实际对局最终播放哪一条还取决于游戏内状态或随机规则。
 
-- 混合动作保留完整的 `resolution`，另用 `play_resolution` 给出播放分支。已支持的同库 `PlayEvent` 会继续追踪，纯停止动作不产生播放候选。
+- `league-tools` 的 `resolve_playback` 同时判断原始动作和播放分支。混合动作保留完整的 `resolution`，另用 `play_resolution` 给出播放分支。已支持的同库 `PlayEvent` 会继续追踪，纯停止动作不产生播放候选。
 - 同一请求内可以复用已解析的事件库。只有显式引用提供依据时才扩展查找。独立声明的事件库和音频库还要核对 Sound 引用与媒体目录，避免把新旧变体按同号错配。
 - 事件指向的音频缺失时，入库和审计结果会列出 `missing_media`。解析不出播放关系时，查看 `relation_issues`。
 
@@ -75,9 +75,9 @@ Python 脚本 ─────────────┴─ Request → prepare 
 
 `--media` 直接走声明中的音频容器，`--event` 则先把允许的媒体 ID 和来源范围交给 `find_media`。普通媒体浏览无需遍历全部事件图。审计、保存关系或按事件组织文件时才需要进一步求值。
 
-WPK 自带文件目录。带内嵌媒体的 BNK 用 DIDX 记录位置，DATA 存放字节。查到位置后，`Clip` 先保留来源、长度、偏移和读取方法。单条操作通过 `select` 唯一确定位置，`Clip.read()` 才取出完整原件并校验长度。**只要原件就可以在解码前结束。**
+WPK 自带文件目录。按事件查找时，`WPK.find_media` 只展开指定 ID 的记录，同号的多个位置都会保留。带内嵌媒体的 BNK 用 DIDX 记录位置，DATA 存放字节。查到位置后，`Clip` 先保留来源、长度、偏移和读取方法。单条操作通过 `select` 唯一确定位置，`Clip.read()` 才取出完整原件并校验长度。**只要原件就可以在解码前结束。**
 
-对于这条语音，媒体 `1578307795` 位于 `Yasuo_Base_VO_audio.wpk`，长度 16,074 字节。中文资源包内部路径仍含 `VO/en_US`，判断语言要看实际选中的 WAD。解码时 `pyvgmstream` 从内存打开原件，先取至多 4,096 帧。写 WAV 时沿同一条流读到结尾，并核对总帧数。
+对于这条语音，媒体 `1578307795` 位于 `Yasuo_Base_VO_audio.wpk`，长度 16,074 字节。中文资源包内部路径仍含 `VO/en_US`，判断语言要看实际选中的 WAD。解码时 `pyvgmstream` 从内存打开原件，先取至多 4,096 帧。完整 WAV 通过 `stream.write_wav(..., first_block=block)` 复用首块，沿同一条流读到结尾，并核对总帧数。
 
 按需读取有几个边界。
 

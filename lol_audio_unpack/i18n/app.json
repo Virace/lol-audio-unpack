@@ -115,5 +115,6 @@
   "storage_location_required": {"zh": "程序位于 C 盘，请主动选择存储位置。", "en": "The app is on drive C. Choose a storage location."},
   "storage_not_writable": {"zh": "无法创建存储目录，请选择可写位置 {path}。", "en": "Cannot create the storage folder {path}. Choose a writable location."},
   "wav_alternate_conflict": {"zh": "备用 WAV 文件名也已被占用，未覆盖 {path}。", "en": "The alternate WAV name is also in use. No files were replaced. Check {path}."},
-  "wav_content_conflict": {"zh": "已有 WAV 与本次内容不符，拒绝覆盖 {path}。", "en": "The existing WAV has different content and was left untouched. Check {path}."}
+  "wav_content_conflict": {"zh": "已有 WAV 与本次内容不符，拒绝覆盖 {path}。", "en": "The existing WAV has different content and was left untouched. Check {path}."},
+  "wav_stream_failed": {"zh": "未能写出完整的 WAV（预计 {expected} 帧）。请检查原件是否完整、输出是否超过 WAV 大小限制。", "en": "Could not write the complete WAV ({expected} frames expected). Check the original audio and the WAV file size limit."}
 }

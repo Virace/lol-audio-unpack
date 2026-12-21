@@ -14,7 +14,7 @@
 
 [简体中文](./README.md) · **English**
 
-**V4**: Search, stream, and export League of Legends voice-overs, SFX, and music directly from a local game client or an offline media library — listen to a single voice line without unpacking the entire game first, with **3–7.5× faster** batch export and full-client archiving than V3.
+**Lol Audio Unpack V4** lets you search, stream and export voice lines, sound effects and music from a local League of Legends client or an offline library. Listen to a single clip without unpacking the game. Our four-champion export and conversion benchmark showed a **6.8× speedup** over V3.
 
 </div>
 
@@ -37,7 +37,7 @@
 
 The standalone portable builds bundle the Python runtime and native audio decoders. No Python installation is required, and startup plus first-audio response are faster than running from source.
 
-**[Download the V4 preview](https://github.com/Virace/lol-audio-unpack/releases/tag/v4.0.0-pre.1)** · [All releases](https://github.com/Virace/lol-audio-unpack/releases) · [Gitee mirror](https://gitee.com/x-item/lol-audio-unpack/releases) · [V3.11.1 stable](https://github.com/Virace/lol-audio-unpack/releases/tag/v3.11.1)
+**[Download the latest published V4 preview](https://github.com/Virace/lol-audio-unpack/releases)** · [Gitee mirror](https://gitee.com/x-item/lol-audio-unpack/releases) · [V3.11.1 stable](https://github.com/Virace/lol-audio-unpack/releases/tag/v3.11.1)
 
 Choose `full` for the graphical workbench. Gitee may lag behind GitHub. The macOS arm64 build passed packaging and dependency checks. Playback and export with a real Mac client still need verification.
 
@@ -138,23 +138,19 @@ In V3, even if you only wanted to hear a single Yasuo ultimate voice line, you f
 
 ### V3 vs. V4 Benchmarks
 
-These development builds ran on the same machine (CN client `16.24.8476386` `zh_CN`, Windows 11 x64, Ryzen 9 3950X, 64 GiB RAM, client on NVMe SSD / output on SATA SSD). The V4 transcoding results below used `pyvgmstream` 0.1.2. The current build uses 0.2.0 for [consistent Wwise Vorbis WAV exports across Windows and Linux](docs/en/audio-and-output.md#wav-files-across-platforms). Integer samples can differ from older builds.
+**Upgrading from V3.11.1** cut the time for a batch export and conversion from **35.03 s to 5.16 s**, a **6.8× speedup**. Starting in an empty folder, we exported audio for every skin of Annie, Zilean, Rammus and Trundle, then converted Annie’s files to WAV offline.
 
-| Scenario | V3.11.1 | V4 | Improvement & Verification |
-| --- | ---: | ---: | --- |
-| **Find & preview Yasuo's R voice line (cold)** | Requires indexing, extraction & mapping first | **Portable CLI candidates: 0.19 s**<br>**Workbench first audio chunk: 0.29 s** | **No upfront unpacking** — click and listen immediately |
-| **4 champions, all skins → 1,407 WEMs** (clean dir) | 21.78 s<br>*(9.92 s with cached index)* | **2.91 s** | **7.5× faster (-86.6%)**; still **3.4× faster** than pre-indexed V3 while archiving offline originals |
-| **Annie offline transcode → 642 PCM16 WAVs** | 11.56 s | **1.86–1.92 s** | **6.0× faster (-83% to -84%)**, bit-identical channels, sample rate, frame count & PCM samples |
-| **Full client → standalone WEMs** (173 champions / 9,323 skins + 6 map targets) | 24m 21s<br>*(251,773 files)* | **7m 33s**<br>*(Rust wheel: **7m 20s**)* | **3.2–3.3× faster (~17 min saved)**; exports 256,431 files + offline library, covering 100% of V3 files plus 4,658 multi-source entries |
+| Steps in the same run | V3.11.1 | V4.0.0-pre.2 | Time saved |
+| --- | ---: | ---: | ---: |
+| Export 1,407 WEM files | 22.27 s | 3.14 s | 85.9% |
+| Convert 642 files to PCM16 WAV offline | 12.58 s | 2.00 s | 84.1% |
+| **Combined** | **35.03 s** | **5.16 s** | **85.3%** |
 
-Additional V4 benchmarks on the same machine:
+**Upgrading from pre.1** cut the total time for seven batch tasks from **13.23 s to 12.66 s**, about **4.3%**. The new version was faster in three of four rounds. We ran five CLI tasks (export, offline conversion, initial archive, repeat archive and patch comparison) and exported WAVs twice in the Workbench. A separate read-only audit of the full client fell from 22.28 s to 11.67 s. Searching for Yasuo’s ultimate in Chinese took 9.64 ms, down from 12.09 ms.
 
-| V4 Task | Measured Time | Notes |
-| --- | ---: | --- |
-| **Yasuo all skins → 2,510 WAVs** | From client: **7.60 s** / Offline library: **4.92–5.21 s** | Automatic multi-process decoder pool; Workbench content-deduplicated export (2,390 WAVs): **8.41 s** first run, **3.86 s** re-run |
-| **Archive full client into library** (`--collect`) | **2m 08s – 2m 16s** | Deduplicates 256,431 audio references into **225,837 raw originals** (~465 MiB saved); same-patch re-check takes **55.7–61.0 s** |
-| **Compare client against library** (`--compare`) | **51.07–56.81 s** | Verifies all 256,431 audio references and checks event graph changes |
-| **Read-only full client audit** (`--audit`) | **12.12–17.82 s** | Audits events and media links across 173 champions and 6 map targets without writing files |
+Both comparisons ran separately from source on the same Windows 11 PC with CN client `16.24.8476386` and `zh_CN` audio. Batch results use four alternating rounds. Each total is the median of the per-round sums. V3 and V4 produced identical WEM contents and matching WAV channel counts, sample rates and frame counts. [Integer samples can differ](docs/en/audio-and-output.md#wav-files-across-platforms). [Full results and methodology (Chinese)](docs/v3-v4.md#预览版综合实测)
+
+**An earlier full-client export** took 24 min 21 s in V3.11.1 and 7 min 33 s in a V4 development build. V4 also kept 4,658 more files with matching IDs from different sources. We did not repeat that full export for pre.2. See the [earlier full-client and portable results](docs/v3-v4.md#同一批音频) and [dependency comparisons](docs/performance-comparison.md) (Chinese).
 
 ## Documentation & Development
 

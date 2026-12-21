@@ -8,7 +8,7 @@
 
 V4 要求 **Python 3.15+**（默认标准 CPython），使用 [uv](https://docs.astral.sh/uv/getting-started/installation/) 管理环境与启动入口。
 
-当前 [`pyproject.toml`](../pyproject.toml) 和 `uv.lock` 引用同级源码。联调版本为 `league-tools` 2.3.0 和 `pyvgmstream` 0.2.0。[发布构建](../.github/workflows/release-build.yml)固定两个库的提交。按下列结构准备目录。
+当前 [`pyproject.toml`](../pyproject.toml) 和 `uv.lock` 引用同级源码。请分别检出 [league-tools v3.0.0](https://github.com/Virace/league-tools/tree/v3.0.0) 和 [pyvgmstream v0.3.0](https://github.com/Virace/pyvgmstream/tree/v0.3.0)。[发布构建](../.github/workflows/release-build.yml)固定这两个标签对应的提交。按下列结构准备目录。
 
 ~~~text
 工作目录/
@@ -19,7 +19,7 @@ V4 要求 **Python 3.15+**（默认标准 CPython），使用 [uv](https://docs.
 
 ## 安装 Python 依赖并启动 CLI
 
-从源码编译解码扩展需要 CMake 3.20+ 和 C/C++ 工具链。`pyvgmstream` 0.2.0 从 `vendor/xiph` 中的源码包静态编译 Ogg 和 Vorbis，无需系统解码库。Linux 准备 build-essential 和 binutils，macOS 准备 Xcode Command Line Tools。在这两个平台可直接运行下面的 `uv` 命令。Windows x64 在启用了 MSVC、Windows SDK、CMake 和 Ninja 的 Visual Studio x64 开发者 PowerShell 中进入主仓根目录执行：
+从同级源码构建两个原生扩展需要 Rust 稳定版（含 Cargo）、C/C++ 工具链和 CMake 3.20+。`league-tools` 3.0 使用 Rust 解析游戏资源，uv 会按库的构建配置安装 Maturin。`pyvgmstream` 从 `vendor/xiph` 中的源码包静态编译 Ogg 和 Vorbis，无需系统解码库。Linux 准备 build-essential 和 binutils，macOS 准备 Xcode Command Line Tools。在这两个平台可直接运行下面的 `uv` 命令。Windows x64 在启用了 MSVC、Windows SDK、CMake 和 Ninja 的 Visual Studio x64 开发者 PowerShell 中进入主仓根目录执行以下命令。
 
 ~~~powershell
 $env:CMAKE_GENERATOR = 'Ninja'
@@ -93,11 +93,11 @@ uv run --no-sync python -B tools/package_app.py
 ~~~
 
 - 默认同时生成 `cli` 与 `full` 两个便携包（Windows 为 `.zip`，Linux / macOS 为 `.tar.gz`），输出至 `dist/`。
-- 只构建单个变体可加 `--variant cli` 或 `--variant full`；按发版标签命名时加 `--release-tag v4.0.0-pre.1`。
-- 推送版本标签（如 `v4.0.0-pre.1`）时，GitHub Actions 会通过 [release-build.yml](../.github/workflows/release-build.yml) 自动构建 `win-amd64`、`linux-x86_64` 和 `macos-arm64` 共 6 个便携包。
+- 只构建单个变体可加 `--variant cli` 或 `--variant full`。按发版标签命名时加 `--release-tag v4.0.0-pre.2`。便携包使用 `4.0.0-pre.2`，Python 包和锁文件中的规范版本号为 `4.0.0rc2`。
+- 推送版本标签时，GitHub Actions 会通过 [release-build.yml](../.github/workflows/release-build.yml) 自动构建 `win-amd64`、`linux-x86_64` 和 `macos-arm64` 共 6 个便携包。
 
 ## 作为第三方 Python 库分发
 
 在主仓根目录运行 `uv build` 或 `uv build --wheel`。wheel 和源码分发包**仅包含 Python API**，带上共用错误说明、技能词和分类名称，排除顶层 `__main__.py`、`cli_*.py`、`web/` 和 `i18n/workbench/`。构建时无需编译前端。
 
-在独立的 Python 3.15 环境中安装时，需同时安装配套的 `lol-audio-unpack`、`league-tools` 和 `pyvgmstream` 三个 wheel（单独安装可能解析到同号旧发行包）。调用方式见 [Python API](api/python_api.md)。
+在独立的 Python 3.15 环境中验证时，同时安装配套的 `lol-audio-unpack`、`league-tools` 和 `pyvgmstream` 三个 wheel。两个依赖都要选匹配系统和架构的原生包。调用方式见 [Python API](api/python_api.md)。

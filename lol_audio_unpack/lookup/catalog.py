@@ -118,9 +118,7 @@ class Catalog:
 
     def read(self, name):
         path = f"plugins/rcp-be-lol-game-data/global/{self.language}/v1/{name}.json"
-        entry = self.archives.unique(path)
-        with entry.open() as stream:
-            return json.load(stream)
+        return json.loads(self.archives.unique(path).read())
 
     def search(self, keyword):
         word = keyword.casefold()

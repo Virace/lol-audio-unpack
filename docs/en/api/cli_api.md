@@ -117,6 +117,7 @@ For automation, use the English identifiers. Errors include a readable `error` m
 | `audio_locale_unavailable` | The requested pack in `error_params.requested` is unavailable. Check `available`. This case has no missing-choice flag |
 | `media_source_required` | `choice="source"`. Pass the chosen location's `source` to `--source` |
 | `source_changed` | Run the query again and check the new candidates |
+| `wav_stream_failed` | Could not write a complete WAV. `error_params.expected` gives the expected frame count. Check the original audio and the WAV size limit |
 
 Once `lau` enters application execution, `stdout` always contains one JSON object. Parse it (e.g., `ConvertFrom-Json` in PowerShell or `jq`) and check `$LASTEXITCODE` immediately; keep `stdout` and `stderr` separate when `--progress` is enabled.
 

@@ -61,8 +61,7 @@ def read_image(catalog, path, extensions):
         return None
     if entry.record.size > _LIMIT:
         return None
-    with entry.open() as stream:
-        image = stream.read()
+    image = entry.read()
     signature = _PNG if path.lower().endswith(".png") else b"\xff\xd8\xff"
     return image if image.startswith(signature) else None
 

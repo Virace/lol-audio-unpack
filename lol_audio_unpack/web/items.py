@@ -49,8 +49,7 @@ def _image(catalog, path):
         return None
     asset = "plugins/rcp-be-lol-game-data/global/default/" + path[len(prefix) :]
     try:
-        with catalog.archives.unique(asset).open() as stream:
-            image = stream.read()
+        image = catalog.archives.unique(asset).read()
     except FileNotFoundError:
         return None
     if image.startswith(b"\x89PNG\r\n\x1a\n"):

@@ -6,7 +6,6 @@ import subprocess
 import sys
 import tempfile
 import threading
-import wave
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from hashlib import sha256
@@ -153,42 +152,12 @@ def _read_first_block(stream, requested, result, elapsed):
 
 
 def _write_wav(file, stream, block) -> int:
-    from pyvgmstream import SampleFormat
-
-    frames = 0
-    width = stream.channels * stream.sample_size
-    with wave.open(file, "wb") as wav:
-        # PCM32 与浮点同为四字节，必须按实际格式标记 WAV 并为浮点写入 fact。
-        wav.setparams(
-            (
-                stream.channels,
-                stream.sample_size,
-                stream.sample_rate,
-                stream.play_samples,
-                "NONE",
-                "",
-                wave.WAVE_FORMAT_IEEE_FLOAT
-                if stream.sample_format == SampleFormat.FLOAT
-                else wave.WAVE_FORMAT_PCM,
-            )
-        )
-        while block:
-            if len(block) % width:
-                raise error("pcm_last_frame_incomplete")
-            frames += len(block) // width
-            if frames > stream.play_samples:
-                raise error(
-                    "decode_frames_exceeded",
-                    frames=frames,
-                    expected=stream.play_samples,
-                )
-            wav.writeframesraw(block)
-            block = stream.read_frames(4096)
-        if not stream.done or frames != stream.play_samples:
-            raise error(
-                "decode_incomplete", frames=frames, expected=stream.play_samples
-            )
-    return frames
+    """首块已从流中取出，交给同一解码器续写并核对尾帧。写入失败不发布。"""
+    try:
+        return stream.write_wav(file, first_block=block)
+    except (ValueError, RuntimeError, OverflowError) as exc:
+        # 写入器不提供失败时的实际帧数。保留 I/O 异常，不从错误文本推测帧数。
+        raise error("wav_stream_failed", expected=stream.play_samples) from exc
 
 
 @dataclass(frozen=True, slots=True)

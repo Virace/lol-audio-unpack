@@ -23,8 +23,7 @@ def asset_paths(root, locale):
 
 
 def _read(entry):
-    with entry.open() as stream:
-        data = stream.read()
+    data = entry.read()
     if not data.startswith(b"OggS"):
         raise error("lobby_ogg_invalid")
     return data

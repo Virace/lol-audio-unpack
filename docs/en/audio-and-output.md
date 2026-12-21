@@ -28,7 +28,7 @@ Everyday playback, favorites, and exports incrementally save the originals you t
 
 The workbench and CLI default to PCM16 WAV. For mono and stereo Wwise Vorbis WEMs, the same input and sample format produced byte-identical WAV files on Windows x64 and Linux x86_64 in our checks. With `auto`, these tracks use Float32. Other codecs, surround sound and macOS arm64 still need separate verification.
 
-V4 uses the `wwise-vorbis-v1` rule in pyvgmstream 0.2.0 for these files. Integer samples may round differently than in V3. You can keep playing and editing your existing WAVs. For a byte-for-byte comparison, export the same originals to a new folder with V4. Existing V4 libraries still work.
+V4 uses the same `wwise-vorbis-v1` rule for these files with pyvgmstream 0.2.0 and 0.3.0. Integer samples may round differently than in V3. You can keep playing and editing your existing WAVs. For a byte-for-byte comparison, export the same originals to a new folder with V4. Existing V4 libraries still work.
 
 ## Language and export paths
 

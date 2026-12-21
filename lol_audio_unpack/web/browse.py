@@ -256,7 +256,7 @@ def _mark_origins(args, client, result, locations, response):
             ):
                 row["origin"] = origin
     else:
-        music.mark_fragments(client, locations, tracks)
+        music.mark_fragments(locations, tracks)
         response["origin"] = automatic.origin_for(args, client, result)
 
 

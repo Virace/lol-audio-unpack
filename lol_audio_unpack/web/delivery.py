@@ -174,8 +174,7 @@ def _shared_lobby(client, clip, prime_id):
         raise error("standard_lobby_missing")
     if entry.record.size != location["bytes"]:
         return False
-    with entry.open() as stream:
-        data = stream.read()
+    data = entry.read()
     if len(data) != entry.record.size or not data.startswith(b"OggS"):
         raise error("standard_lobby_incomplete")
     return clip.read() == data

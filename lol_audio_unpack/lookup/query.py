@@ -215,13 +215,8 @@ def _resolve_media(options, client, units, index, result):
         banks = dict.fromkeys(path for unit in units for path in unit.bank_path)
 
     locations = {number: [] for number in allowed or ()}
-    bulk = bool(
-        options.media
-        and (options.collect or options.compare or options.export)
-        and not options.select_ids
-    )
     result["sources"] = []
-    find_media(client, banks, locations, allowed, result, bulk=bulk)
+    find_media(client, banks, locations, allowed, result)
     if allowed is not None:
         row = {
             "name": options.event,

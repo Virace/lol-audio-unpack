@@ -15,8 +15,7 @@ def skin_path(alias, number):
 
 def read_units(client, path):
     entry = client.unique(path)
-    with entry.open() as stream:
-        return entry.origin, parse_units(stream, path)
+    return entry.origin, parse_units(entry.read(), path)
 
 
 def parse_units(source, path):
@@ -103,17 +102,7 @@ def grouped_media(options, client, result, groups):
 
     locations = {}
     result["sources"] = []
-    find_media(
-        client,
-        paths,
-        locations,
-        None,
-        result,
-        bulk=bool(
-            (options.collect or options.compare or options.export)
-            and not options.select_ids
-        ),
-    )
+    find_media(client, paths, locations, None, result)
     if not locations:
         raise error("declared_media_missing")
     for clips in locations.values():

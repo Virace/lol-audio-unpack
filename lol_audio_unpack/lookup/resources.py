@@ -1,7 +1,5 @@
 """请求内的 WAD 和媒体目录。格式库管理区间，宿主管理来源与交付。"""
 
-import io
-import os
 import re
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
@@ -47,17 +45,6 @@ def check_sources(stamps):
             raise error("source_changed", RuntimeError)
 
 
-class Reader(io.BufferedReader):
-    """统计格式库向文件请求的字节，不含系统预读。"""
-
-    bytes_read = 0
-
-    def read(self, size=-1):
-        data = super().read(size)
-        self.bytes_read += len(data)
-        return data
-
-
 @dataclass
 class Entry:
     wad: WAD
@@ -66,6 +53,10 @@ class Entry:
 
     def open(self):
         return self.wad.open_entry(self.record)
+
+    def read(self) -> bytes:
+        """整条读取并校验所有分块。媒体目录和局部试听仍用 open。"""
+        return self.wad.read_entry(self.record)
 
 
 class Client:
@@ -87,25 +78,24 @@ class Client:
         return stamp is not None
 
     def add(self, path):
-        if not hasattr(WAD, "find_entries"):
-            raise error("wad_reader_outdated", RuntimeError)
-        reader = self.stack.enter_context(Reader(io.FileIO(path, "r")))
-        self.stamps[path] = identity(os.fstat(reader.fileno()))
-        self.files[path] = reader, self.stack.enter_context(WAD(reader))
+        wad = self.stack.enter_context(WAD(path))
+        # 从实际打开的句柄取身份，后续仍按路径复核，能识别同名替换。
+        self.stamps[path] = tuple(wad.file_identity)
+        self.files[path] = wad
 
     def check(self):
         check_sources(self.stamps)
 
     @property
     def bytes_read(self):
-        total = sum(reader.bytes_read for reader, _ in self.files.values())
+        total = sum(wad.requested_bytes for wad in self.files.values())
         return total + sum(
             group.bytes_read for group in (self.catalog, self.lobby) if group
         )
 
     def entries(self, path):
         matches = []
-        for file, (_, wad) in self.files.items():
+        for file, wad in self.files.items():
             records = wad.find_entries(path)
             if len(records) > 1:
                 raise error("wad_path_collision", archive=file.name, path=path)
@@ -140,6 +130,8 @@ class Clip:
     location: dict
     load: Callable[[], bytes]
     offset: int = 0
+    # 仅未压缩 WPK 允许用 limit 按目录位置读取前缀，不触发整条解压。
+    read_prefix: Callable[..., bytes] | None = None
 
     def read(self):
         if issue := self.location.get("recovery_issue"):
@@ -150,18 +142,15 @@ class Clip:
         return data
 
 
-def media(stream, origin, stack, wanted=None, *, bulk=False):
+def media(stream, origin, stack, wanted=None, *, uncompressed=False):
     """只保存目录记录和读取回调。一个目录中的记录串行读取。"""
     path = origin["path"]
     blocked = {}
-    if path.lower().endswith(".wpk"):
-        if bulk:
-            # WPK 连续读取可合并相邻片段。BNK 的子窗口每次会复位父游标。
-            stream = stack.enter_context(io.BufferedReader(stream, buffer_size=65536))
+    is_wpk = path.lower().endswith(".wpk")
+    if is_wpk:
+        # 保留原始条目窗口，让格式库直接从本地 WAD 解析目录。
         index = stack.enter_context(WPK(stream, source=path))
     else:
-        if not hasattr(BNK, "recovery_issues"):
-            raise error("bnk_reader_outdated", RuntimeError)
         index = stack.enter_context(BNK(stream))
         if index.files and not index.has_data:
             raise error("bnk_data_missing", path=path)
@@ -170,18 +159,24 @@ def media(stream, origin, stack, wanted=None, *, bulk=False):
             origin["restored_crlf"] = index.restored_crlf
 
     source = f"{Path(origin['wad']).name}/{path}" if origin.get("wad") else path
-    for item in index.files:
-        if wanted is not None and item.id not in wanted:
-            continue
-        if isinstance(index, WPK) and item.filename.lower() != f"{item.id}.wem":
+    # 精确事件只展开候选记录。保留同号记录在各自目录中的原序。
+    records = (
+        index.files
+        if wanted is None
+        else (item for number in wanted for item in index.find_media(number))
+    )
+    for item in records:
+        if is_wpk and item.filename.lower() != f"{item.id}.wem":
             continue
         location = {**origin, "source": source, "bytes": item.length}
         if item.offset in blocked:
             location["recovery_issue"] = asdict(blocked[item.offset])
-        yield item.id, Clip(location, partial(index.read_wem, item), item.offset)
+        load = partial(index.read_wem, item)
+        prefix = load if is_wpk and uncompressed else None
+        yield item.id, Clip(location, load, item.offset, read_prefix=prefix)
 
 
-def find_media(client, banks, locations, allowed, result, *, bulk=False):
+def find_media(client, banks, locations, allowed, result):
     for path in banks:
         if not path.lower().endswith((".bnk", ".wpk")) or EVENT_BANK.fullmatch(path):
             continue
@@ -194,7 +189,11 @@ def find_media(client, banks, locations, allowed, result, *, bulk=False):
             result["sources"].append(entry.origin)
             stream = client.stack.enter_context(entry.open())
             for number, clip in media(
-                stream, entry.origin, client.stack, allowed, bulk=bulk
+                stream,
+                entry.origin,
+                client.stack,
+                allowed,
+                uncompressed=entry.record.type == 0,
             ):
                 if allowed is None or path in allowed[number]:
                     locations.setdefault(number, []).append(clip)

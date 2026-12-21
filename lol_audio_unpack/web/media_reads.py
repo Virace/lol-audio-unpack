@@ -16,7 +16,7 @@ from .media_scope import checked_request, input_stamp, scope_key, scope_stamp
 
 
 class _SelectionReads(ranges.Reads):
-    """直接读区间不经过 WAD 的 Reader，也要计入实际交付读取量。"""
+    """直接读区间不经过 WAD 句柄，也要计入实际交付读取量。"""
 
     def __init__(self, stack, stamps, result):
         super().__init__(stack, stamps)

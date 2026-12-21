@@ -5,7 +5,7 @@
 This directory contains usage guides, CLI & Python API references, version comparisons, benchmarks, and architecture documentation for Lol Audio Unpack V4.
 
 - **End users**: Download the standalone portable archive and run `lau-web` or `lau` directly — no Python environment required.
-- **Developers & script authors**: Running the CLI or Python API from source does not require Node.js or building the frontend. Distributable Python wheels include only the Python API.
+- **Developers and script authors** need Rust, Cargo, CMake 3.20+ and a C/C++ toolchain to build the two companion libraries from source. Running the CLI or Python API does not require a frontend build. The project wheel includes only the Python API.
 
 | What You Want to Do | Document |
 | --- | --- |

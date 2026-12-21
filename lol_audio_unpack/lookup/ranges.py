@@ -5,8 +5,7 @@ from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 
-from league_tools import BNK
-from league_tools.core.window import EntryWindow
+from league_tools import BNK, EntryWindow
 
 from ..messages import error
 from .resources import Clip, identity

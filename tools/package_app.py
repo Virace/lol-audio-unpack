@@ -104,7 +104,7 @@ def copy_licenses(target: Path, frontend: Path | None) -> None:
     if not python.is_file():
         python = Path(sysconfig.get_path("stdlib")) / "LICENSE.txt"
     copy_file(python, licenses / "python" / "LICENSE.txt")
-    for name in ("league-tools", "pyvgmstream", "xxhash"):
+    for name in ("league-tools", "pyvgmstream"):
         for file in distribution(name).files or ():
             if len(file.parts) > 2 and file.parts[1] == "licenses":
                 copy_file(file.locate(), licenses.joinpath(name, *file.parts[2:]))
@@ -171,7 +171,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--variant", choices=("cli", "full", "both"), default="both")
     parser.add_argument(
-        "--release-tag", help="用发版标签设置包名与版本，例如 v4.0.0-pre.1"
+        "--release-tag", help="用发版标签设置包名与版本，例如 v4.0.0-pre.2"
     )
     args = parser.parse_args()
     version = PROJECT["version"]

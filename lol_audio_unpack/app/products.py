@@ -40,11 +40,10 @@ class _DigestWriter:
         self.digest = sha256()
 
     def write(self, data):
-        self.digest.update(data)
-        return self.file.write(data)
-
-    def flush(self):
-        self.file.flush()
+        # 解码器会续写未接收的部分，摘要只计入本次实际写出的字节。
+        count = self.file.write(data)
+        self.digest.update(data[:count])
+        return count
 
 
 @dataclass(frozen=True, slots=True)

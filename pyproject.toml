@@ -1,6 +1,6 @@
 [project]
 name = "lol-audio-unpack"
-version = "4.0.0.dev0"
+version = "4.0.0-pre.2"
 description = "在本地查找、试听和导出英雄联盟语音、音效与音乐"
 readme = "README.md"
 license = "AGPL-3.0-only"
@@ -8,8 +8,8 @@ license-files = ["LICENSE"]
 authors = [{ name = "Virace", email = "Virace@aliyun.com" }]
 requires-python = ">=3.15"
 dependencies = [
-    "league-tools>=2.3.0",
-    "pyvgmstream>=0.2.0",
+    "league-tools>=3.0.0",
+    "pyvgmstream>=0.3.0",
 ]
 
 [dependency-groups]

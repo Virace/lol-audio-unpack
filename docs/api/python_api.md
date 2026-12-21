@@ -122,7 +122,7 @@ print(audit["status"], audit.get("totals"), audit.get("error"))
 
 | 传给 `run` 的参数 | 数据与生命周期 |
 | --- | --- |
-| `wav_buffer=buffer` | 调用方提供空的 `io.BytesIO()` 接收完整 WAV。成功后用 `buffer.getvalue()` 取字节，或先 `seek(0)` 再读 |
+| `wav_buffer=buffer` | 用空的 `io.BytesIO()` 接收完整 WAV，成功后用 `buffer.getvalue()` 取字节。也可传入只能顺序写入的二进制流，`write(data)` 须返回实际写入的字节数。调用方负责刷新和关闭 |
 | `on_pcm=callback` | 回调签名为 `callback(stream, block, check)`。先消费已经读出的首块 `block`，再用 `stream.read_frames(4096)` 继续。可调用 `check()` 检查源文件是否发生变化。回调返回后解码器关闭 |
 
-完整 WAV 会核对尾块和总帧数。自行接管 PCM 流时，消费多少帧由回调决定。详见[单条交付实现](../../lol_audio_unpack/app/delivery.py)。
+写入器会续写未写完的块，核对尾块和总帧数。仅在 `status == "ok"` 时使用完整 WAV，失败时调用方提供的流可能已经收到部分字节。自行接管 PCM 流时，消费多少帧由回调决定。详见[单条交付实现](../../lol_audio_unpack/app/delivery.py)。
