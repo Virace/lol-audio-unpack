@@ -3,10 +3,11 @@ name = "lau-commands"
 version = "0.0.0"
 requires-python = ">=3.15"
 
-# 只在仓库开发环境注册命令，直接调用源码中的两个入口。
+# 只在仓库开发环境注册，运行主仓的可编辑源码。
 [project.scripts]
 lau = "lol_audio_unpack.__main__:main"
 lau-web = "lol_audio_unpack.web.__main__:main"
+lau-dev = "tools.dev:main"
 
 [build-system]
 requires = ["uv_build>=0.13,<0.14"]

@@ -150,7 +150,8 @@ class Setup:
             raise error("storage_library_exists")
         return {"paths": target, "moving": moving}
 
-    def _check_idle(self, server):
+    def check_idle(self, server):
+        """切换存储或重启开发服务前，确认没有正在提交的任务和原件。"""
         if self.state.get("status") == "running":
             raise error("migration_running")
         task = server.jobs.snapshot() or {}
@@ -163,9 +164,9 @@ class Setup:
 
     def update(self, server, data):
         """已有任务时立即拒绝。排空读取期间仍可提交新任务，取得设置锁后必须复核。"""
-        self._check_idle(server)
+        self.check_idle(server)
         with self._exclusive(server), self.lock:
-            self._check_idle(server)
+            self.check_idle(server)
             result = self._apply(server, data)
             if source := result.get("source"):
                 sources.cache_portraits(self, source)
