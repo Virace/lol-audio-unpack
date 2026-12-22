@@ -6,6 +6,24 @@ from ..app.library import encode, fingerprint
 from ..messages import error
 
 
+def valid_number(value):
+    return type(value) is int and 0 <= value <= 0xFFFFFFFF
+
+
+def media_position(item, *, exporting=False):
+    """工作台始终按编号和完整来源取用，不能沿用命令行单候选的省略规则。"""
+    if not isinstance(item, dict):
+        raise error("invalid_workbench_request")
+    number, source = item.get("id"), item.get("source")
+    if not valid_number(number):
+        raise error("export_media_id_invalid" if exporting else "media_id_out_of_range")
+    if not isinstance(source, str) or not source.strip():
+        raise error(
+            "selection_source_required" if exporting else "preview_source_required"
+        )
+    return number, source
+
+
 class SelectionGroup(NamedTuple):
     """同一次查询的范围和凭据，位置键由媒体 ID 与原始来源共同确定。"""
 
@@ -27,11 +45,20 @@ def group_key(scope, stamp=None):
 
 
 class RestoredSelection(list):
-    """同号来源的区分后缀属于当时的命名规则，不写进来源凭据或库内原件。"""
+    """同号后缀和游戏专名只供恢复当时的命名，不写进来源凭据或库内原件。"""
 
-    def __init__(self, items=(), multiple_ids=None):
+    def __init__(self, items=(), multiple_ids=None, layout_names=None):
         super().__init__(items)
         self.multiple_ids = multiple_ids or {}
+        self.layout_names = layout_names or {}
+
+    def remember_layout(self, scope, row, stamp=None):
+        """在线选择转为库内选择后，沿用原命名，但以离线分组的身份查询。"""
+        key = group_key(scope, stamp)
+        if "_multiple_ids" in row:
+            self.multiple_ids[key] = row["_multiple_ids"]
+        if row.get("_layout_names"):
+            self.layout_names[key] = row["_layout_names"]
 
 
 class SavedSelection(RestoredSelection):
@@ -62,10 +89,8 @@ def group_positions(items):
     groups = {}
     for item in items:
         scope, stamp = item["scope"], item["stamp"]
-        number, source = item["id"], item["source"]
-        if type(number) is not int or not 0 <= number <= 0xFFFFFFFF:
-            raise error("export_media_id_invalid")
-        if not isinstance(source, str) or not source or not stamp:
+        number, source = media_position(item, exporting=True)
+        if not isinstance(stamp, str) or not stamp:
             raise error("selection_source_required")
         key = group_key(scope, stamp)
         if key not in groups:

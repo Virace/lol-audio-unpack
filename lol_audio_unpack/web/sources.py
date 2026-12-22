@@ -2,16 +2,16 @@
 
 import json
 import os
-import re
 import sys
 from contextlib import ExitStack
 from pathlib import Path
 from threading import Thread
 
 from ..app import Request, diagnostics, paths, portraits
-from ..app.portraits import map_modes
+from ..app.library import encode, fingerprint
 from ..app.tasks import targets
 from ..lookup.catalog import Catalog
+from ..lookup.name_tables import hero_text, name_stamps
 from ..lookup.query import audio_locale, game_versions
 from ..lookup.resources import Client
 from ..messages import error
@@ -69,24 +69,34 @@ def map_label(number, name):
     return "公共资源 (Common)" if number == 0 else name or f"地图 {number}"
 
 
-def _map(number, names, modes):
-    label = map_label(number, names.get(number))
+def map_entry(number, name, mode=None, names=None):
+    """在线与离线共用地图字段，旧版工作台从原有字段读取英文模式名。"""
+    label = map_label(number, name)
     entry = {"id": f"map:{number}", "name": label, "number": number, "group": "map"}
-    title = modes.get(number, {}).get("gameModeName")
-    if number and isinstance(title, str) and title and title != label:
-        entry["title"] = title
+    if number and isinstance(mode, str) and mode and mode != label:
+        entry["title"] = mode
+    if number and names:
+        entry["localized"] = names
+        english = names.get("en", {})
+        for source, field in (("name", "name_en"), ("title", "title_en")):
+            if value := english.get(source):
+                entry[field] = value
     return entry
 
 
-def hero_entry(row, builds):
-    # 国服名单把称号放在 name，英雄名放在 description，两项都留给检索。
-    name, title = row["name"], row["description"]
-    if (
-        title
-        and "publictencent" in builds.get("code", "")
-        and re.search(r"[\u4e00-\u9fff]", name)
-    ):
-        name, title = title, name
+def _map(number, catalog):
+    if not catalog or not number:
+        return map_entry(number, None)
+    return map_entry(
+        number,
+        catalog.map_rows.get(number, {}).get("name"),
+        catalog.modes.get(number, {}).get("gameModeName"),
+        catalog.map_names(number),
+    )
+
+
+def hero_entry(row, builds, source_locale=None):
+    name, title = hero_text(row, source_locale, builds)
     entry = {
         "id": row["alias"],
         "number": row["id"],
@@ -94,6 +104,9 @@ def hero_entry(row, builds):
         "title": title,
         "group": "champion",
     }
+    for field in ("name_en", "title_en", "localized"):
+        if field in row:
+            entry[field] = row[field]
     if "special" in row:
         entry.update(
             name=f"{name} · 经典",
@@ -190,9 +203,7 @@ def open_source(path, locale=None):
         builds = game_versions(game, client)
         stamp = client_stamp(root, locale, client)
         entries = []
-        names = {}
-        modes = {}
-        metadata_locale = None
+        catalog = None
         if champions.is_dir():
             catalog = _catalog(client, root, locale)
             if catalog is None:
@@ -204,18 +215,17 @@ def open_source(path, locale=None):
                             {"id": alias, "name": alias, "group": "champion"}
                         )
             else:
-                metadata_locale = catalog.language
-                entries.extend(hero_entry(row, builds) for row in catalog.search(""))
-                try:
-                    names = {m["id"]: m["name"] for m in catalog.read("maps")}
-                except FileNotFoundError:
-                    pass
-                modes = map_modes(catalog)
+                entries.extend(
+                    hero_entry(catalog.with_english(row), builds, catalog.locale)
+                    for row in catalog.search("")
+                )
         if maps.is_dir() and any(maps.glob("*.wad.client")):
             groups = targets(Request(client=root, all_maps=True), None)
-            entries.extend(
-                _map(n, names, modes) for n in sorted(int(x[4:]) for x in groups)
-            )
+            entries.extend(_map(n, catalog) for n in sorted(int(x[4:]) for x in groups))
+        name_locales = catalog.name_locales if catalog else {"source": None}
+        # 同版本重装语言包后重新确认客户端时，不能沿用旧名单和详情。
+        files = [(str(p), token) for p, token in name_stamps(root, locale)]
+        name_stamp = fingerprint(encode([files, name_locales, entries]))
         client.check()
     if not entries:
         raise error("client_audio_missing")
@@ -228,7 +238,9 @@ def open_source(path, locale=None):
         "entries": entries,
         "locale": locale,
         "locales": locales,
-        "metadata_locale": metadata_locale,
+        "metadata_locale": catalog.language if catalog else None,
+        "name_locales": name_locales,
+        "name_stamp": name_stamp,
     }
 
 
@@ -243,10 +255,9 @@ def details(scope):
         if catalog is None:
             return {"skins": [{"skin": 0, "name": "原皮肤"}], "abilities": {}}
         hero = catalog.find(alias)
-        skins = [skin.describe() for skin in catalog.skins(hero).values()]
-        abilities = catalog.abilities(hero)
+        result = catalog.localized_details(hero)
         client.check()
-        return {"skins": skins, "abilities": abilities}
+        return result
 
 
 def cache_portraits(setup, source):

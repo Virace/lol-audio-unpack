@@ -163,6 +163,7 @@ class _Directory:
         self.query = query
         self.versions = []
         self.skins = {}
+        self.skin_localized = {}
         self.entries = {}
         self.totals = Counter()
         self.counts = Counter()
@@ -190,6 +191,12 @@ class _Directory:
                 for number, label in edition.saved_skins(name).items():
                     if number not in self.skins or edition.locale == "zh_CN":
                         self.skins[number] = label
+                        # 名称与译名取自同一次入库，不能给旧记录套上另一版的资料。
+                        names = edition.scopes[name].get("skin_localized", {})
+                        if number and str(number) in names:
+                            self.skin_localized[number] = names[str(number)]
+                        else:
+                            self.skin_localized.pop(number, None)
             if not query.target or query.target == key:
                 candidates[name] = key
         return candidates
@@ -268,6 +275,8 @@ def _selection(groups, total, warnings):
                     "scope": edition.scope(name),
                     "sources": defaultdict(list),
                 }
+                if locales := edition.scopes[name].get("name_locales"):
+                    batches[name]["name_locales"] = locales
             events = edition.events(name, links, media_kind(record.item))
             source = record.item["source"]
             batches[name]["sources"][source].append(
@@ -349,5 +358,6 @@ def browse(data):
         "versions": directory.versions,
         "targets": directory.targets(data.get("directory")),
         "skins": directory.skins,
+        "skin_localized": directory.skin_localized,
         **warning_fields(warnings),
     }

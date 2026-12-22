@@ -88,8 +88,11 @@ def snapshot(task):
 def report(data, task, pages, payload, log):
     """按页读取结构化明细。下载完整报告时同时保留原有的字符串列表。"""
     result = task["result"]
-    index = data.get("target")
-    if index is None:
+    if "page" in data and "section" not in data:
+        raise error("task_report_page_invalid")
+    if "target" not in data:
+        if "section" in data:
+            raise error("task_report_target_invalid")
         return {
             "id": task["id"],
             "request": payload,
@@ -97,9 +100,13 @@ def report(data, task, pages, payload, log):
             **_row({k: v for k, v in result.items() if k != "targets"}),
         }
     rows = result.get("targets", [])
+    index = data["target"]
     if type(index) is not int or not 0 <= index < len(rows):
         raise error("task_report_target_invalid")
-    if section := data.get("section"):
+    if "section" in data:
+        section = data["section"]
+        if section not in _SECTIONS:
+            raise error("task_report_page_invalid")
         parts = pages[index].get(section, ())
         page = data.get("page", 0)
         if type(page) is not int or not 0 <= page < len(parts):

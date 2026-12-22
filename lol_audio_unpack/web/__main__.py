@@ -15,7 +15,17 @@ TYPES = {
     ".html": "text/html",
     ".svg": "image/svg+xml",
 }
-ASSETS = {"/" + f.name: f for f in DIST.glob("*") if f.suffix in TYPES and f.is_file()}
+
+
+def _assets():
+    """只在页面模式启动时登记已安装的扁平资源，不跟随外部链接。"""
+    if DIST.is_symlink() or DIST.is_junction():
+        return {}
+    return {
+        "/" + file.name: file
+        for file in DIST.glob("*")
+        if file.suffix in TYPES and not file.is_symlink() and file.is_file()
+    }
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -95,21 +105,27 @@ class Handler(BaseHTTPRequestHandler):
                 diagnostics.http("stream", self.sent_status)
 
     def do_GET(self):
-        from ..app import diagnostics
-        from . import profile
-
         path = self.path.split("?", 1)[0]
         if self.headers.get("Host") != self.server.address:
             return self.send_error(404)
         if path.startswith("/preview/"):
             return self._play(path.removeprefix("/preview/"))
+        self._static(path)
+
+    def _static(self, path):
+        from ..app import diagnostics
+        from . import profile
+
+        if not self.server.assets:
+            return self.send_error(404)
         if path == "/favicon.ico":
             return self._send(b"", "image/x-icon", 204)
-        asset = ASSETS.get("/index.html" if path == "/" else path)
-        if not asset:
+        key = "/index.html" if path == "/" else path
+        asset = self.server.assets.get(key)
+        if asset is None:
             return self.send_error(404)
         try:
-            content = asset.read_bytes()
+            content = asset if isinstance(asset, bytes) else asset.read_bytes()
         except OSError as exc:
             from ..messages import message
 
@@ -129,43 +145,27 @@ class Handler(BaseHTTPRequestHandler):
                 "startup_page_unavailable", language=language, number=self.request_id
             )
             return self._send(reason.encode(), "text/plain; charset=utf-8", 500)
-        if asset.name == "index.html":
+        if key == "/index.html":
             theme, preference = profile.startup_preferences()
             content = content.replace(
                 b'data-startup="hextech"', f'data-startup="{theme}"'.encode(), 1
             ).replace(
                 b'data-language="auto"', f'data-language="{preference}"'.encode(), 1
             )
-        self._send(content, TYPES[asset.suffix] + "; charset=utf-8")
-
-    def _portrait(self, data):
-        from . import sources
-
-        if not data.get("offline"):
-            return sources.portrait(data)
-        setup = self.server.setup
-        with setup.library_read:
-            if setup.moving:
-                raise FileNotFoundError
-            return sources.portrait(data)
+        self._send(content, TYPES[Path(key).suffix] + "; charset=utf-8")
 
     def _send_image(self, route, data):
-        if route == "item-icon":
-            from .items import icon
+        from .routes import dispatch
 
-            return self._send(icon(data), "image/png")
-        mime = "image/png" if route == "portrait" else "image/jpeg"
+        mime = "image/jpeg" if route == "cover" else "image/png"
         try:
-            if route == "portrait":
-                image = self._portrait(data)
-            else:
-                from .artwork import cover
-
-                image = cover(data)
-                if image.startswith(b"\x89PNG"):
-                    mime = "image/png"
+            image = dispatch(self.server, route, data)
         except FileNotFoundError:
+            if route == "item-icon":
+                raise
             return self._send(b"", mime, 204)
+        if image.startswith(b"\x89PNG"):
+            mime = "image/png"
         self._send(image, mime)
 
     def do_POST(self):
@@ -202,26 +202,35 @@ class Handler(BaseHTTPRequestHandler):
     def _handle(self, route):
         from ..app import diagnostics
         from ..messages import error
-        from .routes import dispatch
+        from .resources import startup
 
         size = int(self.headers.get("Content-Length", "0"))
         if not 0 < size <= 16 * 1024 * 1024:
             raise error("request_size_invalid")
-        data = json.loads(self.rfile.read(size))
-        if route == "page-error":
+        try:
+            data = json.loads(self.rfile.read(size))
+        except (ValueError, RecursionError) as exc:
+            raise error("invalid_workbench_request") from exc
+        if not isinstance(data, dict):
+            raise error("invalid_workbench_request")
+        if route in {"describe", "resources"}:
+            self._send(startup(route, data))
+        elif route == "page-error":
             self._send(diagnostics.page_error(data))
         elif route in {"portrait", "cover", "item-icon"}:
             self._send_image(route, data)
         else:
+            from .routes import dispatch
+
             self._send(dispatch(self.server, route, data))
 
 
-def main():
+def web_parser(prog):
     language = cli_language()
     text = translator(language)
     parser = command_parser(
         language,
-        prog=None if __name__ == "__main__" else "lau-web",
+        prog=prog,
         description=text("启动本机声音工作台。", "Start the local audio workbench."),
         epilog=text(
             "示例\n"
@@ -246,6 +255,14 @@ def main():
     )
     add_audio_locale(parser, text)
     parser.add_argument(
+        "--headless",
+        action="store_true",
+        help=text(
+            "仅启动本机 API 与试听流，不提供页面，也不打开浏览器",
+            "Run the loopback API and preview stream without serving or opening a page",
+        ),
+    )
+    parser.add_argument(
         "--port",
         type=int,
         default=17632,
@@ -254,7 +271,19 @@ def main():
             "Listen only on 127.0.0.1 (default port %(default)s). Use 0 for an available port",
         ),
     )
-    args = parser.parse_args()
+    return parser
+
+
+def main():
+    parser = web_parser(None if __name__ == "__main__" else "lau-web")
+    run(parser, parser.parse_args())
+
+
+def run(
+    parser, args, *, server_type=ThreadingHTTPServer, assets=None, open_browser=True
+):
+    language = cli_language()
+    text = translator(language)
     if not 0 <= args.port <= 65535:
         parser.error(
             text("--port 需为 0 至 65535", "--port must be between 0 and 65535")
@@ -263,7 +292,9 @@ def main():
         from ..messages import message
 
         parser.error(message("client_folder_required", language=language))
-    if "/index.html" not in ASSETS:
+    if assets is None:
+        assets = {} if args.headless else _assets()
+    if not args.headless and "/index.html" not in assets:
         if getattr(sys, "frozen", False):
             hint = text(
                 "缺少工作台页面，请重新完整解压 full 便携包。",
@@ -271,8 +302,8 @@ def main():
             )
         else:
             hint = text(
-                "缺少工作台构建产物，请在 frontend 目录运行 npm ci 和 npm run build",
-                "The workbench build is missing. Run npm ci and npm run build in the frontend folder.",
+                "缺少工作台页面。请运行 python -B tools/workbench.py install <清单.json>，仅用 API 可加 --headless。",
+                "Workbench missing. Run python -B tools/workbench.py install <manifest.json> or use --headless for the API only.",
             )
         parser.error(hint)
 
@@ -289,7 +320,7 @@ def main():
 
     diagnostics.configure(language)
     try:
-        server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+        server = server_type(("127.0.0.1", args.port), Handler)
     except OSError:
         parser.exit(
             1,
@@ -299,6 +330,7 @@ def main():
             ),
         )
     with server:
+        server.assets = assets
         server.address = f"127.0.0.1:{server.server_port}"
         server.path = None
         if args.path:
@@ -320,12 +352,21 @@ def main():
         url = f"http://{server.address}/"
         print(
             text(
+                f"本机 API 已启动 {url}  ·  Ctrl+C 停止",
+                f"Loopback API running at {url}  ·  Press Ctrl+C to stop.",
+            )
+            if args.headless
+            else text(
                 f"请在浏览器中打开 {url}  ·  Ctrl+C 停止",
                 f"Open {url} in your browser. Press Ctrl+C to stop.",
             ),
             flush=True,
         )
-        if profile.startup_settings("open_browser").get("open_browser") is True:
+        if (
+            open_browser
+            and not args.headless
+            and profile.startup_settings("open_browser").get("open_browser") is True
+        ):
             try:
                 opened = webbrowser.open(url)
             except OSError, webbrowser.Error:

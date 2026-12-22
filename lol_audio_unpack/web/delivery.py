@@ -8,6 +8,7 @@ from ..app import Request, diagnostics, file_jobs
 from ..app.automatic import Originals
 from ..app.collection import query_offline
 from ..app.export import export_files, export_order
+from ..app.export_names import ExportNames
 from ..app.layout import destinations, media_kind, needs_source_suffix
 from ..app.products import Products
 from ..app.report import batch_stats, compact, delivery_status, failure, ticker
@@ -27,6 +28,7 @@ def layout_options(payload):
     return {
         "language": current_language(),
         "naming_language": payload.get("naming_language", current_language()),
+        "name_language": payload.get("name_language", "audio"),
         "organized": organized,
         "descriptive": True,
         "include_version": bool(payload.get("include_version")),
@@ -319,6 +321,7 @@ def preview_paths(
         if not pairs:
             return []
         # 路径取决于同号位置和完整事件声明，只缩小命名范围，不裁剪查询证据。
+        names = ExportNames(args, row, prime=prime_hero, catalog=catalog)
         paths = destinations(
             args,
             locations,
@@ -326,7 +329,7 @@ def preview_paths(
             relations,
             None,
             row,
-            prime=prime_hero,
+            names=names,
         )
         client.check()
         # 批量确认只展示第一组路径；单条预览仍列出不同事件下的全部成品。
@@ -338,6 +341,7 @@ def preview_paths(
                 "folder": str(path.parent) if path.parent.parts else "",
                 "stem": path.stem,
                 "suffix": path.suffix,
+                **({"name_fallback": True} if names.fallback else {}),
             }
             for path in preview
         ]
@@ -393,6 +397,10 @@ def deliver(
                 row["_multiple_ids"] = sorted(
                     {n for n, _ in pairs if needs_source_suffix(args, locations, n)}
                 )
+            names = ExportNames(
+                args, row, prime=prime_hero, catalog=catalog, for_library=True
+            )
+            row["_layout_names"] = names.snapshot
             export_files(
                 args,
                 client,
@@ -404,7 +412,7 @@ def deliver(
                 relations=relations,
                 retry_files=retry_files,
                 products=products,
-                prime=prime_hero,
+                names=names,
                 decoders=decoders,
             )
             if missing:

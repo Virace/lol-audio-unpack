@@ -13,6 +13,7 @@ from ..lookup.resources import Client, identity
 from ..messages import error, error_fields
 from . import cache
 from .media_scope import checked_request, input_stamp, scope_key, scope_stamp
+from .positions import media_position
 
 
 class _SelectionReads(ranges.Reads):
@@ -86,6 +87,27 @@ def selected_media(args, client, result, keys, evidence):
     return locations, relations
 
 
+def _lookup(args, client, stamp, scope):
+    result = {}
+    locations, links = query(args, client, result)
+    if scope_stamp(args) != stamp:
+        raise error("source_changed")
+    if not result.get("unresolved"):
+        cache.positions.put(scope, ranges.positions(client, locations))
+    return locations, links, result
+
+
+def _save_candidates(locations, keys):
+    """同批可见位置可能只有一条失效。登记时只关联已核实的位置。"""
+    clips, unavailable = {}, {}
+    for pair in keys:
+        try:
+            clips[pair] = select(locations, *pair)
+        except ValueError as exc:
+            unavailable[pair] = exc
+    return clips, unavailable
+
+
 @contextmanager
 def _audio(args, evidence, stamp, keys, *, save, payload=None):
     """日常读取优先用当前来源的内存结果。只有保存或离线使用时才访问媒体库。"""
@@ -100,16 +122,8 @@ def _audio(args, evidence, stamp, keys, *, save, payload=None):
             reads = ranges.Reads(stack, evidence["client"].stamps)
         originals = None
         selected = None
+        unavailable = None
         found = None
-
-        def lookup():
-            result = {}
-            locations, links = query(args, client, result)
-            if scope_stamp(args) != stamp:
-                raise error("source_changed")
-            if not result.get("unresolved"):
-                cache.positions.put(scope, ranges.positions(client, locations))
-            return locations, links, result
 
         def prepare_save():
             linked = cache.relations.get(scope)
@@ -119,14 +133,18 @@ def _audio(args, evidence, stamp, keys, *, save, payload=None):
                 result = {**evidence["result"], **linked.context}
                 relations = linked.rows
                 clips = {p: reads.clip(positions[p], p[0]) for p in keys}
+                errors = {}
             else:
-                locations, relations, result = lookup()
-                clips = {p: select(locations, *p) for p in keys}
-            pairs = [(n, clips[n, s]) for n, s in keys]
-            return automatic.Originals(args, client, result, pairs, relations), clips
+                locations, relations, result = _lookup(args, client, stamp, scope)
+                clips, errors = _save_candidates(locations, keys)
+            if not clips:
+                return None, clips, errors
+            pairs = [(n, clip) for (n, _), clip in clips.items()]
+            store = automatic.Originals(args, client, result, pairs, relations)
+            return store, clips, errors
 
         def read(number, source):
-            nonlocal originals, selected, found
+            nonlocal originals, selected, unavailable, found
             pair = number, source
             clip = hits.get(pair)
             if clip:
@@ -140,8 +158,10 @@ def _audio(args, evidence, stamp, keys, *, save, payload=None):
             key = (scope, number, source)
             prior = cache.probes.get(key)
             if save:
-                if originals is None:
-                    originals, selected = prepare_save()
+                if selected is None:
+                    originals, selected, unavailable = prepare_save()
+                if pair in unavailable:
+                    raise unavailable[pair]
                 clip = selected[pair]
                 # 后台任务持有本次试听的同一份字节，不受探测缓存淘汰影响。
                 if payload is not None or prior is not None:
@@ -155,7 +175,7 @@ def _audio(args, evidence, stamp, keys, *, save, payload=None):
                 clip = reads.clip(positions[pair], number)
             else:
                 if found is None:
-                    found, _, _ = lookup()
+                    found, _, _ = _lookup(args, client, stamp, scope)
                 clip = select(found, *pair)
             result = clip.read(), clip.location, None
             client.check()
@@ -215,67 +235,73 @@ def retain(item, *, payload=None):
     return _single(item, save=True, payload=payload)
 
 
+def _probe_error(exc, save_error):
+    request_id = diagnostics.request_id()
+    diagnostics.background("parameters", request_id, exc)
+    return {**error_fields(exc), "request_id": request_id, "saveError": save_error}
+
+
 def parameters(data):
     """同一批可见行只查一次目录。读取原件的流信息，不解码 PCM。"""
-    from pyvgmstream import DecodeConfig, PyVGMStreamError, probe_buffer
+    from pyvgmstream import DecodeConfig, PyVGMStreamError
 
     items = data["items"]
-    if not 1 <= len(items) <= 16:
+    if not isinstance(items, list) or not 1 <= len(items) <= 16:
         raise error("probe_count_invalid")
     evidence = {}
     args = prepare(checked_request(data["scope"], data["stamp"], evidence))
     save = data.get("save") is True and not args.offline
     scope = scope_key(args, data["stamp"])
-    keys = [(scope, item["id"], item["source"]) for item in items]
-    known = [cache.parameters.get(k) for k in keys]
-    if not save and all(known):
-        return known
+    # 先验证再查缓存，避免布尔值或浮点数命中同值的整数 ID。
+    values = [None] * len(items)
+    pending = {}
+    known = {}
+    for index, item in enumerate(items):
+        try:
+            pair = media_position(item)
+        except ValueError as exc:
+            values[index] = _probe_error(exc, save)
+            continue
+        if pair not in known:
+            known[pair] = cache.parameters.get((scope, *pair))
+        if known[pair] and not save:
+            values[index] = known[pair]
+        else:
+            pending.setdefault(pair, []).append(index)
+    if not pending:
+        return values
     config = DecodeConfig(ignore_loop=True)
-    values = []
-    pairs = [(i["id"], i["source"]) for i in items]
-    with _audio(args, evidence, data["stamp"], pairs, save=save) as read:
-        for item, previous in zip(items, known, strict=True):
-            if previous and not save:
-                values.append(previous)
-                continue
+    with _audio(args, evidence, data["stamp"], pending, save=save) as read:
+        for pair, indices in pending.items():
             available = False
             try:
-                number = item["id"]
-                raw, location, _ = read(number, item["source"])
+                raw, location, _ = read(*pair)
                 available = True
-                if previous:
-                    values.append(previous)
-                    continue
-                ext = "ogg" if location.get("lobby") else "wem"
-                try:
-                    info = probe_buffer(
-                        raw, filename_hint=f"{number}.{ext}", config=config
-                    )
-                except (ValueError, PyVGMStreamError) as exc:
-                    raise error(
-                        "audio_decode_failed", type(exc), media_id=number
-                    ) from exc
-                if info.sample_rate <= 0 or info.play_samples <= 0:
-                    raise error("duration_unavailable")
-                values.append(
-                    {
-                        "duration": info.play_samples / info.sample_rate,
-                        "rate": info.sample_rate,
-                        "channels": info.channels,
-                        "format": info.sample_format.name,
-                    }
-                )
+                value = known[pair] or _probe_info(raw, location, pair[0], config)
             except (OSError, EOFError, ValueError, PyVGMStreamError) as exc:
-                request_id = diagnostics.request_id()
-                diagnostics.background("parameters", request_id, exc)
-                values.append(
-                    {
-                        **error_fields(exc),
-                        "request_id": request_id,
-                        "saveError": save and not available,
-                    }
-                )
-    for key, value in zip(keys, values, strict=True):
+                value = _probe_error(exc, save and not available)
+            for index in indices:
+                values[index] = value
+    for pair, indices in pending.items():
+        value = values[indices[0]]
         if "error" not in value:
-            cache.parameters.put(key, value)
+            cache.parameters.put((scope, *pair), value)
     return values
+
+
+def _probe_info(raw, location, number, config):
+    from pyvgmstream import PyVGMStreamError, probe_buffer
+
+    ext = "ogg" if location.get("lobby") else "wem"
+    try:
+        info = probe_buffer(raw, filename_hint=f"{number}.{ext}", config=config)
+    except (ValueError, PyVGMStreamError) as exc:
+        raise error("audio_decode_failed", type(exc), media_id=number) from exc
+    if info.sample_rate <= 0 or info.play_samples <= 0:
+        raise error("duration_unavailable")
+    return {
+        "duration": info.play_samples / info.sample_rate,
+        "rate": info.sample_rate,
+        "channels": info.channels,
+        "format": info.sample_format.name,
+    }

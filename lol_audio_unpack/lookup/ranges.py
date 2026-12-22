@@ -1,4 +1,4 @@
-"""复用本次查询已验证的未压缩音频条目。只缓存位置，不跨请求借用文件或解析器。"""
+"""复用本次查询已验证的未压缩条目。只缓存位置，不跨请求借用文件或解析器。"""
 
 import os
 from dataclasses import dataclass
@@ -63,6 +63,10 @@ class Reads:
         region, loc, offset = address
         load = partial(self._load, region, number, offset, loc["bytes"])
         return Clip(loc, load, offset)
+
+    def read_region(self, region: Region) -> bytes:
+        """整条读取已核实位置的原始字节，按本次请求的文件身份重新打开。"""
+        return self._read(region, 0, region.length)
 
     def _read(self, region, offset, length):
         if offset < 0 or length < 0 or offset + length > region.length:

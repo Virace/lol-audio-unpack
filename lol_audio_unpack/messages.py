@@ -29,7 +29,7 @@ def using_language(language: str):
 
 
 @cache
-def _catalog() -> dict[str, dict[str, str]]:
+def catalog() -> dict[str, dict[str, str]]:
     # 只在需要给出说明时读取。共享包不依赖工作台目录或前端构建产物。
     entries = {}
     for file in sorted(Path(__file__).with_name("i18n").rglob("*.json")):
@@ -48,7 +48,7 @@ def _value(value, language):
 def message(code: str, *, language: str | None = None, **params) -> str:
     """用业务码和显式参数生成整句。译文缺项不能覆盖原来的失败事实。"""
     language = language or current_language()
-    entries = _catalog().get(code, {})
+    entries = catalog().get(code, {})
     for key in (language, "en" if language == "zh" else "zh"):
         if template := entries.get(key):
             try:
@@ -75,7 +75,7 @@ def known_error_code(exc: BaseException) -> str | None:
     if not getattr(exc, "_lau_error", False):
         return None
     code = getattr(exc, "error_code", None)
-    return code if isinstance(code, str) and code in _catalog() else None
+    return code if isinstance(code, str) and code in catalog() else None
 
 
 def error(code: str, exception=ValueError, /, **params) -> Exception:
@@ -115,7 +115,7 @@ def error_fields(exc: BaseException, language: str | None = None) -> dict:
 def localized(record: dict, language: str | None = None) -> dict:
     """重绘已有失败记录，不修改缓存、原始清单或旧记录中仅有的说明。"""
     code = record.get("error_code")
-    if not isinstance(code, str) or code not in _catalog():
+    if not isinstance(code, str) or code not in catalog():
         return record
     return dict(
         record, error=message(code, language=language, **record.get("error_params", {}))

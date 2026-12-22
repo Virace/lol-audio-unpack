@@ -24,9 +24,10 @@ class Request:
     target: Sequence[str] | None = None
     all_champions: bool = False
     locale: str | None = None
-    # 两项与游戏音频包独立。脚本调用不继承终端或工作台语言。
+    # 提示、命名标签与游戏专名分别选择。脚本默认保留音频来源的专名。
     language: str = "zh"
     naming_language: str = "zh"
+    name_language: str = "audio"
     all_maps: bool = False
 
     category: str | None = None
@@ -60,6 +61,8 @@ class Request:
     layout_skin_ids: Sequence[int] = ()
     # 历史任务用当时的同号集合决定来源后缀。None 随当前来源，空集合明确不加后缀。
     layout_multiple_ids: frozenset[int] | None = None
+    # 与位置、来源分开保存，只有任务重试或历史重跑传入首次实际用过的专名。
+    layout_names: dict[str, str] | None = None
     prefix_lobby: bool = False
     lobby: bool = False
 
@@ -289,8 +292,14 @@ def _prepare_delivery(args: Request) -> None:
         raise error("single_paths_conflict")
 
 
+def check_name_language(value):
+    if value not in (*LANGUAGES, "audio"):
+        raise error("export_name_language_invalid")
+
+
 def prepare(request: Request) -> Request:
     """每次构造独立的有效选项，补全默认值，不改动调用方或上一次的选择。"""
+    check_name_language(request.name_language)
     if request.language not in LANGUAGES or request.naming_language not in LANGUAGES:
         raise error("invalid_language")
     args = replace(

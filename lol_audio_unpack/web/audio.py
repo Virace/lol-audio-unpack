@@ -46,8 +46,6 @@ class Previews:
         self.closed = False
 
     def register(self, item):
-        if not item.get("source"):
-            raise error("preview_source_required")
         request = preview_request(item)
         key = uuid4().hex
         with self.lock:
@@ -149,7 +147,7 @@ class Previews:
 
 def byte_range(value, size):
     """返回单个字节范围的左闭右开区间，无法满足时返回 None。"""
-    if not value:
+    if value is None:
         return 0, size
     unit, _, bounds = value.partition("=")
     left, dash, right = bounds.partition("-")

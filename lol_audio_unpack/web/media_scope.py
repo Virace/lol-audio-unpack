@@ -11,6 +11,7 @@ from ..lookup.lobby import asset_paths
 from ..lookup.query import discover
 from ..lookup.resources import Client
 from ..messages import current_language, error
+from .positions import media_position
 
 
 class _Inputs(Client):
@@ -58,6 +59,8 @@ def scope_stamp(args, evidence=None, *, hero=None):
 
 
 def checked_request(scope, stamp, evidence=None):
+    if not isinstance(stamp, str) or not stamp:
+        raise error("source_changed")
     if "library" in scope:
         return Request(
             language=current_language(),
@@ -68,16 +71,17 @@ def checked_request(scope, stamp, evidence=None):
             media=True,
         )
     request = game_request(scope)
-    if not stamp or stamp != scope_stamp(prepare(request), evidence):
+    if stamp != scope_stamp(prepare(request), evidence):
         raise error("source_changed")
     return request
 
 
 def preview_request(item):
+    number, source = media_position(item)
     return replace(
         checked_request(item["scope"], item["stamp"]),
-        select_ids=[int(item["id"])],
-        source=item["source"],
+        select_ids=[number],
+        source=source,
     )
 
 

@@ -15,7 +15,8 @@ from . import cache
 from .sharing import shared_skins, skin_declarations
 
 
-def _side(index, alias, skins):
+def _side(index, hero, skins, catalog):
+    alias = hero["alias"]
     declarations = skin_declarations(index.client, alias, skins)
     positions = {}
     for number, (banks, _) in declarations.items():
@@ -30,7 +31,7 @@ def _side(index, alias, skins):
     return (
         {
             "alias": alias,
-            "skins": [s.describe() for s in skins.values()],
+            "skins": catalog.localized_skins(hero, skins),
             "sharing": sharing,
         },
         declarations,
@@ -41,8 +42,8 @@ def _side(index, alias, skins):
 def _compare(index, ordinary, classic, catalog):
     skins = catalog.skins(ordinary)
     variants = catalog.skins(classic)
-    base, declared, media = _side(index, ordinary["alias"], skins)
-    special, events, other = _side(index, classic["alias"], variants)
+    base, declared, media = _side(index, ordinary, skins, catalog)
+    special, events, other = _side(index, classic, variants, catalog)
     complete = media.keys() == skins.keys()
     all_ordinary = set().union(*media.values())
     sharing = special["sharing"]
@@ -128,6 +129,7 @@ def _load(scope, champion, variant):
             classic["alias"],
             args.locale,
             tuple(client.stamps.items()),
+            catalog.name_stamps,
         )
         result = cache.families.get(key)
         if result is not None:

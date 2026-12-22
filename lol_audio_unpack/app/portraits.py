@@ -6,13 +6,14 @@ from functools import lru_cache
 from threading import Lock
 
 from ..lookup.catalog import Catalog
+from ..lookup.name_tables import map_modes
 from ..lookup.resources import Client, identity
 from ..messages import error
 from . import diagnostics
 from .library import encode, fingerprint, versions
 
 _PREFIX = "lol-game-data/assets/"
-_LIMIT = 4 * 1024 * 1024
+IMAGE_LIMIT = 4 * 1024 * 1024
 _PNG = b"\x89PNG\r\n\x1a\n"
 _INDEX = "portraits.sqlite3"
 _cache_lock = Lock()
@@ -28,41 +29,29 @@ def asset_stamps(root):
     )
 
 
-def map_modes(catalog):
-    """同一地图可供多种模式使用，只采用唯一标为默认的那一项。"""
-    try:
-        groups = catalog.read("map-assets/map-assets")
-    except FileNotFoundError, ValueError:
-        return {}
-    if not isinstance(groups, dict):
-        return {}
-    modes = {}
-    for key, rows in groups.items():
-        if not key.isdecimal() or not isinstance(rows, list):
-            continue
-        defaults = [
-            r for r in rows if isinstance(r, dict) and r.get("isDefault") is True
-        ]
-        if len(defaults) == 1:
-            modes[int(key)] = defaults[0]
-    return modes
-
-
-def read_image(catalog, path, extensions):
+def image_reference(path, extensions):
+    """只识别资料声明的本地游戏图片，返回 WAD 内部键和对应的文件签名。"""
     if not isinstance(path, str):
         return None
     path = path.removeprefix("/")
     if not path.startswith(_PREFIX) or not path.lower().endswith(extensions):
         return None
     key = "plugins/rcp-be-lol-game-data/global/default/" + path[len(_PREFIX) :]
+    signature = _PNG if path.lower().endswith(".png") else b"\xff\xd8\xff"
+    return key, signature
+
+
+def read_image(catalog, path, extensions):
+    if not (reference := image_reference(path, extensions)):
+        return None
+    key, signature = reference
     try:
         entry = catalog.archives.unique(key)
     except FileNotFoundError:
         return None
-    if entry.record.size > _LIMIT:
+    if entry.record.size > IMAGE_LIMIT:
         return None
     image = entry.read()
-    signature = _PNG if path.lower().endswith(".png") else b"\xff\xd8\xff"
     return image if image.startswith(signature) else None
 
 
@@ -115,6 +104,8 @@ def _portraits(root, stamps):
 def live(client, alias, number, state):
     with _portrait_lock:
         stamps = asset_stamps(client)
+        if not stamps:
+            return None
         if number is not None:
             return map_icons(client, stamps).get((number, state))
         return _portraits(client, stamps).get(alias)
@@ -161,7 +152,7 @@ def saved(root, alias, number, state):
         with closing(_connect(path, "ro")) as db:
             row = db.execute(
                 "SELECT data FROM lau_portraits WHERE name=? AND length(data)<=?",
-                (key, _LIMIT),
+                (key, IMAGE_LIMIT),
             ).fetchone()
             if row and isinstance(row[0], bytes) and row[0].startswith(_PNG):
                 return row[0]

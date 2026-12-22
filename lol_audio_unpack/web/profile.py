@@ -10,6 +10,7 @@ from ..app.layout import media_kind
 from ..formats import EXPORT_FORMATS, SAMPLE_FORMATS
 from ..messages import error
 from .browse import retain
+from .positions import valid_number
 
 _FLAGS = {
     "hardlink",
@@ -23,6 +24,7 @@ _FLAGS = {
     "group_event",
     "separate",
     "hide_base",
+    "skin_preview",
     "recent",
     "region",
     "muted",
@@ -31,12 +33,15 @@ _FLAGS = {
 }
 _OPTIONS = {
     "ui_language": ("auto", "zh", "en"),
+    "display_names": ("ui", "audio"),
+    "export_names": ("ui", "audio"),
     "startup_source": ("game", "library", "last"),
     "last_source": ("game", "library"),
     "format": EXPORT_FORMATS,
     "sample_format": SAMPLE_FORMATS,
     "theme": ("clean", "hextech"),
     "color_mode": ("light", "dark", "auto"),
+    "skin_preview_art": ("loading", "tile"),
     "mode": ("once", "continuous", "list", "loop", "random"),
 }
 _TRACK_TEXT = {
@@ -80,10 +85,6 @@ def _text(value):
     return isinstance(value, str) and bool(value.strip())
 
 
-def _number(value):
-    return type(value) is int and 0 <= value <= 0xFFFFFFFF
-
-
 def _valid_scope(scope):
     keys = {
         "client",
@@ -102,7 +103,7 @@ def _valid_scope(scope):
     if "category" in scope and not _text(scope["category"]):
         return False
     if "map" in scope:
-        return _number(scope["map"]) and not (
+        return valid_number(scope["map"]) and not (
             scope.keys() & {"champion", "skin_ids", "lobby"}
         )
     skins = scope.get("skin_ids", [])
@@ -114,16 +115,45 @@ def _valid_scope(scope):
     )
 
 
+def _valid_names(track):
+    # 名称只用于展示，不能进入收藏的取用范围或文件路径。
+    if "name_locales" in track:
+        locales = track["name_locales"]
+        if not (
+            isinstance(locales, dict)
+            and "source" in locales
+            and locales.keys() <= {"source", "zh", "en"}
+            and all(
+                _text(value) or (key == "source" and value is None)
+                for key, value in locales.items()
+            )
+        ):
+            return False
+    names = track.get("localized", {})
+    return (
+        isinstance(names, dict)
+        and names.keys() <= {"zh", "en"}
+        and all(
+            isinstance(row, dict)
+            and row.keys() <= {"name", "owner", "event"}
+            and _text(row.get("name"))
+            and all(isinstance(value, str) for value in row.values())
+            for row in names.values()
+        )
+    )
+
+
 def _valid_track(track):
     if not isinstance(track, dict):
         return False
     keys = {"key", "scope", "stamp", "source", "id", "asset_id", "bytes"}
     return (
-        not track.keys() - keys - _TRACK_TEXT
+        not track.keys() - keys - _TRACK_TEXT - {"localized", "name_locales"}
+        and _valid_names(track)
         and all(_text(track.get(k)) for k in ("key", "stamp", "source"))
         and _valid_scope(track.get("scope"))
-        and _number(track.get("id"))
-        and ("asset_id" not in track or _number(track["asset_id"]))
+        and valid_number(track.get("id"))
+        and ("asset_id" not in track or valid_number(track["asset_id"]))
         and (
             "bytes" not in track or type(track["bytes"]) is int and track["bytes"] >= 0
         )
@@ -208,6 +238,10 @@ def read():
             for (track,) in db.execute("SELECT track FROM favorites ORDER BY seq DESC")
         ]
     settings.update(_appearance(settings))
+    settings.setdefault("skin_preview", True)
+    settings.setdefault("skin_preview_art", "loading")
+    settings.setdefault("display_names", "ui")
+    settings.setdefault("export_names", "ui")
     # 旧收藏可能把英雄的 MUS 容器记成音效。按原始来源修正展示，不改收藏身份和记录。
     for track in favorites:
         if (

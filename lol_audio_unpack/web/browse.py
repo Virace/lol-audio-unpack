@@ -15,6 +15,7 @@ from ..lookup import ranges
 from ..lookup.catalog import Catalog, is_special_alias
 from ..lookup.events import declarations
 from ..lookup.exclusive import MediaIndex
+from ..lookup.name_tables import name_stamps
 from ..lookup.ownership import read_units, skin_path
 from ..lookup.query import discover, query
 from ..lookup.resources import Client, recovery_error
@@ -29,6 +30,7 @@ from .media_scope import (
     scope_key,
     scope_stamp,
 )
+from .positions import valid_number
 from .sharing import ordinary_matches, shared_skins
 from .warnings import warning, warning_fields
 
@@ -75,7 +77,7 @@ def skin_sharing(scope):
 
 def locate(scope, number):
     """按用户明确请求逐个对象搜索 ID。只读目录，保留所有命中的皮肤和位置。"""
-    if type(number) is not int or not 0 <= number <= 0xFFFFFFFF:
+    if not valid_number(number):
         raise error("media_id_out_of_range")
     request = game_request(scope)
     args = prepare(replace(request, all_skins=bool(request.champion)))
@@ -171,7 +173,12 @@ def directory_response(scope, *, relations=False):
     # 手动刷新只需核对文件身份，未变化时不再查询、传输整份目录。
     if not relations and previous == stamp:
         return encode({"stamp": stamp})
-    key = (stamp, relations, combined, encode(scope))
+    names = (
+        name_stamps(Path(scope["client"]), scope["locale"])
+        if relations or combined
+        else None
+    )
+    key = (stamp, relations, combined, encode(scope), names)
     cached = cache.directories.get(key)
     if cached is not None:
         return cached

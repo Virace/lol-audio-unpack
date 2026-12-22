@@ -16,8 +16,15 @@ from ..lookup.labels import label
 from ..lookup.resources import identity
 from ..messages import error
 from .cache import Recent
+from .library_names import (
+    ability_words,
+    annotate_names,
+    skin_name,
+    skin_words,
+    target_entry,
+)
 from .library_search import event_terms, target_words
-from .sources import build_label, edition_label, hero_entry, map_label
+from .sources import build_label, edition_label
 from .warnings import warning
 
 # 限制单次查询的参数个数和待解析的事件正文，避免全选时把整库关系留在内存。
@@ -31,16 +38,6 @@ _hits = Recent(
     weight=lambda hits: sum(ids.itemsize * len(ids) for ids in hits.values()),
 )
 _saved_skins = Recent(256)
-
-
-def _skins(scope, item):
-    if item.get("lobby"):
-        return ["大厅"]
-    names = scope.get("skin_names", {})
-    return [
-        names.get(str(n)) or f"皮肤 {n}" if n else "原皮肤"
-        for n in item.get("skins", ())
-    ]
 
 
 @dataclass(slots=True)
@@ -63,19 +60,6 @@ def _event_pairs(rows):
             yield pair
 
 
-def _target_entry(scope, builds):
-    if scope["map"] is not None:
-        return {
-            "id": f"map:{scope['map']}",
-            "group": "map",
-            "number": scope["map"],
-            "name": map_label(scope["map"], scope.get("map_name")),
-        }
-    if hero := scope.get("hero"):
-        return hero_entry(hero, builds)
-    return {"id": scope["champion"], "name": scope["champion"], "group": "champion"}
-
-
 class Edition:
     def __init__(self, folder, stack):
         self.id = folder.name
@@ -94,13 +78,13 @@ class Edition:
             self.patch = " · ".join(
                 (edition_label(builds), patch_version(build), self.locale)
             )
-        self.labels = {}
         self.entries = {}
         self.scopes = {}
         self.aliases = {}
         self.primes = {}
         self.counts = {}
         self.words = {}
+        self.abilities = {}
         self.revisions = {}
         self.identities = {}
         for name, raw, prime, revision, origin, count in self.db.execute(
@@ -108,9 +92,8 @@ class Edition:
             "FROM targets t WHERE revision>0"
         ):
             scope = json.loads(raw)
-            entry = _target_entry(scope, builds)
+            entry = target_entry(scope, builds)
             self.entries[name] = entry
-            self.labels[name] = entry["name"]
             self.scopes[name] = scope
             self.aliases[name] = prime or scope["champion"]
             if prime:
@@ -119,6 +102,7 @@ class Edition:
             self.revisions[name] = revision
             self.identities[name] = origin
             self.words[name] = target_words(name, entry["name"], scope, prime)
+            self.abilities[name] = ability_words(scope)
 
     def saved_skins(self, name):
         # 皮肤名表覆盖整个客户端，只列出至少有一份原件的款式。
@@ -141,8 +125,7 @@ class Edition:
                 }
             )
             _saved_skins.put(key, numbers)
-        names = self.scopes[name].get("skin_names", {})
-        return {n: names.get(str(n)) or f"皮肤 {n}" if n else "原皮肤" for n in numbers}
+        return {n: skin_name(self.scopes[name], n) for n in numbers}
 
     def event_rows(self, ids):
         """按批次预取关联，保留原索引的事件顺序，供同分时稳定选出首选事件。"""
@@ -164,7 +147,11 @@ class Edition:
             facts = event_terms(event, category, self.aliases[name], kind)
             if self.tag and facts.tag != self.tag:
                 continue
-            pending = [term for term in pending if not facts.matches(term)]
+            pending = [
+                term
+                for term in pending
+                if not facts.matches(term, self.abilities[name])
+            ]
             if not pending:
                 return True
         return False
@@ -202,7 +189,7 @@ class Edition:
                         kind,
                         MEDIA_TYPES[kind],
                         label(kind, "en"),
-                        *_skins(self.scopes[name], item),
+                        *skin_words(self.scopes[name], item),
                     ]
                 ).casefold()
             missing = [word for word in terms if not word.matches(identifiers, text)]
@@ -232,7 +219,7 @@ class Edition:
         version = self.label.casefold()
         self.terms = {
             name: search.remaining(version, names[name]) if search else ()
-            for name in self.labels
+            for name in self.entries
         }
         key = (
             self.path,
@@ -321,7 +308,9 @@ class Edition:
 
             def score(event):
                 facts = event_terms(*event, self.aliases[name], kind)
-                return facts.tag == self.tag, sum(facts.matches(word) for word in terms)
+                return facts.tag == self.tag, sum(
+                    facts.matches(word, self.abilities[name]) for word in terms
+                )
 
             events.sort(key=score, reverse=True)
         return events
@@ -330,9 +319,6 @@ class Edition:
         name, item = record.name, record.item
         meta = self.scopes[name]
         number, source = item["id"], item["source"]
-        skins = _skins(meta, item)
-        skin = "、".join(skins) if len(skins) < 3 else f"{skins[0]}等 {len(skins)} 款"
-        owner = " · ".join(filter(None, [self.labels[name], skin]))
         kind = media_kind(item)
         events = [
             {"name": event, "category": category}
@@ -344,9 +330,6 @@ class Edition:
             "scope": self.scope(name),
             "target": name,
             "version": self.label,
-            "object": self.labels[name],
-            "owner": owner,
-            "context": f"{self.label} · {owner}",
             "id": number,
             "source": source,
             "bytes": item["bytes"],
@@ -355,19 +338,23 @@ class Edition:
             "type": kind,
             "title": item.get("title") or MEDIA_TYPES[kind],
         }
+        facts = None
         if events:
             event = events[0]
             facts = event_terms(
                 event["name"], event["category"], self.aliases[name], kind
             )
             track.update(
-                event=facts.caption(event["category"]),
+                event=facts.caption(
+                    event["category"], meta.get("abilities", {}).get(facts.tag)
+                ),
                 preferred=event["name"],
                 category=event["category"],
                 group=facts.group,
                 tag=facts.tag,
                 detail=facts.detail,
             )
+        annotate_names(track, self.entries[name], meta, item, facts)
         if item.get("lobby"):
             track.update(lobby=item["lobby"], asset_id=item["asset_id"], event="大厅")
             asset = record.asset_origin

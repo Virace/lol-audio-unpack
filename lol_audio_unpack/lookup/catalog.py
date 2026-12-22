@@ -1,11 +1,20 @@
 """本地客户端的英雄与皮肤名单。名单决定需要检查哪些声明。"""
 
-import json
 import re
 from dataclasses import dataclass
+from functools import cached_property
 
 from ..messages import error
 from .labels import label
+from .name_tables import (
+    NameTable,
+    matches,
+    name_stamps,
+    spell_names,
+    spell_rows,
+    supplement,
+)
+from .name_tables import label as name_label
 from .resources import ChoiceRequired, Client
 
 CLASSIC = label("classic_rift")
@@ -31,6 +40,17 @@ class Skin:
     def number(self):
         return self.id % 1000
 
+    def matches(self, other):
+        return (
+            self.id == other.id
+            and self.parent == other.parent
+            and (
+                not self.content_id
+                or not other.content_id
+                or str(self.content_id).casefold() == str(other.content_id).casefold()
+            )
+        )
+
     def linked_skin(self, ordinary):
         """同时核对所属英雄下的完整皮肤 ID 和内容 ID，允许多款关联同一款。"""
         if type(self.prime_id) is not int or not self.prime_content_id:
@@ -53,7 +73,7 @@ class Skin:
         }
 
 
-class Catalog:
+class Catalog(NameTable):
     """只在本地游戏资料包查找名单，不将其加入游戏音频的候选来源。"""
 
     def __init__(self, client, root, locale):
@@ -66,22 +86,24 @@ class Catalog:
             raise error("game_data_folder_missing")
         if len(folders) > 1:
             raise error("game_data_folder_ambiguous")
-        folder = folders[0]
-        self.language = "default"
+        self.folder = folder = folders[0]
+        self.root = root
+        language = "default"
         if locale and not re.fullmatch(r"[a-zA-Z]{2}_[a-zA-Z]{2}", locale):
             raise error("audio_locale_invalid", requested=locale)
         if locale and client.track(folder / f"{locale}-assets.wad"):
-            self.language = locale
+            language = locale
         archives = client.catalog = Client(client.stack)
         archives.stamps = client.stamps
-        for path in sorted(folder.glob(f"{self.language}-assets*.wad")):
+        for path in sorted(folder.glob(f"{language}-assets*.wad")):
             archives.add(path)
-        self.archives = archives
+        super().__init__(archives, language)
+        self._supplements = {}
         self.heroes = []
         self._classic = []
         self._ordinary = {}
         game = root / "Game/DATA/FINAL/Champions"
-        for row in self.read("champion-summary"):
+        for row in self.rows:
             alias = row["alias"]
             if row["id"] <= 0:
                 continue
@@ -116,9 +138,69 @@ class Catalog:
             prime_alias=prime["alias"],
         )
 
-    def read(self, name):
-        path = f"plugins/rcp-be-lol-game-data/global/{self.language}/v1/{name}.json"
-        return json.loads(self.archives.unique(path).read())
+    @cached_property
+    def name_stamps(self):
+        return name_stamps(self.root, self.language)
+
+    def _table(self, language):
+        if language == self.language:
+            return self
+        if language not in self._supplements:
+            self._supplements[language] = supplement(self, language)
+        return self._supplements[language]
+
+    @property
+    def default_table(self):
+        return self._table("default")
+
+    @property
+    def name_tables(self):
+        tables = {}
+        if chinese := self._table("zh_CN"):
+            tables["zh"] = chinese
+        if self.locale.startswith("en_"):
+            tables["en"] = self
+        elif english := self.default_table or self._table("en_US"):
+            tables["en"] = english
+        return tables
+
+    @property
+    def name_locales(self):
+        return {
+            "source": self.locale,
+            **{lang: table.locale for lang, table in self.name_tables.items()},
+        }
+
+    def hero_names(self, hero):
+        row = self.by_id.get(hero["id"])
+        if not matches(hero, row, "alias"):
+            return {}
+        return {
+            lang: text
+            for lang, table in self.name_tables.items()
+            if (text := table.hero_label(row))
+        }
+
+    def map_names(self, number):
+        row = self.map_rows.get(number)
+        names = {}
+        if row:
+            for lang, table in self.name_tables.items():
+                if not matches(row, other := table.map_rows.get(number), "mapStringId"):
+                    continue
+                mode = table.modes.get(number, {})
+                if text := name_label(other.get("name"), mode.get("gameModeName")):
+                    names[lang] = text
+        return names
+
+    def with_english(self, hero):
+        """只给展示和入库的副本补可用译名，并保留旧版使用的英文字段。"""
+        result = dict(hero, localized=self.hero_names(hero))
+        english = result["localized"].get("en", {})
+        for source, field in (("name", "name_en"), ("title", "title_en")):
+            if value := english.get(source):
+                result[field] = value
+        return result
 
     def search(self, keyword):
         word = keyword.casefold()
@@ -177,20 +259,24 @@ class Catalog:
         return data
 
     def abilities(self, hero):
-        data = self.details(hero)
-        names = {s["spellKey"].upper(): s["name"] for s in data["spells"]}
-        names["P"] = data["passive"]["name"]
-        return names
+        return spell_names(spell_rows(self.details(hero)))
 
     def skins(self, hero):
-        data = self.details(hero)
-        base = hero["id"] * 1000
+        return self.skin_details(hero)[0]
+
+    def skin_details(self, hero):
+        """同一次解析返回已核实的序号映射和原始款式，供工作台读取图片声明。"""
+        return self._skin_details(self.details(hero))
+
+    @staticmethod
+    def _skin_details(data, *, translation=False):
+        base = data["id"] * 1000
         skins = {}
 
         def add(row, parent, depth):
             item = Skin(
                 row["id"],
-                row["name"],
+                row.get("name", "") if translation else row["name"],
                 parent,
                 depth,
                 row.get("contentId"),
@@ -199,7 +285,7 @@ class Catalog:
             )
             if not base <= item.id < base + 1000:
                 raise error(
-                    "skin_id_out_of_range", skin_id=item.id, champion=hero["alias"]
+                    "skin_id_out_of_range", skin_id=item.id, champion=data["alias"]
                 )
             if item.number in skins:
                 raise error("skin_id_duplicate", skin_id=item.id)
@@ -213,5 +299,53 @@ class Catalog:
             for chroma in skin.get("chromas") or ():
                 add(chroma, skin["id"], skins[skin["id"] % 1000].depth + 1)
         if 0 not in skins:
-            raise error("base_skin_missing", champion=hero["alias"])
-        return dict(sorted(skins.items()))
+            raise error("base_skin_missing", champion=data["alias"])
+        return dict(sorted(skins.items())), data["skins"]
+
+    def _other_details(self, hero):
+        row = self.by_id.get(hero["id"])
+        if not matches(hero, row, "alias"):
+            return
+        for lang, table in self.name_tables.items():
+            if table is self:
+                yield lang, None
+            elif detail := table.translated_detail(row):
+                yield lang, detail
+
+    def _localized(self, hero, skins, spells=None):
+        """皮肤按完整 ID 和父级核对，译文只加到描述上，不改变原始皮肤声明。"""
+        result = {n: dict(skin.describe(), localized={}) for n, skin in skins.items()}
+        abilities = {}
+        for lang, data in self._other_details(hero):
+            if spells is not None:
+                abilities[lang] = spell_names(spells, data)
+            try:
+                other = (
+                    self._skin_details(data, translation=True)[0]
+                    if data is not None
+                    else skins
+                )
+            except ValueError, KeyError, TypeError, AttributeError:
+                continue
+            for n, skin in skins.items():
+                if (
+                    (alt := other.get(n))
+                    and skin.matches(alt)
+                    and (text := name_label(alt.name))
+                ):
+                    result[n]["localized"][lang] = text
+        return list(result.values()), abilities
+
+    def localized_skins(self, hero, skins):
+        return self._localized(hero, skins)[0]
+
+    def localized_details(self, hero):
+        data = self.details(hero)
+        skins, _ = self._skin_details(data)
+        spells = spell_rows(data)
+        rows, names = self._localized(hero, skins, spells)
+        return {
+            "skins": rows,
+            "abilities": spell_names(spells),
+            "ability_names": names,
+        }

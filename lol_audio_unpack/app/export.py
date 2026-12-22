@@ -12,6 +12,7 @@ from . import diagnostics, file_jobs
 from .automatic import Originals
 from .collection import selected
 from .delivery import deliver
+from .export_names import ExportNames
 from .layout import destinations, media_kind, original_format, version_folder
 from .library import directory, store
 from .products import PendingWave, checked_path
@@ -224,7 +225,7 @@ def export_files(
     relations=None,
     retry_files=None,
     products=None,
-    prime=None,
+    names=None,
     decoders=None,
 ):
     # 精确勾选一个同号位置时仍按完整目录命名，避免与同号的其他来源冲突。
@@ -239,15 +240,18 @@ def export_files(
     ):
         # 在线查询的关系迭代器还要供增量入库消费。离线清单已有完整的事件列表。
         relations = list(relations)
+    names = names or ExportNames(options, result, for_library=True)
     paths = destinations(
-        options, locations, pairs, relations, retry_files, result, prime=prime
+        options, locations, pairs, relations, retry_files, result, names=names
     )
 
     client.check()
     originals = (
         None
         if options.offline
-        else Originals(options, client, result, pairs, relations or ())
+        else Originals(
+            options, client, result, pairs, relations or (), labels=names.loaded
+        )
     )
     directory(root, create=True)
     version = version_folder(options, result)

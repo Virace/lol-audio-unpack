@@ -26,6 +26,7 @@
   "diagnostics_unavailable": {"zh": "本机诊断日志不可用（{kind}），请检查配置目录权限和剩余空间。", "en": "Diagnostic logging is unavailable ({kind}). Check permissions and free space in the settings folder."},
   "export_event_collision": {"zh": "无法为事件 {event} 生成唯一目录名。", "en": "Could not create a unique folder name for event {event}."},
   "export_filename_invalid": {"zh": "请填写有效的文件名，不要包含目录、设备名或特殊字符。", "en": "Enter a valid file name without a directory, device name or special characters."},
+  "export_name_language_invalid": {"zh": "导出游戏名称时请选择简体中文、英文或音频来源的原名。", "en": "Choose Simplified Chinese, English or the audio source’s original names for export."},
   "export_media_collision": {"zh": "同一位置的媒体无法唯一命名，请核对 {media_id} 的来源 {source}。", "en": "Could not create a unique file name for media ID {media_id}. Check the source {source}."},
   "export_media_id_invalid": {"zh": "媒体 ID 无效。", "en": "Invalid media ID."},
   "export_retry_mismatch": {"zh": "失败文件与当前导出范围不符，请重新核对。", "en": "The failed files no longer match this export. Check the selection again."},

@@ -9,7 +9,8 @@ from threading import Lock
 
 from ..app import Request
 from ..lookup.catalog import Catalog
-from ..lookup.resources import Client, identity
+from ..lookup.name_tables import label, matches, name_stamps
+from ..lookup.resources import Client
 from ..messages import error
 from .browse import browse, scope_stamp
 from .warnings import warning_fields
@@ -57,9 +58,18 @@ def _image(catalog, path):
     return None
 
 
+def _localized(row, tables):
+    names = {}
+    for lang, items in tables.items():
+        other = items.get(row["id"])
+        if matches(row, other, "iconPath") and (text := label(other.get("name"))):
+            names[lang] = text
+    return names
+
+
 @lru_cache(maxsize=1)
 def _build(root, locale, stamp, metadata):
-    """仅缓存当前来源中匹配到的装备和图标。缓存键覆盖音频及两份资料包。"""
+    """仅缓存当前来源中匹配到的装备和图标。缓存键覆盖音频及本次展示资料。"""
     links = browse(
         {"client": str(root), "locale": locale, "map": 0, "category": "ITEMS_Global"},
         relations=True,
@@ -69,15 +79,12 @@ def _build(root, locale, stamp, metadata):
     with ExitStack() as stack:
         client = Client(stack)
         catalog = Catalog(client, root, locale)
-        local = {row["id"]: row for row in catalog.read("items")}
-        if catalog.language == "default":
-            assets, default = catalog, local
-        else:
-            try:
-                assets = Catalog(client, root, None)
-                default = {row["id"]: row for row in assets.read("items")}
-            except FileNotFoundError:
-                assets, default = None, {}
+        local = catalog.item_rows
+        assets = catalog.default_table
+        default = assets.optional_items() if assets else {}
+        tables = {
+            lang: table.optional_items() for lang, table in catalog.name_tables.items()
+        }
         names = _names(default)
         grouped = defaultdict(list)
         total = 0
@@ -106,6 +113,7 @@ def _build(root, locale, stamp, metadata):
                 {
                     "id": number,
                     "name": row["name"],
+                    "localized": _localized(row, tables),
                     "english": default.get(number, {}).get("name", ""),
                     "active": row["active"],
                     "events": [e["name"] for e in events],
@@ -113,6 +121,8 @@ def _build(root, locale, stamp, metadata):
                     "icon": number in icons,
                 }
             )
+        if assets:
+            assets.archives.check()
         client.check()
     return {
         "stamp": stamp,
@@ -141,15 +151,7 @@ def _index(scope):
         )
     with _lock:
         stamp = scope_stamp(Request(client=root, map=0, locale=locale))
-        metadata = tuple(
-            (p, identity(p.stat()))
-            for base in (root, root / "LeagueClient")
-            for p in sorted(
-                (base / "Plugins/rcp-be-lol-game-data").glob("*-assets*.wad")
-            )
-            if p.name.partition("-")[0] in {"default", locale}
-        )
-        return _build(root, locale, stamp, metadata)
+        return _build(root, locale, stamp, name_stamps(root, locale))
 
 
 def list_items(scope):

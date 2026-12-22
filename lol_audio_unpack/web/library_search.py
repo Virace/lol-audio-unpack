@@ -9,23 +9,28 @@ from typing import NamedTuple
 from ..lookup.labels import LABELS, classify, group_id, label
 from ..lookup.search import SKILL_TERMS
 
-_TERMS = json.loads(Path(__file__).with_name("search_terms.json").read_bytes())
-_HERO_WORDS = json.loads(Path(__file__).with_name("hero_keywords.json").read_bytes())
+TERMS = json.loads(Path(__file__).with_name("search_terms.json").read_bytes())
+HERO_WORDS = json.loads(Path(__file__).with_name("hero_keywords.json").read_bytes())
 
 
 def target_words(name, title, scope, prime):
     """经典目标优先采用该版本入库时核实的原英雄。别名只补充检索词。"""
     alias = (prime or scope["champion"] or "").casefold()
-    key = _HERO_WORDS["classic"].get(alias, alias)
+    key = HERO_WORDS["classic"].get(alias, alias)
     hero = scope.get("hero") or {}
+    localized = hero.get("localized") or scope.get("map_localized", {})
     return " ".join(
         [
             name,
             title,
             hero.get("name", ""),
             hero.get("description", ""),
-            _HERO_WORDS["keywords"].get(key, ""),
-            *_TERMS["heroes"].get(key, ()),
+            hero.get("name_en", ""),
+            hero.get("title_en", ""),
+            scope.get("map_mode", ""),
+            *(v for row in localized.values() for v in row.values() if v),
+            HERO_WORDS["keywords"].get(key, ""),
+            *TERMS["heroes"].get(key, ()),
             "classic" if prime else "",
             f"map {scope['map']}" if scope["map"] is not None else "",
         ]
@@ -40,16 +45,16 @@ class Word(NamedTuple):
         if self.kind == "text":
             return self.value in text
         if self.kind == "saved":
-            return any(key in identifiers for key in _TERMS["saved"][self.value])
-        if self.value in _TERMS["related"]:
-            return any(key in identifiers for key in _TERMS["related"][self.value])
+            return any(key in identifiers for key in TERMS["saved"][self.value])
+        if self.value in TERMS["related"]:
+            return any(key in identifiers for key in TERMS["related"][self.value])
         return self.value in identifiers
 
 
 def _vocabulary():
     words = {}
     for table, kind in (("tags", "label"), ("media", "type")):
-        for key, names in _TERMS[table].items():
+        for key, names in TERMS[table].items():
             for term in (*LABELS[key].values(), *names):
                 words[term.casefold()] = Word(kind, key)
             if kind == "type":
@@ -61,7 +66,7 @@ def _vocabulary():
                 words[term.casefold()] = Word("label", "ultimate_ability")
             else:
                 words[term.casefold()] = Word("slot", slot)
-    for term in _TERMS["saved"]:
+    for term in TERMS["saved"]:
         words[term.casefold()] = Word("saved", term)
     return words
 
@@ -131,16 +136,18 @@ class Event(NamedTuple):
     detail: str
     text: str
 
-    def matches(self, word):
-        return word.matches((self.group, self.tag, self.detail), self.text)
+    def matches(self, word, abilities):
+        return word.matches((self.group, self.tag, self.detail), self.text) or (
+            word.kind == "text" and word.value in abilities.get(self.tag, "")
+        )
 
-    def caption(self, category):
+    def caption(self, category, ability=None):
         # 保留旧收藏的标题格式。页面能按 group、tag 和 detail 重新显示另一种语言。
         title = {"P": "被动技能", "R": "R 技能 · 大招", "other": category}.get(
             self.tag,
             self.tag + " 技能" if self.tag in ("Q", "W", "E") else label(self.tag),
         )
-        return " · ".join(filter(None, (title, label(self.detail))))
+        return " · ".join(filter(None, (ability or title, label(self.detail))))
 
 
 @lru_cache(maxsize=4096)

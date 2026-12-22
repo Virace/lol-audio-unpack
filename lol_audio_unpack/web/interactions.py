@@ -87,9 +87,45 @@ def _related_heroes(token, heroes):
     return matches[0] if len(matches) == 1 else ()
 
 
+def _champion(catalog, hero, builds):
+    display = hero_entry(hero, builds, catalog.locale)
+    return {
+        "kind": "champion",
+        "name": display["name"],
+        "title": display["title"],
+        "localized": catalog.hero_names(hero),
+    }
+
+
+def _skin_names(catalog, hero):
+    # 互动名称仅接受事件原名点到的完整主款编号，不借用原皮或炫彩。
+    try:
+        skins, rows = catalog.skin_details(hero)
+        primary = {n: skin for n, skin in skins.items() if skin.depth < 2}
+        names = {
+            s["id"]: s["localized"] for s in catalog.localized_skins(hero, primary)
+        }
+        return {s["id"]: (s, names[s["id"]]) for s in rows}
+    except ValueError, KeyError, OSError, EOFError:
+        return {}
+
+
+def _skin_label(table, lines, name, hero):
+    return {
+        "name": name,
+        "hero": hero["name"],
+        "title": hero.get("title", ""),
+        "series": [
+            record["name"]
+            for line in lines
+            if (record := table.lines.get(line["id"])) and record.get("name")
+        ],
+    }
+
+
 def _names(catalog, builds, tokens):
     heroes = {row["alias"].casefold(): row for row in catalog.heroes} if catalog else {}
-    skins, lines = {}, None
+    skins = {}
     for token in tokens:
         key = token.casefold()
         if key in _TOKENS:
@@ -104,44 +140,31 @@ def _names(catalog, builds, tokens):
         if not hero:
             if number is None:
                 for key in dict.fromkeys(_related_heroes(token, heroes)):
-                    display = hero_entry(heroes[key], builds)
-                    yield (
-                        token,
-                        {
-                            "kind": "champion",
-                            "name": display["name"],
-                            "title": display["title"],
-                        },
-                    )
+                    yield token, _champion(catalog, heroes[key], builds)
             continue
-        display = hero_entry(hero, builds)
-        info = {"kind": "champion", "name": display["name"], "title": display["title"]}
+        info = _champion(catalog, hero, builds)
         if number is not None:
-            # 只读原名点到的英雄详情。缺失或历史编号保留原名，不套用当前原皮。
             if alias not in skins:
-                try:
-                    skins[alias] = {s["id"]: s for s in catalog.details(hero)["skins"]}
-                except ValueError, KeyError, OSError, EOFError:
-                    skins[alias] = {}
-            skin = skins[alias].get(hero["id"] * 1000 + int(number))
-            if not skin:
+                skins[alias] = _skin_names(catalog, hero)
+            if not (match := skins[alias].get(hero["id"] * 1000 + int(number))):
                 continue
-            if lines is None:
-                try:
-                    lines = {s["id"]: s["name"] for s in catalog.read("skinlines")}
-                except ValueError, KeyError, OSError, EOFError:
-                    lines = {}
-            info.update(
-                kind="specific_skin",
-                name=skin["name"],
-                hero=display["name"],
-                number=int(number),
-                series=[
-                    lines[l["id"]]
-                    for l in skin.get("skinLines") or ()
-                    if l.get("id") in lines
-                ],
-            )
+            skin, names = match
+            lines = skin.get("skinLines") or ()
+            info = {
+                "kind": "specific_skin",
+                "number": int(number),
+                **_skin_label(catalog, lines, skin["name"], info),
+                "localized": {
+                    lang: _skin_label(
+                        catalog.name_tables[lang],
+                        lines,
+                        text["name"],
+                        info["localized"][lang],
+                    )
+                    for lang, text in names.items()
+                    if lang in info["localized"]
+                },
+            }
         yield token, info
 
 

@@ -4,16 +4,16 @@ import json
 import re
 import sqlite3
 from collections import defaultdict
-from contextlib import ExitStack, closing, contextmanager
+from contextlib import closing, contextmanager
 from functools import partial
 from pathlib import Path
 from threading import Lock
 from time import time_ns
 
-from ..lookup.catalog import Catalog
-from ..lookup.resources import Client, Clip
+from ..lookup.resources import Clip
 from ..messages import error
 from . import file_jobs, portraits
+from .catalog_labels import labels_for
 from .library import Objects, directory, encode, fingerprint, read_json, store, versions
 from .manifest import link_events, record_of, scope_of, target_name
 from .paths import ensure_root, layout
@@ -140,10 +140,11 @@ def manifest(folder, name):
                 item.pop("skins", None)
                 if skins:
                     item["skins"] = skins
-    if names := saved.get("skin_names"):
-        saved["skin_names"] = {
-            str(n): names[str(n)] for n in saved.get("skins", ()) if str(n) in names
-        }
+    for field in ("skin_names", "skin_localized"):
+        if names := saved.get(field):
+            saved[field] = {
+                str(n): names[str(n)] for n in saved.get("skins", ()) if str(n) in names
+            }
     return {
         "format": 3,
         "versions": info["versions"],
@@ -159,39 +160,6 @@ def _union(scope, other):
         scope["skins"] = sorted(set(scope.get("skins", ())).union(other["skins"]))
     if other.get("lobby") and "id" not in scope:
         scope["lobby"] = True
-
-
-def labels_for(options, locale):
-    """仅首次记录目标时从同一客户端取展示名。缺少名单仍能按内部名和编号使用。"""
-    if not options.champion and options.map is None:
-        return {}
-    try:
-        with ExitStack() as stack:
-            client = Client(stack)
-            catalog = Catalog(client, options.client.resolve(), locale)
-            if options.champion:
-                hero = catalog.find(options.champion)
-                labels = {
-                    "hero": hero,
-                    "skin_names": {
-                        str(n): s.name for n, s in catalog.skins(hero).items()
-                    },
-                }
-            else:
-                labels = {
-                    "map_name": next(
-                        (
-                            m["name"]
-                            for m in catalog.read("maps")
-                            if m["id"] == options.map
-                        ),
-                        None,
-                    )
-                }
-            client.check()
-            return labels
-    except OSError, EOFError, KeyError, ValueError, RuntimeError:
-        return {}
 
 
 def _version(options, client, result):
@@ -305,7 +273,7 @@ def stored(options, pairs, *, client=None, result=None):
 class Originals:
     """每个目标一次打开。原件先独占发布，短事务再登记位置及其可离线查询的事件。"""
 
-    def __init__(self, options, client, result, pairs, relations):
+    def __init__(self, options, client, result, pairs, relations, *, labels=None):
         self.client = client
         self.stats = result["originals"] = {"added": 0, "reused": 0}
         scope = scope_of(options, result)
@@ -345,7 +313,10 @@ class Originals:
                 if not db.execute(
                     "SELECT 1 FROM targets WHERE name=?", (self.name,)
                 ).fetchone():
-                    scope.update(labels_for(options, result["locale"]))
+                    # 导出规划已经核实名单时复用同一快照，已有记录不替换。
+                    if labels is None:
+                        labels = labels_for(options, result["locale"], for_library=True)
+                    scope.update(labels)
                     db.execute(
                         "INSERT OR IGNORE INTO targets VALUES (?,?,?,0,?)",
                         (self.name, encode(scope), identity, self.prime),

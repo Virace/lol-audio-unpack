@@ -1,4 +1,6 @@
 {
+  "invalid_workbench_request": {"zh": "工作台请求格式不正确，请检查提交的数据。", "en": "Invalid workbench request. Check the submitted data."},
+  "resource_revision_changed": {"zh": "检索词表已更新，请刷新页面后重试。", "en": "Search resources have changed. Reload the page and try again."},
   "base_sharing_unverified": {"zh": "原皮共享关系未核实。", "en": "Could not verify which sounds are shared with the base skin."},
   "champion_cover_missing": {"zh": "没有对应的英雄封面。", "en": "No cover is available for this champion."},
   "classic_champion_required": {"zh": "需要已核实的经典英雄。", "en": "Choose a verified Classic champion."},

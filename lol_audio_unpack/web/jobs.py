@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from ..app import diagnostics, paths
 from ..app.library import encode, fingerprint
+from ..app.request import check_name_language
 from ..messages import (
     LANGUAGES,
     current_language,
@@ -80,6 +81,7 @@ class Jobs:
         self.pages = []
         self.failures = []
         self.merge_history = {}
+        self.layout_names = {}
         self.log = []
         self.receipts = OrderedDict()
         self.side = None
@@ -151,6 +153,7 @@ class Jobs:
                 or payload.get("hardlink")
             ):
                 raise error("task_single_save_only")
+            check_name_language(payload.get("name_language", "audio"))
             root = paths.local_path(payload["output"])
             layout = paths.layout()
             if _overlaps(root, layout["library"]) or (
@@ -199,6 +202,7 @@ class Jobs:
         progress = Progress(accepted)
         if payload["action"] == "export":
             naming = payload.get("naming_language", current_language())
+            check_name_language(payload.get("name_language", "audio"))
             if naming not in LANGUAGES:
                 raise error("invalid_language")
             # 后台线程和失败重试共享已确认的命名语言，后续请求仅选择提示语言。
@@ -209,6 +213,8 @@ class Jobs:
         self.progress = progress
         self.started = monotonic()
         self.payload = accepted
+        if not retry_of:
+            self.layout_names.clear()
         if not payload.get("retry"):
             self.merge_history.clear()
         self.pages = []
@@ -230,6 +236,8 @@ class Jobs:
             "overall": self.progress.snapshot(),
             "progress": {},
         }
+        if accepted["action"] == "export" and "name_language" in accepted:
+            self.current["name_language"] = accepted["name_language"]
         if retry_of:
             self.current["retry_of"] = retry_of
         else:
@@ -336,6 +344,7 @@ class Jobs:
                     self._progress,
                     capture=task_report.capture,
                     merge_history=self.merge_history,
+                    layout_names=self.layout_names,
                     allow_processes=self.allow_processes,
                 )
             else:
@@ -343,6 +352,7 @@ class Jobs:
                     self.payload,
                     self._progress,
                     merge_history=self.merge_history,
+                    layout_names=self.layout_names,
                     capture=task_report.capture,
                 )
             rows = result.get("targets", [])
@@ -351,6 +361,13 @@ class Jobs:
                 self.merge_history.clear()
             pages = []
             for row in rows:
+                if names := row.get("_layout_names"):
+                    key = (
+                        row["group"]
+                        if self.payload["kind"] == "selection"
+                        else row["target"]
+                    )
+                    self.layout_names[key] = names
                 task_report.capture(row, complete=True)
                 pages.append(row.pop("_pages", {}))
             state = {

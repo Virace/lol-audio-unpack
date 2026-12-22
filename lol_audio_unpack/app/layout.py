@@ -6,6 +6,7 @@ from pathlib import Path
 
 from ..lookup.labels import classify, label
 from ..messages import error
+from .export_names import ExportNames
 from .library import encode, fingerprint
 from .manifest import link_events
 
@@ -121,38 +122,15 @@ def version_folder(options, result):
     return _part(patch_version(version) if options.ignore_revision else version)
 
 
-def _hero_title(options, result, labels, prime):
-    hero = prime or labels.get("hero") or result.get("champion") or {}
-    title = (
-        hero.get("name")
-        or options.champion
-        or labels.get("champion")
-        or label("champion", options.naming_language)
-    )
-    if (
-        "publictencent" in result.get("versions", {}).get("code", "")
-        and hero.get("description")
-        and re.search(r"[\u4e00-\u9fff]", title)
-    ):
-        title = hero["description"]
-    if hero.get("special"):
-        return title + " · " + label("classic", options.naming_language)
-    return title
-
-
-def _folder(options, result, labels, location, prime):
+def _folder(options, result, names, location):
     language = options.naming_language
     folder = Path(_part(result.get("locale") or label("generic", language)))
+    labels = result.get("scope") or {}
     map_id = options.map if options.map is not None else labels.get("map")
     if map_id is not None:
-        title = (
-            label("common_map", language)
-            if map_id == 0
-            else labels.get("map_name") or f"{label('map_number', language)} {map_id}"
-        )
-        folder = folder / label("map", language) / _part(title)
+        folder = folder / label("map", language) / _part(names.map_title(map_id))
     else:
-        title = _hero_title(options, result, labels, prime)
+        title = names.hero()
         skins = location.get("skins") or options.skin_ids
         if options.offline and options.layout_skin_ids:
             # 同一位置可能后来又被其他皮肤引用，重跑只按当时选中的归属命名。
@@ -162,17 +140,11 @@ def _folder(options, result, labels, location, prime):
             skin = label("lobby", language)
         elif len(skins) == 1:
             number = skins[0]
-            if number:
-                skin = (
-                    labels.get("skin_names", {}).get(str(number))
-                    or f"{label('skin', language)} {number}"
-                )
-            else:
-                skin = label("base_skin", language)
+            skin = names.skin(number) if number else label("base_skin", language)
         else:
             skin = label("shared_audio", language)
         folder /= _part(title)
-        if prime:
+        if names.merged_classic:
             folder /= label("classic_rift", language)
         folder /= _part(skin)
     return folder
@@ -205,7 +177,7 @@ def _description(location, events, preferred, champion, language):
     return " · ".join(filter(None, (action, label(detail, language), name)))
 
 
-def _stem(options, result, labels, number, location, events, *, multiple):
+def _stem(options, result, names, number, location, events, *, multiple):
     source = location["source"]
     stem = str(number)
     if location.get("lobby") in ("choose", "ban", "sfx"):
@@ -214,6 +186,7 @@ def _stem(options, result, labels, number, location, events, *, multiple):
         stem += "-" + fingerprint(source.encode())[:16]
     if not options.descriptive:
         return stem
+    labels = result.get("scope") or {}
     champion = (
         (result.get("champion") or {}).get("prime_alias")
         or (labels.get("hero") or {}).get("prime_alias")
@@ -226,7 +199,7 @@ def _stem(options, result, labels, number, location, events, *, multiple):
     )
     if location.get("lobby") and location.get("title"):
         if options.prefix_lobby and not options.organized:
-            title = f"{_hero_title(options, result, labels, None)} · {title}"
+            title = f"{names.hero()} · {title}"
         return _part(title)
     return _part(title, 80) + " - " + stem
 
@@ -239,7 +212,7 @@ def needs_source_suffix(options, locations, number):
 
 
 def destinations(
-    options, locations, pairs, relations, retry_files, result=None, *, prime=None
+    options, locations, pairs, relations, retry_files, result=None, *, names=None
 ):
     """在写入前核对全部相对路径。重试只接受从原范围重新推导出的文件。"""
     result = result or {}
@@ -254,11 +227,7 @@ def destinations(
         if options.group_event or options.descriptive
         else {}
     )
-    labels = result.get("scope") or {}
-    if options.organized:
-        from .automatic import labels_for
-
-        labels = labels or labels_for(options, result.get("locale"))
+    names = names or ExportNames(options, result)
     pending = set(retry_files) if retry_files is not None else None
     # 当时完全缺失的媒体尚无文件名，恢复后仅为原先选定的位置和格式规划文件。
     unresolved = {(n, src) for n, src, path in pending or () if not path}
@@ -278,9 +247,7 @@ def destinations(
             else ("wav" if options.format == "wav" else raw,)
         )
         parent = (
-            _folder(options, result, labels, location, prime)
-            if options.organized
-            else Path()
+            _folder(options, result, names, location) if options.organized else Path()
         )
         if version:
             parent /= version
@@ -290,7 +257,7 @@ def destinations(
         stem = custom or _stem(
             options,
             result,
-            labels,
+            names,
             number,
             location,
             events,

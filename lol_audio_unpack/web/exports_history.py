@@ -15,7 +15,6 @@ from . import profile
 from .positions import (
     RestoredSelection,
     SavedSelection,
-    group_key,
     group_positions,
     retry_groups,
 )
@@ -30,6 +29,7 @@ _OPTIONS = (
     "sample_format",
     "filename",
     "naming_language",
+    "name_language",
     "hardlink",
     "organized",
     "include_version",
@@ -75,8 +75,7 @@ def _batch(payload, rows):
             if target.get("skins"):
                 scope["skin_ids"] = target["skins"]
         items.append((scope, sources))
-        if "_multiple_ids" in row:
-            items.multiple_ids[group_key(scope)] = row["_multiple_ids"]
+        items.remember_layout(scope, row)
     return items, omitted
 
 
@@ -111,8 +110,7 @@ def _selection(payload, rows, *, replay):
             if version := scope.get("library") or _version(row):
                 saved["library"] = version
                 entry["stamp"] = stamp
-                if "_multiple_ids" in row:
-                    items.multiple_ids[group_key(saved, stamp)] = row["_multiple_ids"]
+                items.remember_layout(saved, row, stamp)
             else:
                 omitted += 1
         pairs = selected
@@ -296,14 +294,18 @@ def _record(payload, task, *, finished):
         "label": payload["label"],
         "format": options.get("format"),
         "source_names": list(names.values())[:3],
-        **_fields(options, ("naming_language", "version", "locale", "edition_count")),
+        **_fields(
+            options,
+            ("naming_language", "name_language", "version", "locale", "edition_count"),
+        ),
         "at": task["at"],
         "status": task["status"],
         "elapsed": task.get("elapsed", 0),
         "retry_of": task.get("retry_of"),
         "retry_failed": bool(payload.get("retry")),
         "repeatable": available and count > 0,
-        "count": count or len(items),
+        # 可重跑记录显示能恢复的位置数，其他批量记录沿用提交的来源数。
+        "count": count or (len(targets) if batch else len(items)),
         "object_count": len(names),
         "omitted": omitted,
         **{key: bool(options.get(key)) for key in _FLAGS},
@@ -333,6 +335,7 @@ def _record(payload, task, *, finished):
     }
     if available:
         record["multiple_ids"] = (picked if batch else items).multiple_ids
+        record["layout_names"] = (picked if batch else items).layout_names
     return summary, record
 
 
@@ -351,6 +354,7 @@ def remember(payload, result, *, task=None):
         for row in result.get("targets", ()):
             row.pop("_picked", None)
             row.pop("_multiple_ids", None)
+            row.pop("_layout_names", None)
     packed = zlib.compress(encode(record), level=1)
     with profile.database() as db:
         # 在同一条写语句中判重，避免并行的单条另存和主任务先读后写相互阻塞。
@@ -469,12 +473,15 @@ def restore(record_id, output=None):
             raise error("task_repeat_output_changed")
         output = default
     if record["picked"]:
-        request["items"] = SavedSelection(record["picked"], record.get("multiple_ids"))
+        request["items"] = SavedSelection(
+            record["picked"], record.get("multiple_ids"), record.get("layout_names")
+        )
         request["targets"] = record["targets"]
     else:
         request["items"] = RestoredSelection(
             (i for i in record["items"] if i["scope"].get("library")),
             record.get("multiple_ids"),
+            record.get("layout_names"),
         )
     if not request["items"]:
         raise error("task_repeat_no_originals")

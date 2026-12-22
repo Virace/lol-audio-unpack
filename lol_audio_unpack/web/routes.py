@@ -5,6 +5,7 @@ from contextlib import nullcontext
 from ..app import diagnostics, paths
 from ..messages import current_language, error
 from . import (
+    artwork,
     audio,
     batch,
     browse,
@@ -62,9 +63,16 @@ def _submit(server, route, data):
             payload = exports_history.restore(data["id"], data.get("output"))
             payload["submission"] = data.get("submission")
             return jobs.start(payload)
+        if "library_groups" in data:
+            # 批量压缩只适用于库内勾选，不能覆盖另一份已明确提交的选择。
+            if route != "start" or data.get("kind") != "selection" or "items" in data:
+                raise error("invalid_workbench_request")
+            data["items"] = library.unpack_selection(data.pop("library_groups"))
         if route == "start":
-            if data.get("kind") == "selection" and "library_groups" in data:
-                data["items"] = library.unpack_selection(data.pop("library_groups"))
+            if data.get("kind") == "selection" and data.get("action") != "export":
+                raise error("selection_export_only")
+            if data.get("kind") == "batch" and "items" in data:
+                raise error("invalid_workbench_request")
             return jobs.start(data)
         jobs.reserve_single(data)
     # 单条另存只在设置锁内占位，实际交付不能阻止试听保存入队。
@@ -82,6 +90,8 @@ def _access(server, route, data):
     }:
         return server.setup.library_read
     if route in {"preview", "pcm"} and "library" in data.get("scope", {}):
+        return server.setup.library_read
+    if route == "portrait" and data.get("offline"):
         return server.setup.library_read
     if route in {"parameters", "archive-favorite"} or (
         route == "profile-update" and data.get("active") is True
@@ -161,6 +171,8 @@ def _tasks(jobs, route, data):
         case "exports":
             return exports_history.recent()
         case "task-detail":
+            if ("id" in data) == ("task_id" in data):
+                raise error("invalid_workbench_request")
             if "id" in data:
                 return exports_history.detail(data["id"])
             return jobs.detail(data["task_id"])
@@ -191,6 +203,12 @@ def _audio(previews, route, data):
 
 def _catalog(route, data):
     match route:
+        case "portrait":
+            return sources.portrait(data)
+        case "cover":
+            return artwork.cover(data)
+        case "item-icon":
+            return items.icon(data)
         case "batch-music":
             return batch.music_skins(data)
         case "details":

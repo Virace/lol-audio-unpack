@@ -1,5 +1,5 @@
 {
-  "说明": "工作台本地检索词，修改后在项目根目录运行 npm --prefix frontend run build 并重启工作台。只扩展检索，不判断实际触发条件。英雄外号与拼音沿用 hero_keywords.json。",
+  "说明": "工作台本地检索词，修改后重启本机服务并刷新页面。只扩展检索，不判断实际触发条件。英雄外号与拼音沿用 hero_keywords.json。",
   "依据": "heroes 按英雄内部名小写补充玩家称呼。tags 和 media 使用 lookup/labels.json 的稳定标识，两套标题都可查，下面只补常用词。技能词共用 lookup/skill_terms.json。mapNames、itemActions 匹配原事件名。items 只按客户端已匹配的装备名称补充别名，避免将同名皮肤系列解释为装备。",
   "heroes": {
     "yasuo": ["风男", "快乐风男"],

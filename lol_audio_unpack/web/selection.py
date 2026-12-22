@@ -23,6 +23,7 @@ from .positions import (
     SavedSelection,
     failed_files,
     group_positions,
+    media_position,
     retry_groups,
 )
 
@@ -41,7 +42,7 @@ def _label(scope):
 def preview(payload):
     """用交付时的命名规则预览一条音频，不读原件，不写磁盘。"""
     item = payload["item"]
-    number, source = item["id"], item["source"]
+    number, source = media_position(item, exporting=True)
     evidence = {}
     request = checked_request(item["scope"], item["stamp"], evidence)
     args = prepare(
@@ -101,7 +102,14 @@ def _hero_names(payload, groups, merge):
     return multiple_heroes(targets), primes
 
 
-def execute(payload: dict, on_progress=None, *, merge_history=None, capture=None):
+def execute(
+    payload: dict,
+    on_progress=None,
+    *,
+    merge_history=None,
+    layout_names=None,
+    capture=None,
+):
     """每个范围独立复核，取消时保留已经交付的文件和未启动数量。"""
     if payload["action"] != "export":
         raise error("selection_export_only")
@@ -109,6 +117,7 @@ def execute(payload: dict, on_progress=None, *, merge_history=None, capture=None
     items = payload["items"]
     groups = group_positions(items)
     multiple = items.multiple_ids if isinstance(items, RestoredSelection) else {}
+    saved_names = items.layout_names if isinstance(items, RestoredSelection) else {}
     products = output_plan(payload, merge_history)
     prefix_lobby, primes = _hero_names(payload, groups, products.merge)
     if payload.get("filename") and len(groups) != 1:
@@ -135,6 +144,7 @@ def execute(payload: dict, on_progress=None, *, merge_history=None, capture=None
         group = groups[key]
         ids = (retry or {}).get("multiple_ids", multiple.get(key))
         options["layout_multiple_ids"] = frozenset(ids) if ids is not None else None
+        options["layout_names"] = (layout_names or {}).get(key, saved_names.get(key))
         name = _label(group.scope)
         row = {"target": name, "group": key}
         rows.append(row)

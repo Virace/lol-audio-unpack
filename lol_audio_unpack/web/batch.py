@@ -98,7 +98,8 @@ def _scope(payload):
         if payload.get("action") == "audit" or content not in ("VO", "SFX", "MUS"):
             raise error("batch_audio_type_invalid")
         kind = content
-    args.lobby = bool(
+    # 指定大厅类别即只取选人声音，lobby 开关用于其他筛选下附带选人声音。
+    args.lobby = args.category == "Lobby" or bool(
         payload.get("lobby") and any(not n.startswith("map-") for n in groups)
     )
     return args, groups, kind
@@ -128,7 +129,7 @@ def _music_banks(client, alias, skins):
 def _music_skins(options, hero, catalog):
     """仅对可能引用音乐的皮肤解析声明，再从音乐容器确认实际媒体。"""
     alias = hero["alias"]
-    key = (scope_stamp(options, hero=hero), options.locale, alias)
+    key = (scope_stamp(options, hero=hero), options.locale, alias, catalog.name_stamps)
     cached = cache.music_skins.get(key)
     if cached is not None:
         return cached
@@ -153,7 +154,11 @@ def _music_skins(options, hero, catalog):
     catalog.archives.check()
     if key[0] != scope_stamp(options, hero=hero):
         raise error("batch_source_changed")
-    result = [skins[n].describe() for n in sorted(found)]
+    result = (
+        catalog.localized_skins(hero, {n: skins[n] for n in sorted(found)})
+        if found
+        else []
+    )
     cache.music_skins.put(key, result)
     return result
 
@@ -264,11 +269,13 @@ class _Executor:
     retries: dict
     unique_only: bool
     capture: Callable | None
+    layout_names: dict = field(default_factory=dict)
     output: ExportLocation = field(default_factory=ExportLocation)
     decoders: Decoders | None = None
 
     def process(self, options, row, elapsed, progress, catalog, version):
         retry = self.retries.get(row["target"], {})
+        options.layout_names = self.layout_names.get(row["target"])
         try:
             if self.action == "audit":
                 return execute_target(options, row, elapsed, progress, catalog, version)
@@ -300,10 +307,18 @@ class _Executor:
 
 
 def execute(
-    payload, on_progress, capture=None, *, merge_history=None, allow_processes=False
+    payload,
+    on_progress,
+    capture=None,
+    *,
+    merge_history=None,
+    layout_names=None,
+    allow_processes=False,
 ):
     """同一客户端范围可保存原件、导出文件或只读检查事件。"""
     args, planned, executor = _plan(payload, capture, merge_history)
+    if layout_names:
+        executor.layout_names = layout_names
     result = {"status": "ok"}
     start = perf_counter()
 
