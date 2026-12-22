@@ -1,8 +1,8 @@
 <div align="center">
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="./frontend/public/orbit-dark.svg">
-  <img src="./frontend/public/orbit-light.svg" alt="Lol Audio Unpack 图标" width="144">
+  <source media="(prefers-color-scheme: dark)" srcset="./docs/images/orbit-dark.svg">
+  <img src="./docs/images/orbit-light.svg" alt="Lol Audio Unpack 图标" width="144">
 </picture>
 
 # Lol Audio Unpack
@@ -37,11 +37,11 @@
 
 ## 下载便携包
 
-推荐直接下载对应系统的**免安装便携包**（内置运行环境与音频解码库，无需安装 Python，实测启动与首次试听响应比直接运行 Python 源码更快）。
+推荐下载对应系统的**免安装便携包**。包里已有运行环境和音频解码库，无需安装 Python。
 
 **[下载已发布的 V4 预览版](https://github.com/Virace/lol-audio-unpack/releases)** · [Gitee 镜像](https://gitee.com/x-item/lol-audio-unpack/releases) · [V3.11.1 稳定版](https://github.com/Virace/lol-audio-unpack/releases/tag/v3.11.1)
 
-首次使用建议选 `full`。Gitee 稍后同步。macOS arm64 已通过构建和依赖检查，真实客户端的试听与导出仍待验证。
+首次使用建议选 **`full`**。工作台页面已随包附带，断网也能查找、试听和导出，无需另装 Node.js。Gitee 稍后同步。此前的 macOS arm64 预览包已通过构建和依赖检查，独立工作台版仍待在 Mac 上构建并用真实客户端试听、导出。
 
 > **用过 V3？建议在新目录重建媒体库。** V4 无法直接导入旧输出目录。新库建好后，留好在用的 WAV、自己改过的文件和游戏里已经找不到的声音，其余不再需要的 V3 输出可以删除。[旧文件怎么处理？](docs/audio-and-output.md#如何处理-v3-输出目录)
 
@@ -50,6 +50,10 @@
 | **Windows x64** | `lol-audio-unpack-<版本>-win-amd64-full.zip` | `lol-audio-unpack-<版本>-win-amd64-cli.zip` | `lau-web.exe` / `lau.exe` |
 | **Linux x86_64** | `lol-audio-unpack-<版本>-linux-x86_64-full.tar.gz` | `lol-audio-unpack-<版本>-linux-x86_64-cli.tar.gz` | `./lau-web` / `./lau` |
 | **macOS Apple Silicon** | `lol-audio-unpack-<版本>-macos-arm64-full.tar.gz` | `lol-audio-unpack-<版本>-macos-arm64-cli.tar.gz` | `./lau-web` / `./lau` |
+
+同一版 LAU（Server）可能有多份完整版。只更新工作台（Web）时，新文件名会在 Server 版本后加 `-web-<版本>`。按发行页标注的 Web 版本选对应平台的 `full` 即可。只用命令行的用户无需重新下载。
+
+本地试打的 Server `4.0.0-pre.2` 和 Web `1.0.0` 完整包在 Windows x64 上约 14.7 MiB，在 Linux x86_64 上约 14.6 MiB。Windows 下用国服 `16.24.8476386` 试听亚索语音，从启动服务到收到首段音频，完整包用时约 0.50 秒，源码运行约 0.79 秒。两者均取六轮中位数，不含页面渲染和声卡播放时间。
 
 将压缩包解压到任意有写权限的目录即可使用；配置与默认媒体库自动保存在程序目录旁的 `config/` 与 `output/` 下（若放在 Windows C 盘，首次使用时需手动选择存储位置）。可直接使用本地游戏客户端或已有媒体库。
 
@@ -70,13 +74,13 @@
 .\lau-web.exe 'D:\Games\League of Legends' --locale zh_CN
 ~~~
 
-打开终端提示的网址。工作台默认跟随浏览器，点右上角的地球图标可切换**简体中文**、**English** 或恢复自动选择。界面语言也决定新导出的自动目录名和文件名。游戏音频语言单独选择，已有文件保持原样。换语言再次导出可能多出一份文件。
+打开终端提示的网址。右上角地球菜单切换简体中文和 English，首次使用按浏览器偏好选择。顶部客户端入口切换配音。英雄、皮肤、技能等名称默认跟随界面，点左栏语言按钮可改为跟随配音。导出名称可单独选，在确认页查看路径。缺少资料时保留当前来源原名并说明，已有文件不变。详见[语言和游戏资料](docs/workbench.md#界面语言和游戏音频)。
 
 1. **选择来源**：首次打开选择游戏客户端目录（根目录、`Game` 子目录或 macOS 的 `League of Legends.app` 均可）、音频语言和存储位置；未安装游戏时也可直接点**“打开已有媒体库”**纯离线使用。
 2. **查找声音**：
-   - 左栏选英雄、经典模式或地图，支持**外号、拼音与模式名**（如搜 `奥巴马`、`爱射`、`aobama`、`极地大乱斗`）；
+   - 左栏选英雄、经典模式或地图。英文界面显示英雄正式名和称号，按 `Wukong`、`the Monkey King`、内部别名 `MonkeyKing` 或编号 `62` 都能找到孙悟空。中文界面还可以搜外号和拼音（如 `奥巴马`、`aobama`）。地图也能按模式名搜索（如 `极地大乱斗`）。
    - 两种界面都可以搜 `大招 语音`、`ultimate voice`、`初遇 亚索`、`VO:Laugh` 或装备名称。用 `id:1578307795` 跨对象查媒体编号（编号可能随游戏版本或音频语言变化）。
-   - 皮肤列表默认隐藏无独立音频的款式与炫彩，支持多皮肤勾选同屏对照；普通与经典同款自动合并。
+   - 试听和批量处理都能看图选皮肤。预览图上标出独立语音和音效，勾选多款即可同屏对照。默认隐藏无独立音频的款式与炫彩，普通与经典同款自动合并。[切换预览图或使用大图幻灯片](docs/workbench.md#皮肤选择)
 3. **试听、收藏与导出**：
    - 点击任意条目边解码边播放（`↑` / `↓` 切换上下条，`Space` 播放或暂停），长音乐可直接点击波形跳到未播放位置，点爱心即可收藏并将原件存入本地媒体库；
    - 勾选需要的声音，右侧一键导出 **WAV（支持 PCM 16/24/32 位、Float）或原始 WEM / 大厅 OGG**，单条导出支持用台词命名并实时预览保存路径；
@@ -164,7 +168,7 @@ V4 的第一个参数是客户端或媒体库目录，第二个是英雄。`--ch
 
 ## 进阶与开发文档
 
-克隆仓库运行、从源码构建打包以及 Python API 集成面向开发者与脚本用户，均整理在独立文档中：
+克隆主仓后执行 `uv sync --locked` 即可安装正式依赖。用 [`lau-dev` 调试后端或联调前端](docs/development.md#调试与自动刷新)。从源码运行 `lau-web` 前，先[安装工作台静态包](docs/development.md#安装工作台页面)。当前源码已用[工作台 v1.0.0](https://github.com/Virace/lol-audio-unpack-workbench/releases/tag/v1.0.0) 验证。运行 `lau` 和调用 Python API 无需工作台。
 
 | 我想了解什么 | 对应文档 |
 | --- | --- |
@@ -175,7 +179,7 @@ V4 的第一个参数是客户端或媒体库目录，第二个是英雄。`--ch
 | 完整 CLI 参数组合、同 ID 多来源选择、JSON 字段与退出码 | [CLI 参数与返回值](docs/api/cli_api.md) |
 | 保存原件、离线导出与游戏更新前后对比 | [媒体库、导出文件与版本](docs/audio-and-output.md) |
 | **在 Python 脚本中调用 API（`Request` / `run`）** | [Python API 文档](docs/api/python_api.md) |
-| **克隆仓库用 `uv` 运行、构建前端与本地打包便携包** | [克隆仓库与源码构建](docs/development.md) |
+| **用 `uv` 运行、安装或回退工作台、构建便携包** | [克隆仓库与源码构建](docs/development.md) |
 | 用“亚索大招”理解按需读取原理与内部模块分层 | [从“亚索大招”到一条语音](HOW_IT_WORKS.md) · [应用架构](docs/architecture.md) |
 | 复现性能基准与 Python 3.15 采样分析 | [复测 V4 性能](docs/performance.md) |
 

@@ -1,6 +1,6 @@
 # Python API Reference
 
-[Documentation Index](../README.md) · [Development Setup *(Chinese)*](../../development.md) · [CLI Reference](cli_api.md) · [Architecture *(Chinese)*](../../architecture.md) · [简体中文](../../api/python_api.md)
+[Documentation Index](../README.md) · [Development setup](../development.md) · [CLI Reference](cli_api.md) · [Architecture *(Chinese)*](../../architecture.md) · [简体中文](../../api/python_api.md)
 
 Distributable Python wheels (`lol-audio-unpack`) expose `Request` and `run` from [`lol_audio_unpack.app`](../../../lol_audio_unpack/app/__init__.py) — the exact same entry point used by the CLI. The reference below reflects the current V4 source; while cross-major API stability is being finalized, pin exact revisions of the main repository alongside `league-tools` and `pyvgmstream` when integrating.
 

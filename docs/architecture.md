@@ -33,6 +33,7 @@ Python 脚本 ─────────────┴─ Request → prepare 
 | 层次 | 主要入口 | 负责的判断 |
 | --- | --- | --- |
 | 命令行 | [`__main__.py`](../lol_audio_unpack/__main__.py) · [`cli_language.py`](../lol_audio_unpack/cli_language.py) · [`cli_parser.py`](../lol_audio_unpack/cli_parser.py) | 提示语言、参数解析、进度流、JSON、补选提示与退出码 |
+| 本机工作台 | [独立页面与 v1 契约](https://github.com/Virace/lol-audio-unpack-workbench) · [本机服务](../lol_audio_unpack/web/__main__.py) · [操作分发](../lol_audio_unpack/web/routes.py) | 页面负责搜索、选择与播放控制，LAU 核实来源、执行任务并保存结果 |
 | 说明与错误 | [`messages.py`](../lol_audio_unpack/messages.py) · [`i18n`](../lol_audio_unpack/i18n) | 以稳定错误码和允许公开的参数生成当前请求语言的说明，后台任务与不同页面分别确定语言 |
 | 应用层 | [`request.py`](../lol_audio_unpack/app/request.py) · [`run.py`](../lol_audio_unpack/app/run.py) · [`tasks.py`](../lol_audio_unpack/app/tasks.py) | 校验冲突、补全默认值、分发来源、合并目标、组织交付和失败处理 |
 | 资源查找 | [`query.py`](../lol_audio_unpack/lookup/query.py) · [`resources.py`](../lol_audio_unpack/lookup/resources.py) | 限定资源包，得到候选位置和延迟读取方法，核对来源身份 |
@@ -41,6 +42,16 @@ Python 脚本 ─────────────┴─ Request → prepare 
 | 播放与导出 | [`delivery.py`](../lol_audio_unpack/app/delivery.py) · [`layout.py`](../lol_audio_unpack/app/layout.py) · [`export.py`](../lol_audio_unpack/app/export.py) | 单条解码和播放、导出目录与文件名规则、批量写出和已有成品核对复用 |
 
 [Python 调用](api/python_api.md)直接从应用层进入。`prepare` 复制请求后补全默认选择，`run` 组织执行，`execute` 为单个目标管理打开的资源。下层查找逻辑无需解析命令行，也不负责决定输出到哪个目录。
+
+## 工作台如何取得声音
+
+工作台仓库维护页面和业务 API。LAU 的 `full` 包含一份[已校验的离线页面](development.md#安装工作台页面)。启动时，浏览器从同一回环地址读取页面，调用 `POST /api/describe` 核对接口版本、能力和资源修订，再通过 `POST /api/resources` 取得对应的检索词、分类和错误说明。词表由 LAU 提供，页面更新与服务发版可以分开。仅启动 API 可用 `lau-web --headless`，仍保留回环和同源校验。
+
+1. 用户选择来源、音频语言和皮肤。页面请求目录时保留范围与凭据，按 `[id, source]` 关联事件和声音。同号的不同来源要分别展示，不能只用编号还原选择。
+2. 试听时，本机适配器提交范围、目录凭据和所选位置，取得临时播放标识。浏览器通过 `GET /preview/{key}` 读取 WAV，用 HTTP Range 跳到指定位置。切换条目后释放旧标识。
+3. 导出沿用选择时的位置，重新校验原件和输出参数。无需先试听，循环区间、倍速和音量都不改变成品。任务提交后由本机服务持有，页面断线重连时先查任务和历史，避免重复写入。
+
+接入其他实现时，提供方声明支持的操作。只提供基础检索、播放和单条交付的实现，无需模拟本机配置目录、媒体库或批量任务。浏览器将文件交给下载管理器，仅表示下载已发起。目录写入看逐项结果，任务交付看最终状态。
 
 ## 搜索为什么可以停在事件名
 

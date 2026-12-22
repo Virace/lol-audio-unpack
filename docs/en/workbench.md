@@ -4,7 +4,7 @@
 
 ## Open the workbench
 
-Extract the **full** portable archive into a writable folder. Run `lau-web.exe` on Windows or `./lau-web` on Linux and macOS. For a source checkout, [build the frontend](../development.md#构建工作台前端) and run `uv run --locked lau-web` from the repository root.
+Extract the **full** portable archive into a writable folder. It includes the pages, search terms and decoders for offline use. Run `lau-web.exe` on Windows or `./lau-web` on Linux and macOS. For a source checkout, [install a matching workbench package](development.md#install-the-workbench) and run `uv run --locked lau-web` from the repository root.
 
 Open the URL printed in the terminal, normally `http://127.0.0.1:17632/`. Use `--port 0` to pick an available port. Keep the terminal open while you work. Press `Ctrl+C` there to stop the service. The workbench runs on this computer and can access local files. Keep the port local.
 
@@ -14,18 +14,28 @@ Open the URL printed in the terminal, normally `http://127.0.0.1:17632/`. Use `-
 
 **Used V3?** Choose a new folder and use **Batch → Archive** to rebuild from the game client. **Open existing library** cannot import V3 output. [Which files should I keep?](audio-and-output.md#v3-output)
 
+### If your browser asks for folder access
+
+In the local `full` build, LAU reads files directly. Choose a folder or enter its path. These additional prompts apply to the basic integration example in the [workbench repository](https://github.com/Virace/lol-audio-unpack-workbench).
+
+- **Read access**. Choose the game folder or drop one folder. If prompted, check the folder and allow read access. A drop may require another click to grant access. You can reselect after cancelling, declining or revoking access. Switching sources invalidates the previous request.
+- **Write access**. The game folder stays read-only. To save to a folder, choose a separate writable destination. If you choose **Download**, check your browser for the result.
+- **Connection**. The local workbench connects to the service you started. The basic example offers no connection to another local service. Choosing a game folder never starts one.
+
 ## Language and game audio
 
-Use the globe at the top right, including on the first screen and in export dialogs. Choose **English**, **简体中文** or **Auto (browser)**. Auto uses the first supported language in the browser's preferences, falling back to English. A manual choice is saved in the local workbench profile. If saving fails, the current tab still changes language.
-
-You can use the English interface with Chinese voices, or the Chinese interface with English voices. The installed game data supplies names such as champion names, skins and abilities. The game audio pack can differ from the text data available locally. For example, `lau-web --locale en_US` selects English game audio. [`LAU_CLI_LANG`](api/cli_api.md#message-language) controls the launcher's terminal messages.
-
-Changing the interface language keeps your search, filters, playback position, selection and typed file name. It also changes automatic names for **new** exports. Check the [path examples](audio-and-output.md#language-and-export-paths) before exporting again. Existing files stay in place, so another language may produce a second copy.
+- **Interface language** starts with the first supported browser preference, falling back to English. The globe offers English and 简体中文. Confirm to save the choice locally. Your search, filters, playback position, selection and typed file name stay in place.
+- **Game audio** comes from the installed pack selected in the client menu or with `lau-web --locale`. Changing the source stops playback and reloads the tracks. [Terminal messages](api/cli_api.md#message-language) use separate preferences.
+- **Game names** follow the interface by default. Use the roster shortcut or **Settings → Workbench** to follow game audio for champions, skins, abilities, items and maps. The shortcut hides when both choices match. Only data from the same client or saved library entry is used. A notice explains any missing translations. Original names or IDs remain visible until the preferred data becomes available.
+- **Default export names** in **Settings → Storage & export** can follow the interface or game audio independently. Override this for a single export or batch and review the [path example](audio-and-output.md#language-and-export-paths). Action labels follow the interface. Existing files stay in place, so another language may create a second copy.
 
 ## Find a sound
 
-1. In **Find sounds**, select **Game**. Choose a champion, Classic entry, map or item on the left. You can search by local name, internal name or ID. The roster also recognizes supported aliases and pinyin.
-2. Open the skin selector next to the champion name. Select several skins to compare them. By default, the list hides skins and chromas that share all their audio. Expand a skin's modes to check Standard and Classic separately.
+1. In **Find sounds**, select **Game**. Choose a champion, Classic entry, map or item on the left. Both Game and Library sort the English roster by official name, preserving the punctuation in `Kai'Sa` and the space in `Miss Fortune`. Search by name, title, internal alias or number, such as `Wukong`, `the Monkey King`, `MonkeyKing` or `62`. The Chinese interface also matches local names, titles, nicknames and pinyin. Switching languages keeps the query and updates the matches. The library saves available translations when it first stores a champion. Older entries keep their original names or aliases.
+2. Open the skin selector next to the champion name. The artwork comes from your game client. You can still select a skin by name or number when an image is missing.
+   - In **Find sounds** and **Batch**, click a preview or use the arrows on the large image to switch skins. Badges show which skins have unique voices or effects. Browsing keeps your selections.
+   - Click **Browse audio** or **Only this skin** to use the current skin. To compare several skins, check the boxes at the top right of their images and click **Apply**. Expand matching skins to select Standard and Classic separately. Turn off **Base & unique audio only** and **Collapse shared skins** to see skins and chromas with shared audio.
+   - In **Settings → Workbench**, change **Preview image** from **Loading portrait** to **Square icon**. Turn off **Show skin preview strip** and save to use larger slides. Each slide still has a checkbox.
 3. In the middle panel, try `ultimate voice`, `大招 语音`, `first encounter Yasuo`, `recall`, `BGM`, an original event name or `id:133696230`. Both languages work in either interface. Media IDs can change with a patch or audio pack. Use `R` for the champion's ability slot. Broader terms such as `大招` can also find an ultimate-ready line in the library.
 4. Use **Events** for the original names that describe when sounds play. **Media** also lists recordings with no linked event. Use **Scope** to include events without audio. With the base skin selected, **Lobby** includes pick and ban voice lines and champion select effects.
 
@@ -54,7 +64,7 @@ Choose **Archive** to keep originals in the library, **Export** for separate fil
 
 One main job runs at a time. You can keep listening or save one track to a separate folder. Cancelling keeps completed files. Reloading reconnects to the current job. Download its full JSON report before another job replaces it or the service stops.
 
-**Task history** keeps the latest 20 jobs, including failures and cancellations. Repeat an export using the recorded selection when the originals are available. Choose a destination again for a previous Save As export. A retry of failed files keeps their scope. Running jobs, retries and repeats keep the original naming language, even after you switch the interface. Older jobs use Chinese automatic names. To change the naming language, start a new export. Clearing history leaves the audio intact.
+**Task history** keeps the latest 20 jobs, including failures and cancellations. Repeat an export using the recorded selection when the originals are available. Choose a destination again for a previous Save As export. A retry of failed files keeps their scope. Running jobs, retries and repeats keep the original naming language, even after you switch the interface. Jobs missing these settings use Chinese action labels and original game names. To change the naming language, start a new export. Clearing history leaves the audio intact.
 
 ## Appearance, storage and troubleshooting
 
@@ -62,4 +72,6 @@ Under **Settings → Workbench**, choose **Hextech** or **Clean**. Clean support
 
 Back up both the configuration folder and the library. Portable builds normally use `config/` and `output/` next to the executable. Set `LAU_CONFIG_DIR` before startup to choose another local configuration folder outside the library. Windows prompts for a storage folder if the application is on drive C. Changing storage in **Settings → Storage & export** moves the workbench library and leaves previous exports in place. An interrupted move can resume.
 
-If the page disconnects, check the terminal, reconnect and verify the last job before submitting again. For a reported error, use its request ID to find the matching entry in the diagnostic log. Change the log level in **Settings → Workbench** if you need more detail. Technical identifiers in the log stay in English.
+The top bar shows **Server** for the local program and **Web** for its bundled pages. Include both versions and the request ID when reporting a problem. If the versions are incompatible, extract a matching `full` archive or [roll back the workbench](development.md#install-the-workbench) in your source checkout. Keep your configuration and library.
+
+If the page disconnects, check the terminal, reconnect and verify the last job before submitting again. Use the request ID to find the matching entry in the diagnostic log. Change the log level in **Settings → Workbench** if you need more detail. Technical identifiers in the log stay in English.

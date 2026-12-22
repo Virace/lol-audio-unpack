@@ -1,6 +1,6 @@
 # 克隆仓库运行、开发环境与构建
 
-[文档目录](README.md) · [命令行入门](cli-package.md) · [工作台使用](workbench.md) · [性能复测](performance.md)
+[文档目录](README.md) · [命令行入门](cli-package.md) · [工作台使用](workbench.md) · [性能复测](performance.md) · [English](en/development.md)
 
 本文面向克隆仓库通过 `uv` 运行、修改代码或打包分发的开发者。普通用户直接下载免安装便携包即可，见 [README](../README.md#下载便携包)。
 
@@ -8,93 +8,140 @@
 
 V4 要求 **Python 3.15+**（默认标准 CPython），使用 [uv](https://docs.astral.sh/uv/getting-started/installation/) 管理环境与启动入口。
 
-当前 [`pyproject.toml`](../pyproject.toml) 和 `uv.lock` 引用同级源码。请分别检出 [league-tools v3.0.0](https://github.com/Virace/league-tools/tree/v3.0.0) 和 [pyvgmstream v0.3.0](https://github.com/Virace/pyvgmstream/tree/v0.3.0)。[发布构建](../.github/workflows/release-build.yml)固定这两个标签对应的提交。按下列结构准备目录。
-
-~~~text
-工作目录/
-├── lol-audio-unpack/       主仓，在这里执行下文命令
-├── league-tools/           解析 WAD、BIN、BNK 和 WPK，追踪事件引用
-└── pyvgmstream/            解码音频，克隆时带 --recurse-submodules 备齐 vendor/vgmstream
-~~~
+只需克隆 LAU。进入主仓根目录，按 [uv.lock](../uv.lock) 从 PyPI 安装 [league-tools 3.0.0](https://pypi.org/project/league-tools/3.0.0/) 和 [pyvgmstream 0.3.0](https://pypi.org/project/pyvgmstream/0.3.0/)。Windows x64、Linux x86_64 和 macOS arm64 的标准 CPython 3.15 可使用预编译包。
 
 ## 安装 Python 依赖并启动 CLI
 
-从同级源码构建两个原生扩展需要 Rust 稳定版（含 Cargo）、C/C++ 工具链和 CMake 3.20+。`league-tools` 3.0 使用 Rust 解析游戏资源，uv 会按库的构建配置安装 Maturin。`pyvgmstream` 从 `vendor/xiph` 中的源码包静态编译 Ogg 和 Vorbis，无需系统解码库。Linux 准备 build-essential 和 binutils，macOS 准备 Xcode Command Line Tools。在这两个平台可直接运行下面的 `uv` 命令。Windows x64 在启用了 MSVC、Windows SDK、CMake 和 Ninja 的 Visual Studio x64 开发者 PowerShell 中进入主仓根目录执行以下命令。
+从旧环境切换时先停止运行中的 LAU，避免原生扩展被占用。
 
 ~~~powershell
-$env:CMAKE_GENERATOR = 'Ninja'
 uv sync --locked
 uv run --locked lau --help
 ~~~
 
-开发环境会通过 [tools/commands](../tools/commands/pyproject.toml) 自动注册两个启动命令：
+[开发依赖](../tools/commands/pyproject.toml)注册三个命令。`lau` 和 `lau-web` 分别等价于 `python -m lol_audio_unpack` 和 `python -m lol_audio_unpack.web`。`lau-dev` 专供源码调试。
 
-- `uv run --locked lau ...`：启动命令行（等价于 `python -m lol_audio_unpack`）
-- `uv run --locked lau-web`：启动本机声音工作台（需先完成下方前端构建，等价于 `python -m lol_audio_unpack.web`）
+## 调试与自动刷新
 
-`uv.lock` 只记录本地路径，不会锁定两个同级库里未提交的源码改动。修改 `league-tools` 或 `pyvgmstream` 后，对相应包重新执行：
+在 LAU 根目录按需选一行。打开终端打印的本机地址，按 Ctrl+C 停止。`--port 0` 会自动选择空闲端口，重载后沿用该端口。
 
 ~~~powershell
-uv sync --locked --reinstall-package league-tools
-uv sync --locked --reinstall-package pyvgmstream
+# 用已安装的工作台调试后端
+uv run --locked lau-dev
+
+# 只调试接口和试听流，无需安装页面
+uv run --locked lau-dev --headless --port 0
+
+# 同时修改前端和后端，换成你自己的工作台项目根目录
+uv run --locked lau-dev --workbench "D:\Projects\lol-audio-unpack-workbench" --port 0
 ~~~
 
-> [!NOTE]
-> 单用 `--refresh-package` 可能保留已安装的同号旧代码，请使用 `--reinstall-package`。
+使用 `--workbench` 前，在可信的工作台源码目录用 Node.js 24 运行一次 `pnpm install --frozen-lockfile`。该选项会执行这个项目的 Vite 配置，直接在内存中构建和校验页面，无需预装静态包。前端改动会触发重建，失败时保留上一份可用页面。它不会改写工作台的 `dist/`、`release/` 或 LAU 已安装的页面。
 
-## 构建工作台前端
+修改 LAU 里的 Python 或 JSON 资源会重启服务。有任务、迁移或原件保存正在进行时会等它们结束。浏览器整页刷新，临时选择和播放进度可能丢失。开发配置默认在 `config/dev/`，初始存储位置为 `output/dev/`。若已设置 `LAU_CONFIG_DIR`，沿用该目录及其存储设置。
 
-**只使用命令行或 Python API 时，无需安装 Node.js 或构建前端。**
+要临时联调某个原生库，可在命令名前加 `--with` 并显式传入本地项目或 wheel 路径，例如 `uv run --locked --with "D:\Projects\league-tools" lau-dev`。从源码构建需要该库的编译环境。去掉该参数即可继续用锁定版本。
 
-工作台前端位于 [frontend](../frontend)（入口 [index.html](../frontend/index.html)，源码 [src](../frontend/src)），已验证 **Node.js 24** 和 **npm 11**。首次克隆后构建并启动工作台：
+## 安装工作台页面
+
+**使用已构建的工作台运行和打包 LAU 都无需 Node.js。** `full` 便携包已经带有可离线使用的工作台。从源码运行带页面的 `lau-web` 或直接运行 `lau-dev` 时，先安装一次页面。CLI、Python API、无头模式及指定了 `--workbench` 的开发命令可以跳过这一步。
+
+从[工作台发行页](https://github.com/Virace/lol-audio-unpack-workbench/releases)取同一版本的 `-manifest.json` 与 `-static.zip`，保存在同一目录，保留原文件名。本地联调时，可按[工作台仓库的交付说明](https://github.com/Virace/lol-audio-unpack-workbench/blob/main/RELEASING.md)取得这两个文件。请确认来源，清单里的摘要用于校验内容。
+
+先等任务和目录迁移结束，停止 `lau-web`。在 LAU 主仓根目录运行以下命令，把示例路径和版本改成实际值。
 
 ~~~powershell
-npm --prefix frontend ci
-npm --prefix frontend run build
+$web = 'D:\Builds\release\lol-audio-unpack-workbench-1.0.0-manifest.json'
+uv run --locked python -B tools/workbench.py install $web
+uv run --locked python -B tools/workbench.py verify
 uv run --locked lau-web
 ~~~
 
-`build` 会先检查 TypeScript 类型，再输出到 `lol_audio_unpack/web/dist`。开发时可另开终端执行监听构建，保存后刷新页面：
+[安装工具](../tools/workbench.py)先在独立目录校验版本、文件清单、大小和摘要，再切换到 `lol_audio_unpack/web/dist`。重启服务并刷新页面，在顶栏核对 Server 和 Web 版本。许可、清单和上一版备份保存在 `.cache/workbench/`，不会通过页面服务公开。
+
+要恢复上一份已验证的页面，停止服务，执行 `uv run --locked python -B tools/workbench.py rollback` 后重启。第一次接管没有清单的旧页面时，按安装工具输出的路径保留备份。若接口也变了，请恢复整套配对的程序和页面。无需清空配置、收藏、历史或媒体库。
+
+### 仅运行本机接口
+
+执行 `uv run --locked lau-web --headless --port 0` 后，服务会提供 API 和试听流，直接打开首页会返回 404。在另一个 PowerShell 终端用下面的只读请求核对版本与能力。把端口改成启动时打印的值，`$origin` 末尾不要加斜杠。
 
 ~~~powershell
-npm --prefix frontend run watch
+$origin = 'http://127.0.0.1:17632'
+$headers = @{ Origin = $origin; 'X-Workbench' = '1'; 'X-LAU-Language' = 'zh' }
+$hello = Invoke-RestMethod "$origin/api/describe" -Method Post -Headers $headers -ContentType 'application/json' -Body '{}'
+$hello | ConvertTo-Json -Depth 6
 ~~~
 
-前后端共用以下 UTF-8 JSON 资源。
+服务只监听 `127.0.0.1`，仍校验 Host 与 Origin，无法直接从外部网站调用。接口版本和资源格式见 [protocol.py](../lol_audio_unpack/web/protocol.py)，各操作的输入输出见下方契约包。
+
+工作台源码和接口契约由[独立工作台仓库](https://github.com/Virace/lol-audio-unpack-workbench)维护。当前对接[工作台 v1.0.0 的 API 1.0](https://github.com/Virace/lol-audio-unpack-workbench/tree/v1.0.0/contract/v1)，资源格式为 1。升级时先核对目标版本的 `contract/v1/compatibility.json`，再看 `describe` 返回的能力。`gameNames` 支持分别选择游戏名称的显示语言和导出语言，`skinArt` 支持在选肤时查看原画。
+
+### 检索词与错误说明
+
+工作台按启动时的资源修订号从本机 LAU 读取以下 UTF-8 JSON 数据。
 
 - 英雄外号与拼音：[hero_keywords.json](../lol_audio_unpack/web/hero_keywords.json)
 - 常用动作、装备别名与地图活动词：[search_terms.json](../lol_audio_unpack/web/search_terms.json)
 - 技能词和分类名称见 [skill_terms.json](../lol_audio_unpack/lookup/skill_terms.json) 与 [labels.json](../lol_audio_unpack/lookup/labels.json)。自动命名也使用分类名称。
 - 错误码、参数模板和提示见 [i18n](../lol_audio_unpack/i18n)。[workbench](../lol_audio_unpack/i18n/workbench) 子目录只由工作台使用。两种语言的占位符保持一致。
 
-修改这些资源后，重新运行 `npm --prefix frontend run build`，重启工作台服务并刷新页面。可在 PowerShell 设置 `$env:LAU_CLI_LANG = 'en'`、`'zh'` 或 `'auto'` 核对两个命令的帮助、参数报错和实际查询。网页用右上角的语言菜单单独切换。
+修改词表后重启 LAU 并刷新页面，无需重新构建前端。用 `uv run --locked python -B -m lol_audio_unpack.web.resources --output workbench-resources.json` 可单独导出同版资源供其他实现接入。指定一个新文件名，避免覆盖已有资源。导出的数据不含游戏文件或个人设置。
+
+可在 PowerShell 设置 `$env:LAU_CLI_LANG = 'en'`、`'zh'` 或 `'auto'` 核对两个命令的帮助、参数报错和实际查询。网页用右上角的语言菜单单独切换。
 
 ## 质量检查
 
-在主仓根目录执行 [tools/quality.py](../tools/quality.py)：
+主仓使用 [tools/quality.py](../tools/quality.py) 和 PATH 中的 Ruff。
 
 | 修改范围 | 检查命令 |
 | --- | --- |
 | 仅 Python | `uv run --locked python -B tools/quality.py --python-only` |
-| 仅前端或词表 | `npm --prefix frontend run check` 和 `npm --prefix frontend run build` |
-| 跨端或发布前 | `uv run --locked python -B tools/quality.py`，另运行 `npm --prefix frontend run build` |
+| 跨端、词表或发布前 | 安装对应静态包后在主仓运行 `uv run --locked python -B tools/quality.py`，检查 Python 和已装页面，再从真实入口复核相关操作 |
+| 文档网站 | 在 `docs/` 运行 `npm ci`、`npm run build` 和 `npm run preview`，详见[网站维护](doc-site.md) |
 
 更多代码约束、验证要求和性能基准方法见 [PROJECT_STANDARD.md](../PROJECT_STANDARD.md) 与 [性能复测](performance.md)。
 
 ## 构建免安装便携包
 
-项目通过 [`cx_Freeze`](../tools/package_app.py) 构建命令行版（`cli`）和完整版（`full`）免安装便携包，保留多进程批量解码池并随包附带项目及依赖许可证。完整版构建需要 Node.js / npm，脚本会在独立临时目录中安装依赖并构建前端。Linux 打包时用 `readelf`，macOS 在[发布构建](../.github/workflows/release-build.yml)中用 `otool`，检查解码扩展是否意外链接了外部 Vorbis 或 Ogg。
-
-在主仓根目录执行：
+在主仓根目录用 [cx_Freeze 打包脚本](../tools/package_app.py)生成当前平台的便携包。下例沿用安装时的 `$web`，也可传入下节的固定记录。脚本直接校验指定静态包，不使用开发环境中已安装的页面。备齐 Python 依赖和本地输入后可断网打包。
 
 ~~~powershell
-uv sync --locked --group package
-uv run --no-sync python -B tools/package_app.py
+uv sync --locked --group package --no-build-package league-tools --no-build-package pyvgmstream
+uv run --no-sync python -B tools/package_app.py --workbench $web
 ~~~
 
-- 默认同时生成 `cli` 与 `full` 两个便携包（Windows 为 `.zip`，Linux / macOS 为 `.tar.gz`），输出至 `dist/`。
-- 只构建单个变体可加 `--variant cli` 或 `--variant full`。按发版标签命名时加 `--release-tag v4.0.0-pre.2`。便携包使用 `4.0.0-pre.2`，Python 包和锁文件中的规范版本号为 `4.0.0rc2`。
-- 推送版本标签时，GitHub Actions 会通过 [release-build.yml](../.github/workflows/release-build.yml) 自动构建 `win-amd64`、`linux-x86_64` 和 `macos-arm64` 共 6 个便携包。
+- 默认同时生成 `cli` 与 `full` 两个便携包（Windows 为 `.zip`，Linux / macOS 为 `.tar.gz`），输出至 `dist/`。已有同名文件时用 `--output` 指定新目录，`--work-dir` 可另设构建暂存目录。
+- 只构建命令行用 `uv run --no-sync python -B tools/package_app.py --variant cli`，无需工作台包。只构建完整版则在上例加 `--variant full`。两个包都带项目和依赖许可，完整版另含页面及其依赖许可。
+- 按发版标签命名时加 `--release-tag v4.0.0-pre.2`。便携包使用 Server 版本 `4.0.0-pre.2`，Python 包和锁文件中的规范版本号为 `4.0.0rc2`。
+- Linux 打包时用 `readelf`，macOS 的[发布构建](../.github/workflows/release-build.yml)用 `otool`，检查解码扩展是否意外链接了外部 Vorbis 或 Ogg。
+
+### 固定多平台构建输入
+
+LAU 发版时选一次工作台版本。`win-amd64`、`linux-x86_64`、`macos-arm64` 共用同一份固定记录和静态包，常规发版共六个便携包。各平台从同一份 `uv.lock` 安装对应的原生 wheel，完整版的 `BUILD.json` 记录版本、文件名和锁定的摘要。下例只生成本地构建输入。
+
+~~~powershell
+$lock = '.temp/workbench/workbench-lock.json'
+uv run --locked python -B tools/workbench.py pin --manifest $web --output $lock
+uv run --locked python -B tools/workbench.py verify $lock
+~~~
+
+用 `--latest` 代替 `--manifest $web` 可选最新兼容正式版，指定版本则用 `--version 1.0.0`。正式 Server 只选正式 Web。预览 Server 若要选预览 Web，本地加 `--allow-prerelease`，手动工作流选 `allow_prerelease`，标签构建则读取仓库变量 `LAU_ALLOW_PRERELEASE_WEB=true`。
+
+保留固定记录及其同目录附件。重跑或补平台时，在相同的 Server 提交上将 `$lock` 传给 `--workbench`。要用原记录补取同一份公开附件，可运行 `uv run --locked python -B tools/workbench.py pin --locked $lock --output $lock`，预览前端仍需加 `--allow-prerelease`。本地制包时需自行保留静态包。升级时另选新的记录路径。
+
+### 仅更新完整版
+
+工作台发布不会触发 LAU 发版，也不会改动已下载的页面。只替换前端时，在原 Server 版本的源码上提供同一平台的旧完整版和新工作台清单。脚本核对旧包内的 `BUILD.json` 和文件内容，复用原程序及依赖。缺少构建记录的早期便携包不能用于这一步。把示例路径换为实际文件。
+
+~~~powershell
+$previous = 'D:\Builds\previous\lol-audio-unpack-4.0.0-pre.2-win-amd64-full.zip'
+$next = 'D:\Builds\release\lol-audio-unpack-workbench-1.0.1-manifest.json'
+uv run --no-project --offline --python 3.15 python -B tools/package_app.py --variant full --workbench $next --web-only $previous
+~~~
+
+例如 `lol-audio-unpack-4.0.0-pre.2-web-1.0.1-win-amd64-full.zip` 中，Server 仍为 `4.0.0-pre.2`，Web 为 `1.0.1`。组合号只用于区分完整版，标签和 Python 版本沿用 Server。
+
+手动运行 `release-build` 时选择原 Server 标签，指定已公开的 `web_version`（不带 `v`）。原发行页须保留六个便携包和 `-workbench.json` 固定记录。默认只构建，明确开启 `publish` 后才追加三平台各一个 `full` 和新记录，保留旧附件和原 `cli`。
 
 ## 作为第三方 Python 库分发
 

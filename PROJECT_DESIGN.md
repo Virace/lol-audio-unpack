@@ -4,7 +4,7 @@
 
 ## 入口与模块
 
-[Python 包](pyproject.toml)通过 [`lol_audio_unpack.app`](lol_audio_unpack/app/__init__.py) 提供 `Request` 和 `run`。wheel 和源码分发包排除顶层 `__main__.py`、`cli_*.py`、`web/` 和工作台专用文案。仓库开发环境通过 [tools/commands](tools/commands/pyproject.toml) 注册 `lau` 和 `lau-web`，两个命令直接调用工作副本里的模块。[便携包](docs/development.md#构建免安装便携包)由 cx_Freeze 打包，命令行版提供 `lau`，完整版还提供 `lau-web`。
+[Python 包](pyproject.toml)通过 [`lol_audio_unpack.app`](lol_audio_unpack/app/__init__.py) 提供 `Request` 和 `run`。wheel 和源码分发包排除顶层 `__main__.py`、`cli_*.py`、`web/` 和工作台专用文案。仓库开发环境通过 [tools/commands](tools/commands/pyproject.toml) 注册 `lau`、`lau-web` 和仅供开发的 `lau-dev`，直接调用工作副本里的模块。[便携包](docs/development.md#构建免安装便携包)由 cx_Freeze 打包，命令行版提供 `lau`，完整版还提供 `lau-web`。
 
 - [命令行](lol_audio_unpack/__main__.py)将参数转换为请求，向标准输出写最终 JSON，按需向标准错误写进度，并设置退出码。
 - [本机工作台](lol_audio_unpack/web/__main__.py)在回环地址提供构建结果和同源操作。[路由](lol_audio_unpack/web/routes.py)按设置、任务、媒体库、试听和查询安排访问与互斥。`sources.py` 识别游戏客户端、版本和音频语言，`setup.py` 管理首次确认、恢复和换目录进度，`browse.py` 按视图返回媒体目录和事件关系，默认事件视图用一次查询取得两者，关系解析失败时仍可按媒体浏览。`items.py` 用客户端装备资料匹配有播放位置的事件，将连写编号线索单列。`sharing.py` 核对皮肤和经典英雄的共享声明。[查询范围](lol_audio_unpack/web/media_scope.py)核对来源和请求身份，[按需读取](lol_audio_unpack/web/media_reads.py)服务于试听、参数和选中位置。
@@ -16,32 +16,36 @@
 
 [命令语言](lol_audio_unpack/cli_language.py)在构造 [argparse 解析器](lol_audio_unpack/cli_parser.py)前确定。`lau` 用同一个有效值设置 `Request.language` 和 `naming_language`。API 允许分别设置，缺省均为 `zh`。音频包 `locale` 和实际读取的资料包 `metadata_locale` 按本地来源判断。
 
-[网页语言](frontend/src/shared/i18n.ts)来自首屏偏好 `ui_language` 和浏览器有序语言列表。每个 React 挂载点独立订阅，偏好单独排队保存。页面向本机服务发送 `X-LAU-Language`。[消息模块](lol_audio_unpack/messages.py)在当前同步请求内绑定语言，后台任务显式带入。[任务报告](lol_audio_unpack/web/task_report.py)按查看请求重绘错误，保留归档路径和原始明细。异常在失败点标记错误码和可公开参数，未知异常只返回安全说明。日志只记可关联的技术信息。
+工作台 API 1.0 以可选能力 `gameNames` 提供同一客户端内核实的中英文资料。保留英雄数字编号 `number`、内部别名 `id`、原始 `name/title` 和可选的 `name_en/title_en`。[本地资料](lol_audio_unpack/lookup/name_tables.py)按编号、别名、内容标识和皮肤父级核对，技能还核对键位及图标声明。默认英文包与配音地区码分别记录，缺失或冲突只省略无法核实的译名。额外资料变化使相关展示缓存失效，保持音频身份不变。[入库快照](lol_audio_unpack/app/catalog_labels.py)保存当时可用的资料，离线不找游戏，不迁移旧库。
 
-[单条和批量预览](frontend/src/delivery/preview.ts)与交付共用 [Python 路径规划](lol_audio_unpack/app/layout.py)。切换语言后丢弃旧预览，保留草稿。提交时保存有效命名语言，后台不再读取页面偏好。新记录保留当时需要区分多个来源的媒体 ID，避免只入库一个位置或后来补齐位置改变后缀。空集合表示没有重号，旧记录缺少依据时按当下可见来源判断。未记录命名语言时沿用中文规则。
+本机服务从 `X-LAU-Language` 读取请求语言。[消息模块](lol_audio_unpack/messages.py)在当前同步请求内绑定语言，后台任务显式带入。[任务报告](lol_audio_unpack/web/task_report.py)按查看请求重绘错误，保留归档路径和原始明细。异常在失败点标记错误码和可公开参数，未知异常只返回安全说明。日志只记可关联的技术信息。
+
+单条和批量预览与交付共用 [Python 路径规划](lol_audio_unpack/app/layout.py)。[游戏名称](lol_audio_unpack/app/export_names.py)由 `name_language` 单独决定。可取 `zh`、`en`、`audio`（来源原名，兼容旧调用）。`naming_language` 决定通用标签。提交时保存选择并记录实际使用的名称，后台不再读取页面偏好。新记录保留当时需要区分多个来源的媒体 ID，避免只入库一个位置或后来补齐位置改变后缀。空集合表示没有重号，旧记录缺少依据时按当下可见来源判断。未记录命名语言时沿用中文规则。
 
 ### 本机目录
 
 [路径规则](lol_audio_unpack/app/paths.py)由 CLI、API 和工作台共用。游戏入口只在给定目录、已知子目录的上一级或应用包内核实布局。工作台另要求完整本机路径。`setup.py` 从 `v4-output.json` 读取当前的 `client`、`locale` 和切换前保存的 `previous_clients`。打开选择列表时合并安装记录和已确认目录，重新读取版本与语言。检查路径和取消不写配置。
 
-[桌面操作](lol_audio_unpack/web/picker.py)由服务所在系统决定。Windows 在请求线程用 [IFileOpenDialog](lol_audio_unpack/web/windows_dialog.py)，macOS 通过系统 osascript 调用“选择文件夹”。同一服务一次只打开一个选择器，取消返回空路径。Linux 仅手填。前端从初始化响应读取桌面能力与路径分隔符，[存储预览](lol_audio_unpack/web/setup.py)由服务只读计算，保存时复核目标和迁移条件。
+[桌面操作](lol_audio_unpack/web/picker.py)由服务所在系统决定。Windows 在请求线程用 [IFileOpenDialog](lol_audio_unpack/web/windows_dialog.py)，macOS 通过系统 osascript 调用“选择文件夹”。同一服务一次只打开一个选择器，取消返回空路径。Linux 仅手填。前端分别核对选择、打开目录两项能力和初始化响应中的桌面状态与路径分隔符，[存储预览](lol_audio_unpack/web/setup.py)由服务只读计算，保存时复核目标和迁移条件。
 
 ### 文档网站
 
 [VitePress 站点](docs/doc-site.md)独立构建到 `.temp/.docs-site/dist/`。V4 直接读取仓库 README、指南和工作台截图，V3 使用归档正文。构建时按版本生成导航、搜索索引、下载入口和发行记录，浏览器访问文档不需要启动本机工作台。站点不随便携包或 Python 库分发。
 
-### 工作台前端
+### 工作台接入
 
-[前端工程](frontend)独立管理 npm 依赖。[Vite](frontend/vite.config.js) 从 [index.html](frontend/index.html) 加载 [src](frontend/src) 中的代码和样式，将构建结果和 [public](frontend/public) 中的 SVG 直接写到 `lol_audio_unpack/web/dist`。本机服务启动时只登记该目录顶层的 HTML、JS、CSS 和 SVG。CLI 不导入工作台模块。
+从[工作台仓库](https://github.com/Virace/lol-audio-unpack-workbench)接收同版清单与静态包。[接收器](tools/workbench.py)校验清单、ZIP 路径、文件内容、协议和入口后切换 `lol_audio_unpack/web/dist`，保留上一份验证过的安装。普通模式启动只登记该目录顶层的 HTML、JS、CSS 和 SVG。无头模式只开放原有回环同源操作及试听流。CLI 不导入工作台。
 
-[入口](frontend/src/app.ts)连接应用状态、来源和任务。[页面状态](frontend/src/shared/navigation.ts)分别记录当前页和最近的检索来源。自动保存依据当前页，播放队列和右栏导出依据检索来源，进入批量页不会改变队列归属。
+[开发入口](tools/dev.py)复用同一服务，默认使用已安装页面。显式给出工作台源码时，由该项目的 Vite 在内存中构建，检查兼容范围、文件表和首页后切换页面。只有开发模式提供自动刷新脚本和修订标识。Python 或资源变化时等待请求及写入结束，用新进程重启并沿用原端口。
 
-- [主界面](frontend/src/shell/Shell.tsx)与 [设置](frontend/src/settings/SettingsDialog.tsx)共用偏好。清爽与海克斯共用三栏、组件、交互及[主题样式](frontend/src/styles/studio.css)。[外观](frontend/src/shell/Studio.tsx)按当前预览或已保存值切换清爽浅色、清爽深色和海克斯。清爽跟随系统时只改变明暗。[取色](frontend/src/shell/palette.ts)对当前头像或封面取样一次，浅色按相对亮度调整强调色。清爽深色取色成功时固定炭灰底，按取样色相统一 OKLCH 明度和彩度，未选中且未操作的播放图标用灰色。关闭取色或没有可用色相时保留默认蓝色。React 和 TypeScript 管理动态视图与事件，React Aria 与 Motion 支持交互及动效。滚动、焦点、尺寸、音频设备和波形在浏览器接口处处理。[行高切换](frontend/src/find/row-density.ts)分别处理行的位置和内容高度，顶部位置固定的首行也随列表一起过渡。系统要求减少动态效果时直接切换。
-- [本机请求](frontend/src/shared/http.ts)统一维护连接状态。断连只在工作台顶部提示一次并提供重新连接入口。恢复连接后可重新读取当前目录、可见头像和参数，提交结果不明时先核实任务状态，不自动重发提交。服务返回的业务错误和诊断编号仍在相关操作处显示。
-- [检索](frontend/src/find/find.ts)协调来源、筛选、虚拟目录和当前试听。[媒体库](frontend/src/library/favorites.ts)管理离线目录、收藏和跨页勾选，切入收藏时清除对象模式限制。[播放器](frontend/src/player/player.tsx)管理串流、播放状态和切条释放。点击“定位当前声音”会滚至对应行并短暂高亮，无论是否在播放。虚拟列表等待该行挂载后再高亮，普通滚动或切歌不重复触发。页面保留选择范围、来源文件身份、媒体 ID 与具体位置。[Results.tsx](frontend/src/find/Results.tsx) 按语义分组和事件建立虚拟列表索引，目录定位不要求渲染所有前置行。[分组标题](frontend/src/find/GroupHeading.tsx)显示事件名，复制原名和整组勾选各自独立。勾选与计数始终基于完整筛选结果。[参数探测](frontend/src/find/parameters.ts) 按可见行和当前选择合并请求，同一目录下重复出现的位置复用流信息。探测不生成 PCM。游戏目录的常规探测与试听优先复用内存结果，缺项从当前游戏文件按位置取。不为普通试听扫描库或写入索引。
-- [批量页](frontend/src/batch/BatchPanel.tsx)按对象组织任务，与检索共用[皮肤选择](frontend/src/skins/skins.tsx)。[任务控制器](frontend/src/tasks/task-controller.ts)负责受理、轮询和操作权限。[导出](frontend/src/delivery/ExportDialog.tsx)共用格式与采样选项。[声音类型](frontend/src/shared/track-types.ts)保留查询范围、媒体位置和大厅音频类别。
-- [图标](frontend/src/shared/Icon.tsx)集中定义操作和状态的 SVG 路径。[原生控件](frontend/src/shared/controls.ts)在页面初始化时复用相同路径生成本地 SVG 蒙版，随文档释放。下拉、折叠、勾选和清空保留浏览器的焦点与键盘操作。操作图标随前端一起构建，无需图标字体或额外资源请求。顶栏和页签使用[星轨唱片](frontend/public)的本地 SVG，按外观切换，顶栏在高像素密度下使用大图。
+[只读握手](lol_audio_unpack/web/resources.py)可在迁移时响应。describe 表明 API 版本、Server、能力和资料修订，resources 只接受同一修订。离线导出和请求从同一份进程缓存读取，版本标记随资料字节改变。默认页面遵守原有请求头与静态来源限制。未提供已声明的方法、资源损坏或版本不合时显示原因，禁止开始业务写入。
+
+[打包器](tools/package_app.py)只用明确选定的工作台清单或构建记录。发布准备按协议版本、资源格式和渠道选择一次，记录 Server 提交、有效源码与锁文件摘要、Web 来源及摘要。平台任务复用同一份输入，按 `uv.lock` 核对两个原生库的平台 wheel，完整版记录文件名与锁定摘要。仅更新 full 时[核对并复用旧冻结程序](tools/release_packages.py)，替换页面、工作台许可和 BUILD.json，保留 CLI 与原附件。文档站使用主仓独立的品牌图标。
+
+页面状态、交互与组件见[工作台界面实现](https://github.com/Virace/lol-audio-unpack-workbench/blob/main/PROJECT_DESIGN.md)。游戏目录的常规探测与试听优先复用内存结果，缺项从当前游戏文件按位置取。不为普通试听扫描库或写入索引。批量探测先校验每行的媒体 ID 和来源，再合并重复位置读取，按原顺序返回各行结果。开启自动保存时只登记已核实的位置。
+
 - [封面](lol_audio_unpack/web/artwork.py) 从默认资料包按单款皮肤或地图唯一的默认模式读取原画或组队背景。地图图标按同一模式取默认与选中两态。服务端按资料包文件身份缓存一份地图图标集和至多 8 张封面，每张图片不超过 4 MiB。素材缺失时保留地图编号、隐藏封面。
+- 工作台 API 1.0 的 `skinArt` 能力在 `cover` 上增加可选的 `skin_art`。用名单中的英雄内部别名和单个皮肤序号，按当前客户端声明取居中原画、加载图或方形图。离线、身份不符或缺图时返回 204。炫彩取自身 PNG。经典炫彩的图片条目缺失时，只有英雄和炫彩的关联 ID、内容 ID 均吻合才读取同客户端普通模式的同款炫彩。跨包同路径需逐字节相同，仍限制每张 4 MiB。最近 8 位英雄按默认资料包身份缓存位置，未压缩图片按区间读取，压缩图片交回格式库。仅在请求期间持有文件。预览栏开关和预览图类型通过 `profile` 保存，不参与声音查询或导出。
 
 ### 入口调用
 
@@ -74,11 +78,11 @@ result = run(request)
 
 上图表示可依赖的信息。没有事件时也可以直接浏览媒体。从媒体库读取已保存的内容时不访问游戏源。对一个候选的试听不要求所有候选都完成求值。
 
-音频检索共用来源切换、播放器和导出入口。启动先读存储配置和工作台偏好，选择本地时跳过客户端枚举和旧收藏补存。打开已有媒体库只更新目录引用，显式更改存储位置才走迁移。库内检索按版本索引分页，跨页勾选按版本、对象、原始路径、媒体 ID 和首选事件传递。批量处理仍从客户端选取对象。手动提交的版本文字与 [source_stamp](lol_audio_unpack/web/source_stamp.py) 分开。后者由根目录、语言和两份构建元数据文件的身份生成，在受理、执行与重试时复核。它不能证明所有 WAD 都未变化，实际读文件还要按范围核对。旧页面无凭据时由首次受理绑定。
+音频检索共用来源切换、播放器和导出入口。本机握手完成后读存储配置和工作台偏好，选择本地时跳过客户端枚举和旧收藏补存。打开已有媒体库只更新目录引用，显式更改存储位置才走迁移。库内检索按版本索引分页，跨页勾选按版本、对象、原始路径、媒体 ID 和首选事件传递。批量处理仍从客户端选取对象。手动提交的版本文字与 [source_stamp](lol_audio_unpack/web/source_stamp.py) 分开。后者由根目录、语言和两份构建元数据文件的身份生成，在受理、执行与重试时复核。它不能证明所有 WAD 都未变化，实际读文件还要按范围核对。旧页面无凭据时由首次受理绑定。
 
-英雄头像和地图小图标由 `app/portraits.py` 按资料包身份批读。已建库时后台补图，空库在首次保存原件后写入。库根的 `portraits.sqlite3` 仅保存每个对象一套展示图，历史版本共用，不保存大幅原画。[头像组件](frontend/src/shared/Portrait.tsx)缺图时显示英雄、装备或地图的 SVG 轮廓，名称与编号仍可查看，不影响音频读取。
+英雄头像和地图小图标由 `app/portraits.py` 按资料包身份批读。已建库时后台补图，空库在首次保存原件后写入。库根的 `portraits.sqlite3` 仅保存每个对象一套展示图，历史版本共用，不保存大幅原画。
 
-接入其他界面时，命令行和界面共用 Python 中的请求校验、候选判断、选择与交付。各入口负责收集输入、呈现进度和结果。检索与批量切页时保留原有查找条件和勾选。游戏和媒体库之间切换会重置搜索，两边各自保留选择。[勾选清单](frontend/src/find/sound-selection.ts)按已核实的位置同步，保留点选时的范围和事件。大厅声音按英雄查找，仅对选中原皮的模式请求。大厅与其他分组共用筛选、滚动、目录和选择逻辑。跨请求传递选择范围、原始标识和来源依据，稍后试听或导出时由 Python 复核来源，不能继续调用依赖已关闭文件的读取回调。
+接入其他界面时，命令行和界面共用 Python 中的请求校验、候选判断、选择与交付。各入口负责收集输入、呈现进度和结果。大厅声音按英雄查找，仅对选中原皮的模式请求。跨请求传递选择范围、原始标识和来源依据，稍后试听或导出时由 Python 复核来源，不能继续调用依赖已关闭文件的读取回调。
 
 ## 让每个问题都能单独回答
 
@@ -147,7 +151,7 @@ result = run(request)
 
 工作台由 [profile.py](lol_audio_unpack/web/profile.py) 按偏好键和单条收藏写入本机 SQLite。主题 `theme` 和清爽的 `color_mode` 分开记录。首页底色和偏好加载共用同一套规则，未保存主题时使用海克斯。旧 `dark` 保持海克斯，旧 `auto` 转为清爽跟随系统。设置弹窗的草稿在写入成功后合并，避免音量和设备等即时保存带入未确认的外观。与客户端、语言和存储位置设置共用 [配置目录](lol_audio_unpack/app/paths.py)，独立于媒体库迁移。首次引导完成后，客户端切换和存储位置调整分别保存。收藏以范围、来源凭据、媒体 ID 和位置区分，目录分组不改变身份或清单。两个入口用已核实的目标来源、对象、编号和实际位置匹配同一收藏。大厅还需核对资产包，缺少证据时保留原身份。确认收藏前先保存原件及其自动版本记录。收藏按相对版本名定位，试听时读取对应位置并核对摘要，导出复用离线命名与交付逻辑，无需原客户端。
 
-[任务记录](lol_audio_unpack/web/exports_history.py)在配置数据库保留最近 20 次任务的范围、选项与汇总，包括取消和失败。批量页左侧进入[任务记录页](frontend/src/tasks/TaskHistory.tsx)，当前任务可查看逐项结果、下载报告或重试。可重新执行的批量导出按容器压缩保存实际位置，重跑使用对应媒体库版本，不依赖客户端或旧任务报告。另存时重新选择目录。独立的[诊断日志](lol_audio_unpack/app/diagnostics.py)以请求编号串联网页与后台错误。默认警告级别记录错误、冲突和部分完成。信息级别增加任务起止和重要操作，调试级别额外记录请求耗时和处理阶段。成功轮询、请求正文和音频不写日志。
+[任务记录](lol_audio_unpack/web/exports_history.py)在配置数据库保留最近 20 次任务的范围、选项与汇总，包括取消和失败。支持查看逐项结果、下载报告或重试。可重新执行的批量导出按容器压缩保存实际位置，重跑使用对应媒体库版本，不依赖客户端或旧任务报告。另存时重新选择目录。独立的[诊断日志](lol_audio_unpack/app/diagnostics.py)以请求编号串联网页与后台错误。默认警告级别记录错误、冲突和部分完成。信息级别增加任务起止和重要操作，调试级别额外记录请求耗时和处理阶段。成功轮询、请求正文和音频不写日志。
 
 继续执行中断的 `--collect` 任务时重新查表和读取原始字节，按完整内容核对已写文件。比对另一版本时先枚举本版选择，再把 ID 与来源对应到旧清单。全量核对会列出只在一侧出现的目标。原始媒体、媒体关联和逐条事件声明分开报告。任何一侧有缺失媒体或未核实声明时，比较结果为部分完成，不改写已经核实的内容结论。未决声明可能影响媒体的反向关联，其他声明仍可按动作与选中范围内的目标独立核对。
 

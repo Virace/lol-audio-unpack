@@ -32,17 +32,18 @@ V4 uses the same `wwise-vorbis-v1` rule for these files with pyvgmstream 0.2.0 a
 
 ## Language and export paths
 
-New workbench exports use the interface language at submission. The game audio pack determines the recording and locale folder. Champion, skin and map names come from the available game data. These examples use Yasuo's base skin with folders and type grouping enabled, without a version folder. Paths start under `exports/`. Media IDs can vary by patch or audio pack.
+New workbench exports use the interface language at submission for action labels. Export names independently follow the interface by default or use the original names for the audio pack. The game audio pack determines the recording and locale folder. Champion, skin and map names come from the available game data. These examples use Yasuo's base skin with folders and type grouping enabled, without a version folder. Paths start under `exports/`. Media IDs can vary by patch or audio pack.
 
-| Interface | Relative path |
-| --- | --- |
-| English | `en_US/Yasuo/Base Skin/VO/R Ability · Play_vo_Yasuo_YasuoR_cast3D - 133696230.wav` |
-| 简体中文 | `en_US/Yasuo/原皮肤/VO/R 技能 · Play_vo_Yasuo_YasuoR_cast3D - 133696230.wav` |
-| English with Chinese game audio | `zh_CN/亚索/Base Skin/VO/R Ability · Play_vo_Yasuo_YasuoR_cast3D - 1578307795.wav` |
+| Interface | Export names | Relative path |
+| --- | --- | --- |
+| English | English | `en_US/Yasuo/Base Skin/VO/R Ability · Play_vo_Yasuo_YasuoR_cast3D - 133696230.wav` |
+| 简体中文 | English | `en_US/Yasuo/原皮肤/VO/R 技能 · Play_vo_Yasuo_YasuoR_cast3D - 133696230.wav` |
+| English | English | `zh_CN/Yasuo/Base Skin/VO/R Ability · Play_vo_Yasuo_YasuoR_cast3D - 1578307795.wav` |
+| English | 简体中文 | `zh_CN/亚索/Base Skin/VO/R Ability · Play_vo_Yasuo_YasuoR_cast3D - 1578307795.wav` |
 
 Custom names, raw event names, IDs, source suffixes and extensions stay intact. The CLI uses its [message language](api/cli_api.md#message-language) for generated names. With an explicit export directory it still uses media IDs. Set `LAU_CLI_LANG` to keep names consistent in scripts.
 
-Changing languages leaves existing files and library entries in place. A new export to a different path can create another copy. The library continues to reuse identical originals. Retrying failures or repeating a workbench export keeps the original naming language. Older records without this setting use the previous Chinese naming rules and keep their original audio selection.
+Changing languages leaves existing files and library entries in place. A new export to a different path can create another copy. The library continues to reuse identical originals. Retrying failures or repeating a workbench export keeps the original naming language. Older records without this setting use Chinese action labels and the original game names and keep their original audio selection.
 
 ## Saving the Current Patch
 

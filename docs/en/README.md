@@ -5,7 +5,7 @@
 This directory contains usage guides, CLI & Python API references, version comparisons, benchmarks, and architecture documentation for Lol Audio Unpack V4.
 
 - **End users**: Download the standalone portable archive and run `lau-web` or `lau` directly — no Python environment required.
-- **Developers and script authors** need Rust, Cargo, CMake 3.20+ and a C/C++ toolchain to build the two companion libraries from source. Running the CLI or Python API does not require a frontend build. The project wheel includes only the Python API.
+- **Developers and script authors** can [install a matching workbench package](development.md#install-the-workbench) to run `lau-web` from source. The CLI and Python API run independently. The project wheel includes only the Python API.
 
 | What You Want to Do | Document |
 | --- | --- |
@@ -16,7 +16,7 @@ This directory contains usage guides, CLI & Python API references, version compa
 | Switch languages, listen, save favorites, export and run batch jobs | [Local Audio Workbench](workbench.md) |
 | Compare workflows, commands and performance | [V3 vs. V4 *(Chinese)*](../v3-v4.md) |
 | Compare V3, V4 pure-Python, and V4 Rust `league-tools` performance | [3-Configuration Benchmark Comparison *(Chinese)*](../performance-comparison.md) |
-| Set up a source checkout, build the frontend, and package portable builds | [Development & Packaging *(Chinese)*](../development.md) |
+| Set up a checkout, install or roll back the workbench, and build portable archives | [Development and packaging](development.md) |
 | Trace how a query resolves WAD/BIN/BNK/WPK data into audio bytes | [Architecture *(Chinese)*](../architecture.md) · [From "Yasuo R" to a Voice Line *(Chinese)*](../../HOW_IT_WORKS.md) |
 | Reproduce benchmarks and Python 3.15 sampling profiles | [Reproducing V4 Benchmarks *(Chinese)*](../performance.md) |
 | Preview and update both versions of the documentation site | [Website maintenance *(Chinese)*](../doc-site.md) |

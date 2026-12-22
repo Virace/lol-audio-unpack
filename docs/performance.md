@@ -27,7 +27,7 @@ uv run --locked python -B "$bench/analyze.py" "$run/workbench"
 - `--tasks web-wav web-large` 从客户端分别取安妮、亚索全部游戏内音频条目，以 PCM16 批量导出并合并相同内容，再向同一目录重复导出。可只选一项或与 `web` 同组运行。与服务使用相同的批量执行入口，含实际解码进程的创建与收回。检查增量库原件、实际导出文件和每条明细，展开合并引用逐条核验。安妮的完整 PCM 集合及重复次数与 V4 CLI 共用独立摘要。亚索按媒体 ID 核对文件头、全部 PCM 和整份文件，与 `large-wav` 共用完整摘要。四轮含预热的单版本亚索测试需预留约 5 GB 空间。
 - `--tasks large-wav` 对亚索全皮肤先从客户端直出 PCM16 WAV，再从同轮已取得的本地媒体库离线导出到新目录。逐项核实来源、原件、音频参数、完整 PCM 与文件，分别记录客户端直出与离线库导出两项耗时。16.24.8476386 的 2,510 份 WAV 每份输出目录合计约 896 MB，包含预热的四轮单版本需要约 10 GB。此组用于验证大批量多进程解码的收益与启动开销。
 - `interactive.py` 另测 CLI 启动、亚索原皮目录、参数探测、搜索、客户端直连与离线库试听、跳转、保存单条原件和本地库检索，样本使用媒体 `1578307795`。每轮使用独立进程、配置和库。应用内部若干计时从同一执行起点累计，不能直接相加。试听首块指交给服务端写回调的 PCM 数据，不含声卡实际出声延迟。
-- `loopback.py` 需要工作台已有构建产物。每轮从新配置启动独立工作台进程，使用 127.0.0.1 的自动端口。依次取首页、目录、试听标识、首个 4,096 帧 PCM16、整条 WAV 和跳转区间，释放标识后复查目录，重新登记并再次试听同一条，核对完整 WAV 一致，最后关闭本轮私有进程。分别计单次 HTTP 请求与启动至首块的累计时间。仅请求首页 HTML，不运行浏览器或声卡。
+- `loopback.py` 需要先[安装配套工作台页面](development.md#安装工作台页面)，比较时记录 Server 与 Web 版本。每轮从新配置启动独立工作台进程，使用 127.0.0.1 的自动端口。依次取首页、目录、试听标识、首个 4,096 帧 PCM16、整条 WAV 和跳转区间，释放标识后复查目录，重新登记并再次试听同一条，核对完整 WAV 一致，最后关闭本轮私有进程。分别计单次 HTTP 请求与启动至首块的累计时间。首页只取 HTML，不运行页面脚本，也不计浏览器握手、词表加载或声卡延迟。
 - `environment.json` 记录各版本实际代码来源和加载的扩展，`runs.jsonl` 记录各轮耗时及结果，`verified.json` 只在全组核验通过后生成。用 `analyze.py` 生成一次 `analysis.json`。中位数、最小值、最大值、绝对中位差（MAD）不含轮号 0。两列中位数之差与逐轮配对差的中位数分开记录。正的节省量表示右侧版本更快。对照应先核对工作量，再看差值能否跨轮复现和占整次耗时多少。不同组的最快轮不能拼成一次流程。
 
 ## 综合耗时
@@ -79,12 +79,12 @@ uv run --locked python -B "$bench/compare_full.py" "$run/checked" "$run/full" "$
 
 上文流程覆盖完整写库、导出、离线转码和工作台，下面的脚本则专门测量应用层的只读解析路径。
 
-当前源码使用 `league-tools` 3.0 的原生接口。复测[旧版通用包和 Rust 平台包](performance-comparison.md)时需使用对应的历史主仓和依赖。以下 Windows x64 示例在主仓根目录运行，使用同级库已构建的 wheel。对比多个构建时可把它们各自的安装目录追加到 `$packages`，共用主仓环境的解码器。
+当前源码使用 `league-tools` 3.0 的原生接口。复测[旧版通用包和 Rust 平台包](performance-comparison.md)时需使用对应的历史主仓和依赖。以下 Windows x64 示例在主仓根目录运行，直接使用 PyPI 发行包。对比多个构建时可把它们各自的安装目录追加到 `$packages`，共用主仓环境的解码器。
 
 ~~~powershell
 $client = 'D:\Games\League of Legends'
 $target = '.temp/league-tools-bench/' + (Get-Date -Format 'yyyyMMdd-HHmmss')
-uv pip install --no-deps --target $target ../league-tools/dist/league_tools-3.0.0-cp310-abi3-win_amd64.whl
+uv pip install --no-deps --target $target 'league-tools==3.0.0'
 if ($LASTEXITCODE) { throw "安装失败 $target" }
 $packages = @($target)
 uv run --locked python -B tools/benchmark_league_tools.py $client @packages --rounds 3 --full
@@ -96,7 +96,7 @@ uv run --locked python -B tools/benchmark_league_tools.py $client @packages --ro
 
 ## 依赖对照和改动前后对照
 
-先按上方 [对比 league-tools 性能](#对比-league-tools-性能) 中的方式准备好 `$packages`。也可用 `uv pip install --no-index --find-links ../league-tools/dist --no-deps --target "$run/auto" 'league-tools==3.0.0'` 单独验证兼容 wheel 的自动选择，查看实际导入的 `native` 路径。只读全库审计仍使用 `tools/benchmark_league_tools.py --full`。
+先按上方 [对比 league-tools 性能](#对比-league-tools-性能) 中的方式准备好 `$packages`。如需对照本地构建，先将 `$wheelDir` 设为存放 wheel 的目录，再用 `uv pip install --no-index --find-links "$wheelDir" --no-deps --target "$run/auto" 'league-tools==3.0.0'` 单独验证兼容 wheel 的自动选择，查看实际导入的 `native` 路径。只读全库审计仍使用 `tools/benchmark_league_tools.py --full`。
 
 ~~~powershell
 uv run --locked python -B "$bench/run.py" $client "$run/deps" --rounds 6 --packages @packages

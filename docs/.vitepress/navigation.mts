@@ -20,8 +20,9 @@ export function navigation(en: boolean): DefaultTheme.Config {
     changelog, comparison,
     { text: en ? 'Benchmarks (中文)' : '性能实测', link: '/performance-comparison' },
   ]
+  const development = link('开发环境与构建', 'Development and packaging', 'development')
   const dev = [
-    { text: '开发环境与构建', link: '/development' },
+    development,
     { text: '文档网站维护', link: '/doc-site' },
     { text: '从亚索大招到一条语音', link: '/HOW_IT_WORKS' },
     { text: '应用架构', link: '/architecture' },
@@ -29,7 +30,7 @@ export function navigation(en: boolean): DefaultTheme.Config {
   ]
   return {
     nav: [
-      { text: en ? 'Guides' : '使用指南', items: guides },
+      { text: en ? 'Guides' : '使用指南', items: en ? [...guides, development] : guides },
       comparison, changelog,
       { text: 'API', items: api },
       ...en ? [] : [{ text: '开发', items: dev }],
@@ -38,7 +39,7 @@ export function navigation(en: boolean): DefaultTheme.Config {
       { text: en ? 'Getting started' : '开始使用', items: [link('项目介绍与下载', 'Overview and downloads', 'overview'), ...guides] },
       { text: en ? 'Versions and benchmarks' : '版本与实测', items: versions },
       { text: 'API', items: api },
-      ...en ? [] : [{ text: '开发与构建', items: dev }],
+      { text: en ? 'Development' : '开发与构建', items: en ? [development] : dev },
     ],
   }
 }

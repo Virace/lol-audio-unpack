@@ -1,0 +1,128 @@
+# Development and packaging
+
+[All guides](README.md) · [Audio workbench](workbench.md) · [CLI quick start](cli-package.md) · [简体中文](../development.md)
+
+The [portable `full` build](../../README.en.md#download-portable-builds) includes everything you need to run the workbench offline. Follow this guide to run from a checkout, change the workbench or create portable builds.
+
+## Set up the Python environment
+
+Clone LAU and run the commands below from its root with standard CPython 3.15 and [uv](https://docs.astral.sh/uv/getting-started/installation/). The [lock file](../../uv.lock) selects the PyPI releases of [league-tools 3.0.0](https://pypi.org/project/league-tools/3.0.0/) and [pyvgmstream 0.3.0](https://pypi.org/project/pyvgmstream/0.3.0/). Prebuilt wheels are available for Windows x64, Linux x86_64 and macOS arm64. Stop running LAU processes before switching from a previous environment so the native modules can be replaced.
+
+~~~powershell
+uv sync --locked
+uv run --locked lau --help
+~~~
+
+The [development commands](../../tools/commands/pyproject.toml) include `lau`, `lau-web` and `lau-dev`. The first two run the same code as `python -m lol_audio_unpack` and `python -m lol_audio_unpack.web`.
+
+## Develop with automatic reload
+
+Choose one command below. Open the local URL printed in the terminal. Press Ctrl+C to stop. With `--port 0`, the server chooses a free port and keeps it across restarts.
+
+~~~powershell
+# Use the installed pages
+uv run --locked lau-dev
+
+# Run the API and preview stream only
+uv run --locked lau-dev --headless --port 0
+
+# Use your own workbench checkout at the given path
+uv run --locked lau-dev --workbench "D:\Projects\lol-audio-unpack-workbench" --port 0
+~~~
+
+Before using `--workbench`, run `pnpm install --frozen-lockfile` once in a trusted workbench checkout with Node.js 24. LAU runs that project's Vite configuration and validates the resulting pages in memory. Changes trigger a rebuild. Failed builds leave the last working page available. This mode works without installed pages and leaves the checkout's `dist/`, `release/` and the LAU installation untouched.
+
+Python and JSON resource changes restart the server once tasks, library moves and saves finish. The browser reloads the entire page, so temporary selections and playback progress may be lost. The development profile defaults to `config/dev/` and initially uses `output/dev/` for storage. An explicit `LAU_CONFIG_DIR` takes precedence, including its storage settings.
+
+To test a local library, pass its project or wheel path with `--with`, for example `uv run --locked --with "D:\Projects\league-tools" lau-dev`. Source builds require the library's toolchain. Omit the option to use the locked release again.
+
+## Install the workbench
+
+**Running and packaging LAU with prebuilt pages requires no Node.js.** Install the pages once for `lau-web` and the default `lau-dev` command. The CLI, Python API, [API-only mode](#run-the-local-api-only) and `lau-dev --workbench` can skip this step.
+
+For the graphical workbench, get the matching `-manifest.json` and `-static.zip` from a trusted [workbench release](https://github.com/Virace/lol-audio-unpack-workbench/releases). Keep both files together with their original names. For a local build, get the same pair of files from the [workbench handoff](https://github.com/Virace/lol-audio-unpack-workbench/blob/main/RELEASING.md#handoff-in-english). The manifest checksums verify the contents.
+
+Let active jobs and library moves finish, then stop the service. Substitute the actual manifest path in the following commands.
+
+~~~powershell
+$web = 'D:\Builds\release\lol-audio-unpack-workbench-1.0.0-manifest.json'
+uv run --locked python -B tools/workbench.py install $web
+uv run --locked python -B tools/workbench.py verify
+uv run --locked lau-web
+~~~
+
+The [installer](../../tools/workbench.py) checks compatibility, paths, file sizes and digests in a staging directory before switching `lol_audio_unpack/web/dist`. Restart the service, refresh the page and check **Server** and **Web** in the top bar. The installer keeps licenses, manifests and backups outside the served directory in `.cache/workbench/`.
+
+To restore the previous verified pages, stop the service, run `uv run --locked python -B tools/workbench.py rollback` and restart. On the first upgrade from a build without a manifest, keep the backup at the path printed by the installer. If the API changed too, restore a matching Server and Web pair. Keep the profile, favorites, history and library.
+
+## Run the local API only
+
+Run `uv run --locked lau-web --headless --port 0` to serve the API and preview stream on `127.0.0.1`. The browser stays closed and the home page returns 404. In another PowerShell terminal, replace the example port with the one printed at startup. Omit the trailing slash from `$origin`.
+
+~~~powershell
+$origin = 'http://127.0.0.1:17632'
+$headers = @{ Origin = $origin; 'X-Workbench' = '1'; 'X-LAU-Language' = 'en' }
+$hello = Invoke-RestMethod "$origin/api/describe" -Method Post -Headers $headers -ContentType 'application/json' -Body '{}'
+$hello | ConvertTo-Json -Depth 6
+~~~
+
+This read-only call shows the actual API version and capabilities. The local service checks Host and Origin and does not accept requests from an external website. See [protocol.py](../../lol_audio_unpack/web/protocol.py) for the API and resource format versions.
+
+The [workbench repository](https://github.com/Virace/lol-audio-unpack-workbench) maintains the interface and API contract. LAU currently targets [API 1.0 in workbench v1.0.0](https://github.com/Virace/lol-audio-unpack-workbench/tree/v1.0.0/contract/v1) and resource format 1. When upgrading, check the target release’s `contract/v1/compatibility.json` and the capabilities returned by `describe`. With `gameNames`, users can choose separate languages for game names on screen and in exports. With `skinArt`, users can view artwork when choosing skins.
+
+LAU serves the current resource revision through `POST /api/resources` and supports HTTP Range requests for `GET /preview/{key}`. Exports read the full original independently of playback. After a disconnect, check job status and history before submitting again.
+
+### Search terms and error messages
+
+LAU supplies [champion names and aliases](../../lol_audio_unpack/web/hero_keywords.json), [search terms](../../lol_audio_unpack/web/search_terms.json), [ability terms](../../lol_audio_unpack/lookup/skill_terms.json), [labels](../../lol_audio_unpack/lookup/labels.json) and [messages](../../lol_audio_unpack/i18n). Keep both languages' placeholders in sync. Restart the service and reload the page after editing these files. No frontend rebuild is needed.
+
+To export this resource set for a separate integration, run `uv run --locked python -B -m lol_audio_unpack.web.resources --output workbench-resources.json`. Choose a new file name. The exported data contains no client files or user settings.
+
+## Run checks
+
+With Ruff on your PATH, run `uv run --locked python -B tools/quality.py --python-only` for Python changes. For integration or release checks, install the matching pages and run `uv run --locked python -B tools/quality.py`. Then exercise the affected workflows with real data. The [documentation website](../doc-site.md) has a separate Node.js project in `docs/`.
+
+## Build portable archives
+
+The [cx_Freeze packager](../../tools/package_app.py) verifies a specified manifest or pinned record and its adjacent archive. It does not copy the installed development pages. With dependencies and inputs cached, packaging works offline. Use the `$web` path from the install example.
+
+~~~powershell
+uv sync --locked --group package --no-build-package league-tools --no-build-package pyvgmstream
+uv run --no-sync python -B tools/package_app.py --workbench $web
+~~~
+
+The default produces `cli` and `full` in `dist/` for the current platform. If an archive of that name already exists, use `--output` with a fresh directory. Set `--work-dir` to choose a staging directory.
+
+Use `--variant full` for the complete build alone. For a standalone CLI, run `uv run --no-sync python -B tools/package_app.py --variant cli` without a workbench. Both variants include licenses. The full build also includes the page bundle and its licenses. Use `--release-tag v4.0.0-pre.2` to set the Server release version for packaging. Its normalized Python version is `4.0.0rc2`.
+
+### Pin one input for all platforms
+
+The [release workflow](../../.github/workflows/release-build.yml) selects the Web package once for Windows x64, Linux x86_64 and macOS arm64. Each platform installs its native wheels from the same `uv.lock`. The full archive records their versions, filenames and locked hashes in `BUILD.json`. A normal release has six portable archives. To pin a local input for repeat builds, run these commands in LAU.
+
+~~~powershell
+$lock = '.temp/workbench/workbench-lock.json'
+uv run --locked python -B tools/workbench.py pin --manifest $web --output $lock
+uv run --locked python -B tools/workbench.py verify $lock
+~~~
+
+Replace `--manifest $web` with `--latest` for the newest compatible stable build or `--version 1.0.0` for a specific version. Stable Server builds use stable Web releases. Preview Servers can opt into preview Web builds with `--allow-prerelease` locally, `allow_prerelease` for manual workflows or the repository variable `LAU_ALLOW_PRERELEASE_WEB=true` for tag builds.
+
+Keep the record and adjacent files together. Pass `$lock` to `--workbench` at the same Server commit when rerunning a build or adding a platform. To retrieve a missing public archive from its original release, use `uv run --locked python -B tools/workbench.py pin --locked $lock --output $lock`. For a preview Web build, include `--allow-prerelease` again. Keep local-only archives yourself. Use a fresh record path to select a newer version.
+
+### Update the full build only
+
+Publishing the workbench alone leaves LAU releases and installed pages unchanged. To refresh the full build, use the original Server checkout, an existing full archive for the same platform and the new workbench manifest. The packager verifies the old archive's `BUILD.json` and contents, then reuses the frozen program and its dependencies. Older archives without this record cannot be refreshed this way.
+
+~~~powershell
+$previous = 'D:\Builds\previous\lol-audio-unpack-4.0.0-pre.2-win-amd64-full.zip'
+$next = 'D:\Builds\release\lol-audio-unpack-workbench-1.0.1-manifest.json'
+uv run --no-project --offline --python 3.15 python -B tools/package_app.py --variant full --workbench $next --web-only $previous
+~~~
+
+For example, `lol-audio-unpack-4.0.0-pre.2-web-1.0.1-win-amd64-full.zip` still uses Server `4.0.0-pre.2` and adds Web `1.0.1`. The release tag and Python metadata retain the Server version.
+
+For a manual `release-build` run, choose the original Server tag and set `web_version` to a published Web version without the `v` prefix. The original release must include all six archives and its `-workbench.json` record. The default builds without publishing. Enabling `publish` adds three full archives and a new record, leaving the previous full and CLI files intact.
+
+## Distribute the Python API
+
+From LAU, run `uv build` or `uv build --wheel`. The wheel and source distribution include only the Python API and its shared data. They omit the CLI, web service, workbench-specific messages and pages. In a clean Python 3.15 environment, install the LAU wheel and the two matching native wheels for your platform. See the [Python API reference](api/python_api.md) for calls and examples.

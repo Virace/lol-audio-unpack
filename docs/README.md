@@ -2,7 +2,7 @@
 
 [返回项目主页](../README.md) · [English](en/README.md) · [V4 发行记录](https://github.com/Virace/lol-audio-unpack/releases) · [V3 文档](v3/docs/README.md)
 
-普通用户可直接下载免安装便携包运行 `lau-web` 或 `lau`。从同级源码构建两个 Python 依赖需要 Rust 和 C/C++ 工具链，详见[开发环境与构建](development.md)。仅使用 CLI 或 Python API 时无需构建前端，第三方 Python 安装包仅包含 Python API。
+下载 `full` 便携包后即可离线运行 `lau-web` 或 `lau`。从源码运行工作台时，先[安装配套页面](development.md#安装工作台页面)。命令行和 Python API 可单独运行，第三方 Python 安装包仅包含 API。
 
 | 想做什么 | 文档 |
 | --- | --- |
@@ -13,7 +13,7 @@
 | 查完整 CLI 参数、JSON 输出与退出码 | [CLI 参数与返回值](api/cli_api.md) |
 | 保存原件、离线导出、对比游戏更新前后的变化 | [媒体库、导出文件与版本](audio-and-output.md) |
 | 在 Python 脚本中调用搜索、解码和审计 | [Python API](api/python_api.md) |
-| 准备开发环境、构建前端、打包便携版和 Python 库 | [开发环境与构建](development.md) |
+| 准备开发环境、安装或回退工作台、打包便携版和 Python 库 | [开发环境与构建](development.md) |
 | 追踪一次查找请求怎样变成可读音频 | [查找、解包与应用架构](architecture.md) · [从“亚索大招”到一条语音](../HOW_IT_WORKS.md) |
 | 复测性能基准与 Python 3.15 采样 | [复测 V4 性能](performance.md) |
 | 预览和更新双版本文档网站 | [文档网站维护](doc-site.md) |
