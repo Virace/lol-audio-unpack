@@ -1,8 +1,6 @@
 """用 uv run --locked --group package python -B tools/package_app.py 构建本机便携包。"""
 
 import argparse
-import json
-import platform
 import shutil
 import subprocess
 import sys
@@ -12,27 +10,25 @@ import tempfile
 import tomllib
 from importlib.metadata import distribution
 from pathlib import Path, PurePosixPath
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZipFile
 
-from cx_Freeze import ConstantsModule, Executable, Freezer
-from packaging.version import Version
-from setuptools import Distribution
+from release_packages import (
+    LICENSES,
+    PAGE,
+    describe_build,
+    filename,
+    reuse_server,
+    server_version,
+    system_name,
+)
+from workbench_package import Bundle
+from workbench_releases import load_bundle
 
 ROOT = Path(__file__).resolve().parents[1]
 LAUNCHERS = ROOT / "tools" / "freeze"
 PACKAGE = Path("lol_audio_unpack")
 WEB = PACKAGE / "web"
 PROJECT = tomllib.loads((ROOT / "pyproject.toml").read_text("utf-8"))["project"]
-
-
-class PortableConstants(ConstantsModule):
-    """保留运行时常量，省去 cx_Freeze 默认写入的构建机名和时间戳。"""
-
-    def create(self, tmp_path, modules):
-        path = tmp_path / f"{self.module_name}.py"
-        lines = [f"{key} = {value!r}" for key, value in self.values.items()]
-        path.write_text("\n".join(lines), encoding="utf-8")
-        return path
 
 
 def filter_metadata(library: Path) -> None:
@@ -73,31 +69,16 @@ def copy_file(source: Path, target: Path) -> None:
     shutil.copyfile(source, target)
 
 
-def build_workbench(source: Path) -> None:
-    """在独立目录安装锁定依赖并生成页面，避免清空开发中的依赖和页面。"""
-    npm = shutil.which("npm")
-    if not npm:
-        raise SystemExit("完整版需要 npm。仅构建命令行可指定 --variant cli")
-    for name in ("hero_keywords.json", "search_terms.json"):
-        copy_file(ROOT / WEB / name, source / WEB / name)
+def stage_workbench(source: Path, bundle: Bundle) -> None:
+    """只读经过检验的工作台成品，不从本机开发中的 dist 补文件。"""
+    for file in (ROOT / WEB).glob("*.json"):
+        copy_file(file, source / WEB / file.name)
     for file in (ROOT / PACKAGE / "i18n" / "workbench").glob("*.json"):
         copy_file(file, source / file.relative_to(ROOT))
-    frontend = source / "frontend"
-    for name in ("src", "public"):
-        shutil.copytree(ROOT / "frontend" / name, frontend / name)
-    for name in (
-        "package.json",
-        "package-lock.json",
-        "tsconfig.json",
-        "index.html",
-        "vite.config.js",
-    ):
-        copy_file(ROOT / "frontend" / name, frontend / name)
-    subprocess.run([npm, "ci", "--no-audit", "--no-fund"], cwd=frontend, check=True)
-    subprocess.run([npm, "run", "build"], cwd=frontend, check=True)
+    bundle.extract(source / WEB / "dist", source / LICENSES)
 
 
-def copy_licenses(target: Path, frontend: Path | None) -> None:
+def copy_licenses(target: Path) -> None:
     copy_file(ROOT / "LICENSE", target / "LICENSE")
     licenses = target / "licenses"
     python = Path(sys.base_prefix) / "LICENSE.txt"
@@ -108,24 +89,22 @@ def copy_licenses(target: Path, frontend: Path | None) -> None:
         for file in distribution(name).files or ():
             if len(file.parts) > 2 and file.parts[1] == "licenses":
                 copy_file(file.locate(), licenses.joinpath(name, *file.parts[2:]))
-    if frontend:
-        packages = json.loads((frontend / "package-lock.json").read_bytes())["packages"]
-        for name, details in packages.items():
-            if not name or details.get("dev"):
-                continue
-            for file in (frontend / name).glob("*"):
-                if file.is_file() and file.name.lower().startswith(
-                    ("license", "notice", "copying")
-                ):
-                    copy_file(
-                        file,
-                        licenses
-                        / "frontend"
-                        / file.relative_to(frontend / "node_modules"),
-                    )
 
 
 def freeze(source: Path, target: Path, full: bool, version: str) -> None:
+    # 仅换 Web 时复用已有冻结程序，无须安装编译工具或重新构建原生依赖。
+    from cx_Freeze import ConstantsModule, Executable, Freezer
+    from setuptools import Distribution
+
+    class PortableConstants(ConstantsModule):
+        """保留运行时常量，省去 cx_Freeze 默认写入的构建机名和时间戳。"""
+
+        def create(self, tmp_path, modules):
+            path = tmp_path / f"{self.module_name}.py"
+            lines = [f"{key} = {value!r}" for key, value in self.values.items()]
+            path.write_text("\n".join(lines), encoding="utf-8")
+            return path
+
     executables = [Executable(LAUNCHERS / "cli.py", target_name="lau")]
     excludes = ["tkinter", "unittest", "setuptools", "pip"]
     if full:
@@ -145,7 +124,9 @@ def freeze(source: Path, target: Path, full: bool, version: str) -> None:
     Freezer(
         executables,
         metadata=metadata,
-        constants_module=PortableConstants(metadata.version),
+        constants_module=PortableConstants(
+            metadata.version, constants=[f"LAU_SERVER_VERSION={version!r}"]
+        ),
         path=[str(source), *sys.path],
         target_dir=target,
         excludes=excludes,
@@ -160,54 +141,104 @@ def freeze(source: Path, target: Path, full: bool, version: str) -> None:
         if b"libvorbis" in dynamic or b"libogg" in dynamic:
             raise RuntimeError(f"{native} 仍动态链接 Vorbis 或 Ogg")
     filter_metadata(target / "lib" / "library.zip")
-    copy_licenses(target, source / "frontend" if full else None)
+    copy_licenses(target)
+    if full:
+        shutil.copytree(source / LICENSES, target / LICENSES)
     for exe in executables:
         subprocess.run(
             [target / exe.target_name, "--help"], stdout=subprocess.DEVNULL, check=True
         )
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--variant", choices=("cli", "full", "both"), default="both")
-    parser.add_argument(
-        "--release-tag", help="用发版标签设置包名与版本，例如 v4.0.0-pre.2"
-    )
-    args = parser.parse_args()
-    version = PROJECT["version"]
-    if args.release_tag:
-        version = args.release_tag.removeprefix("v")
-        try:
-            Version(version)
-        except ValueError:
-            parser.error(f"无法从标签解析版本 {args.release_tag!r}")
-    system = sysconfig.get_platform()
-    if sys.platform == "darwin":
-        system = f"macos-{platform.machine()}"
-    variants = ("cli", "full") if args.variant == "both" else (args.variant,)
-    # cx_Freeze 会清空目标目录。只向全新的构建目录写入，成品目录只接收压缩包。
-    builds = ROOT / ".temp" / "pack-v4"
-    builds.mkdir(parents=True, exist_ok=True)
-    work = Path(tempfile.mkdtemp(prefix="build-", dir=builds))
-    source = work / "src"
+def stage_server(source: Path) -> None:
     # cx_Freeze 自动递归复制包数据。只带入代码和本次构建的工作台资源。
     for file in (ROOT / PACKAGE).rglob("*.py"):
+        if file.is_relative_to(ROOT / WEB / "dist"):
+            continue
         copy_file(file, source / file.relative_to(ROOT))
-    # CLI、独立 API 和工作台都需要错误说明、事件标签和技能词。页面构建也从这里导入。
+    # CLI、独立 API 和工作台共用的错误说明、事件标签和技能词。
     for folder in ("i18n", "lookup"):
         for file in (ROOT / PACKAGE / folder).glob("*.json"):
             copy_file(file, source / file.relative_to(ROOT))
-    output = ROOT / "dist"
-    output.mkdir(exist_ok=True)
-    for variant in variants:
-        # 同时构建时先冻结 CLI，再将工作台专用文案和页面加入暂存目录。
-        if variant == "full":
-            build_workbench(source)
-        name = f"{PROJECT['name']}-{version}-{system}-{variant}"
-        target = work / name
-        freeze(source, target, variant == "full", version)
-        archive = archive_package(target)
-        print(archive.replace(output / archive.name), flush=True)
+
+
+def build(args: argparse.Namespace) -> None:
+    version = server_version(args.release_tag)
+    if not args.web_only:
+        from packaging.version import Version
+
+        Version(version)
+    system = system_name()
+    variants = ("cli", "full") if args.variant == "both" else (args.variant,)
+    bundle = load_bundle(args.workbench, version) if "full" in variants else None
+    update = bundle.web if args.web_only else ""
+    outputs = {
+        key: args.output / filename(version, system, key, update) for key in variants
+    }
+    for path in outputs.values():
+        if path.exists():
+            raise FileExistsError(f"已有同名便携包，请指定新的 --output 目录 {path}")
+
+    # cx_Freeze 会清空目标目录。只向全新目录写入，成品目录只接收完成的压缩包。
+    args.work_dir.mkdir(parents=True, exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix="build-", dir=args.work_dir))
+    source = work / "src"
+    if not args.web_only:
+        stage_server(source)
+    archives = []
+    for variant, path in outputs.items():
+        full = variant == "full"
+        target = work / path.name.removesuffix(".zip").removesuffix(".tar.gz")
+        previous = None
+        if args.web_only:
+            previous = reuse_server(args.web_only, target, bundle)
+            bundle.extract(target / PAGE, target / LICENSES)
+        else:
+            if full:
+                stage_workbench(source, bundle)
+            freeze(source, target, full, version)
+        if full:
+            describe_build(target, bundle, previous, args.web_only)
+        archives.append(archive_package(target))
+
+    args.output.mkdir(parents=True, exist_ok=True)
+    for archive in archives:
+        path = args.output / archive.name
+        with archive.open("rb") as src, path.open("xb") as dest:
+            shutil.copyfileobj(src, dest)
+        print(path, flush=True)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--variant", choices=("cli", "full", "both"), default="both")
+    parser.add_argument("--release-tag", help="Server 发版标签，例如 v4.0.0-pre.2")
+    parser.add_argument(
+        "--workbench", type=Path, help="工作台发布清单或锁定记录（静态 ZIP 在旁边）"
+    )
+    parser.add_argument(
+        "--web-only", type=Path, help="仅更换工作台时提供本平台原 full 压缩包"
+    )
+    parser.add_argument(
+        "--output", type=Path, default=ROOT / "dist", help="成品输出目录"
+    )
+    parser.add_argument(
+        "--work-dir",
+        type=Path,
+        default=ROOT / ".temp" / "pack-v4",
+        help="构建暂存父目录",
+    )
+    args = parser.parse_args()
+    if args.web_only and args.variant != "full":
+        parser.error("--web-only 必须同时指定 --variant full")
+    if args.variant != "cli" and not args.workbench:
+        parser.error(
+            "完整版需要 --workbench 清单或锁定记录。只构建命令行请指定 --variant cli"
+        )
+    try:
+        build(args)
+    except (OSError, ValueError, BadZipFile, tarfile.TarError) as exc:
+        parser.error(str(exc))
 
 
 if __name__ == "__main__":

@@ -7,7 +7,6 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-FRONTEND = ROOT / "frontend"
 
 
 def review_size(directory: Path, suffixes: set[str]) -> None:
@@ -25,8 +24,7 @@ def main() -> int:
     parser.add_argument("--python-only", action="store_true", help="仅检查 Python")
     args = parser.parse_args()
     review_size(ROOT / "lol_audio_unpack", {".py"})
-    if not args.python_only:
-        review_size(FRONTEND / "src", {".js", ".jsx", ".ts", ".tsx"})
+    review_size(ROOT / "tools", {".py"})
     sources = ["lol_audio_unpack", "tests", "tools"]
     checks = [
         ["ruff", "check", "--no-cache", *sources],
@@ -34,7 +32,7 @@ def main() -> int:
         [sys.executable, "-B", "-m", "unittest", "discover", "-s", "tests", "-v"],
     ]
     if not args.python_only:
-        checks.append(["npm", "--prefix", str(FRONTEND), "run", "check"])
+        checks.append([sys.executable, "-B", "tools/workbench.py", "verify"])
     for command, *options in checks:
         executable = shutil.which(command)
         if not executable:

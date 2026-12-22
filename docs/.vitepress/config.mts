@@ -14,7 +14,7 @@ const changelogs = new Map([
   ['v3/docs/changelog.md', await renderChangelog(v3)],
   ['changelog.md', await renderChangelog(v4)],
 ])
-const brandIcon = icon('frontend/public/orbit-hextech-small.svg')
+const brandIcon = icon('docs/images/orbit-hextech-small.svg')
 const v3Icon = icon('docs/v3/docs/images/app_icon.svg')
 
 export default defineConfigWithTheme<DefaultTheme.Config & { v4Preview?: string }>({

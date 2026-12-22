@@ -35,6 +35,3 @@ source-exclude = [
 
 [tool.uv.sources]
 lau-commands = { path = "tools/commands" }
-# 联调和便携包按同级源码构建。独立安装时需另外核对解码器接口与原生依赖。
-league-tools = { path = "../league-tools" }
-pyvgmstream = { path = "../pyvgmstream" }

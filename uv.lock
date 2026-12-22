@@ -112,19 +112,15 @@ source = { directory = "tools/commands" }
 [[package]]
 name = "league-tools"
 version = "3.0.0"
-source = { directory = "../league-tools" }
-
-[package.metadata]
-
-[package.metadata.requires-dev]
-benchmark = [{ name = "psutil", specifier = ">=7.2.2" }]
-dev = [
-    { name = "pytest", specifier = ">=9.0.3" },
-    { name = "tomli", marker = "python_full_version < '3.11'", specifier = ">=2" },
-    { name = "xxhash", specifier = ">=3.7.0" },
-    { name = "zstd", marker = "python_full_version < '3.14'", specifier = ">=1.5.7.2" },
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/3f/a3/685bc6601b828b56be3616221ca20c3a5a59b6a585012191c2471f2c8eb5/league_tools-3.0.0.tar.gz", hash = "sha256:77aa5967c3ecd87330119b602b4f8d0858ae1b9b693af26cfe00dc98666a805e", size = 116549, upload-time = "2026-12-21T13:33:24.872Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/7e/73/0913bc87c974513ad6739efbef48d7ba9c2e5b4cf06b2105f0646a48cf3b/league_tools-3.0.0-cp310-abi3-macosx_10_12_x86_64.whl", hash = "sha256:1465263aa43b0a94f795da4cac68e32145df59639534dd1a0a92af4f96ba71cc", size = 837371, upload-time = "2026-12-21T13:33:18.257Z" },
+    { url = "https://files.pythonhosted.org/packages/64/b8/ca0d11e2bbd5e8f4ebc9a234be080a65a17d4da7bd21a60a2b4b3dcd714c/league_tools-3.0.0-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:bae848e4671110deb12d225e0bea96707b8c1511f2af305c61adb5d5ef7954fb", size = 764804, upload-time = "2026-12-21T13:33:19.669Z" },
+    { url = "https://files.pythonhosted.org/packages/be/ad/a65e87c438e895f2b53d2af93248c312f01e443500c678e1a135b809356a/league_tools-3.0.0-cp310-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:08a3d14c7664474ee7e8f805bfe0ebe3b627d38464c368dfebd97050f834e1c5", size = 781329, upload-time = "2026-12-21T13:33:20.972Z" },
+    { url = "https://files.pythonhosted.org/packages/34/0d/6f2e96cb84fe53385c794315f4ce9d4d20f7f03c87385b06c0086af65c59/league_tools-3.0.0-cp310-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:f2ec1b926f33a4f725af6872794e5b9afef97a208294144086bfaa9582564805", size = 854318, upload-time = "2026-12-21T13:33:22.203Z" },
+    { url = "https://files.pythonhosted.org/packages/33/cb/54642cec6cf91a672de227b8f6169aa6484c75c82b8b1dccf8fa515014bd/league_tools-3.0.0-cp310-abi3-win_amd64.whl", hash = "sha256:1df3dcbda4dee5fe8d848827baa848c13134a7d8546cd4d4137e8f1df18acce2", size = 738475, upload-time = "2026-12-21T13:33:23.704Z" },
 ]
-reference = [{ name = "lxml", specifier = ">=6.2.1" }]
 
 [[package]]
 name = "lief"
@@ -162,8 +158,8 @@ package = ">=3.15,<3.16"
 
 [package.metadata]
 requires-dist = [
-    { name = "league-tools", directory = "../league-tools" },
-    { name = "pyvgmstream", directory = "../pyvgmstream" },
+    { name = "league-tools", specifier = ">=3.0.0" },
+    { name = "pyvgmstream", specifier = ">=0.3.0" },
 ]
 
 [package.metadata.requires-dev]
@@ -219,17 +215,12 @@ wheels = [
 [[package]]
 name = "pyvgmstream"
 version = "0.3.0"
-source = { directory = "../pyvgmstream" }
-
-[package.metadata]
-requires-dist = [{ name = "sounddevice", marker = "extra == 'playback'" }]
-provides-extras = ["playback"]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "pytest", specifier = ">=8.3" },
-    { name = "ruff", specifier = ">=0.11" },
-    { name = "sounddevice" },
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/58/b5/c103876645df33b984076b084be191d1fc600d798766752f0755121a810f/pyvgmstream-0.3.0.tar.gz", hash = "sha256:8d1c7a310587a2110584fee13f82d4657a8583afab9ba4ea2da2ed0aa90eff87", size = 4637187, upload-time = "2026-12-21T13:28:58.392Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/4a/f6/f4ab6af8f1b43a581a3e505ddabbb29bb2b63f7b06c3575d118c45b65fa0/pyvgmstream-0.3.0-cp315-cp315-macosx_11_0_arm64.whl", hash = "sha256:4374100c03e70bb6ec5f7a48ee5a43cd80c2fd462a39ada4f16d240882977ab8", size = 1235580, upload-time = "2026-12-21T13:28:54.575Z" },
+    { url = "https://files.pythonhosted.org/packages/3e/15/ebbe785b1aebd356c09b7c9c239d67ecc436f2f13dbfea6cc1357137e352/pyvgmstream-0.3.0-cp315-cp315-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:f9a9e645b982d181364298ba94d04ea5d487bc5a59dfecb597c21fc88d4b4c1c", size = 1335016, upload-time = "2026-12-21T13:28:55.743Z" },
+    { url = "https://files.pythonhosted.org/packages/26/ff/802f312ddd9574c2a37be6a43cd5754bb23502043b0d69c354da43c18857/pyvgmstream-0.3.0-cp315-cp315-win_amd64.whl", hash = "sha256:34deca2a163ba8ac8834f9fef043fa1efc1d81a029c6ec729abc13598627e87d", size = 1293162, upload-time = "2026-12-21T13:28:57.084Z" },
 ]
 
 [[package]]
