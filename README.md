@@ -168,7 +168,7 @@ V4 的第一个参数是客户端或媒体库目录，第二个是英雄。`--ch
 
 ## 进阶与开发文档
 
-克隆主仓后执行 `uv sync --locked` 即可安装正式依赖。用 [`lau-dev` 调试后端或联调前端](docs/development.md#调试与自动刷新)。从源码运行 `lau-web` 前，先[安装工作台静态包](docs/development.md#安装工作台页面)。当前源码已用[工作台 v1.0.0](https://github.com/Virace/lol-audio-unpack-workbench/releases/tag/v1.0.0) 验证。运行 `lau` 和调用 Python API 无需工作台。
+克隆主仓后执行 `uv sync --locked` 安装依赖。macOS 从源码运行时，先[准备事件分类库的编译工具](docs/development.md#克隆仓库与源码目录)。用 [`lau-dev` 调试后端或联调前端](docs/development.md#调试与自动刷新)。从源码运行 `lau-web` 前，先[安装工作台静态包](docs/development.md#安装工作台页面)。当前源码已用[工作台 v1.0.0](https://github.com/Virace/lol-audio-unpack-workbench/releases/tag/v1.0.0) 验证。运行 `lau` 和调用 Python API 无需工作台。
 
 | 我想了解什么 | 对应文档 |
 | --- | --- |

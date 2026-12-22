@@ -9,6 +9,7 @@ authors = [{ name = "Virace", email = "Virace@aliyun.com" }]
 requires-python = ">=3.15"
 dependencies = [
     "league-tools>=3.0.0",
+    "lol-audio-event-semantics>=0.1.0,<0.2",
     "pyvgmstream>=0.3.0",
 ]
 

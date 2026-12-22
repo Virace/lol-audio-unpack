@@ -37,6 +37,7 @@ Python 脚本 ─────────────┴─ Request → prepare 
 | 说明与错误 | [`messages.py`](../lol_audio_unpack/messages.py) · [`i18n`](../lol_audio_unpack/i18n) | 以稳定错误码和允许公开的参数生成当前请求语言的说明，后台任务与不同页面分别确定语言 |
 | 应用层 | [`request.py`](../lol_audio_unpack/app/request.py) · [`run.py`](../lol_audio_unpack/app/run.py) · [`tasks.py`](../lol_audio_unpack/app/tasks.py) | 校验冲突、补全默认值、分发来源、合并目标、组织交付和失败处理 |
 | 资源查找 | [`query.py`](../lol_audio_unpack/lookup/query.py) · [`resources.py`](../lol_audio_unpack/lookup/resources.py) | 限定资源包，得到候选位置和延迟读取方法，核对来源身份 |
+| 事件分类与技能检索 | [`labels.py`](../lol_audio_unpack/lookup/labels.py) · [`search.py`](../lol_audio_unpack/lookup/search.py) · [`interactions.py`](../lol_audio_unpack/web/interactions.py) | `lol-audio-event-semantics` 识别原名中的动作、技能段和关联对象候选。LAU 核对本版英雄和皮肤，保留云顶地图的原有分类与分组 |
 | 格式与解码 | `league-tools` · `pyvgmstream` | 前者读取游戏格式与 Wwise 对象关系，后者把选中原件解码为 PCM |
 | 保存和核对 | [`automatic.py`](../lol_audio_unpack/app/automatic.py) · [`collection.py`](../lol_audio_unpack/app/collection.py) · [`comparison.py`](../lol_audio_unpack/app/comparison.py) · [`library.py`](../lol_audio_unpack/app/library.py) | 分别管理增量记录、`--collect` 保存的版本、版本核对、共享原件及版本目录 |
 | 播放与导出 | [`delivery.py`](../lol_audio_unpack/app/delivery.py) · [`layout.py`](../lol_audio_unpack/app/layout.py) · [`export.py`](../lol_audio_unpack/app/export.py) | 单条解码和播放、导出目录与文件名规则、批量写出和已有成品核对复用 |

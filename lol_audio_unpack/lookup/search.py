@@ -1,9 +1,9 @@
 """在本版原名内筛选技能线索，不改写事件或参与哈希计算。"""
 
 import json
-import re
-from functools import lru_cache
 from pathlib import Path
+
+from lol_audio_event_semantics import skill_markers
 
 from ..messages import error, message
 
@@ -13,22 +13,6 @@ _SLOTS = {
     for slot, names in SKILL_TERMS.items()
     for name in (slot, *names)
 }
-
-
-@lru_cache(maxsize=256)
-def _skill_pattern(champion):
-    # 主体可省略，技能段必须仍以当前英雄名开头。FizzPiercingStrike 的 P 属于单词。
-    alias = rf"(?i:{re.escape(champion)})"
-    return re.compile(
-        rf"^(?P<action>Play|Stop)_(?P<kind>vo|sfx)_"
-        rf"(?:(?P<subject>{alias}(?:Skin[0-9]+)?)_)?"
-        rf"(?P<marker>{alias}(?P<slot>Passive|[PQWER]))(?=[A-Z0-9_]|$)"
-    )
-
-
-def skill_marker(name, champion):
-    """返回原名中的技能段及主体，兼容 Annie_AnnieQ 和 AnnieQ 两种写法。"""
-    return _skill_pattern(champion).match(name)
 
 
 def search(events, champion, keyword, result, abilities=None):
@@ -49,15 +33,26 @@ def search(events, champion, keyword, result, abilities=None):
     if not slot:
         result["search"] = {"status": "unknown", "hint": message("ability_unknown")}
         return []
+    # 分类为 P 的事件未必带有技能段。检索只接受原名中的标记，保留声明顺序和重数。
+    scope = {"kind": "champion", "alias": champion}
+    markers = skill_markers(
+        [
+            {"raw_event_name": e["name"], "category": e["category"], "scope": scope}
+            for e in events
+        ]
+    )
     hits = []
-    for event in events:
-        match = skill_marker(event["name"], champion)
-        if match and match["slot"][0] == slot:
-            evidence = match.groupdict()
-            token = evidence.pop("slot")
-            if not evidence["subject"]:
-                evidence["subject"] = evidence["marker"].removesuffix(token)
-            hits.append(dict(event, evidence=evidence))
+    for event, marker in zip(events, markers, strict=True):
+        if not marker or marker["slot"][0] != slot:
+            continue
+        evidence = {
+            "action": marker["action"],
+            "kind": marker["kind"],
+            "subject": marker["subject"]
+            or marker["marker"].removesuffix(marker["slot"]),
+            "marker": marker["marker"],
+        }
+        hits.append(dict(event, evidence=evidence))
     result["search"] = {"slot": slot, "status": "matched" if hits else "no_match"}
     if not hits:
         result["search"]["hint"] = message("ability_no_match")

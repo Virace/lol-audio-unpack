@@ -6,7 +6,11 @@ The [portable `full` build](../../README.en.md#download-portable-builds) include
 
 ## Set up the Python environment
 
-Clone LAU and run the commands below from its root with standard CPython 3.15 and [uv](https://docs.astral.sh/uv/getting-started/installation/). The [lock file](../../uv.lock) selects the PyPI releases of [league-tools 3.0.0](https://pypi.org/project/league-tools/3.0.0/) and [pyvgmstream 0.3.0](https://pypi.org/project/pyvgmstream/0.3.0/). Prebuilt wheels are available for Windows x64, Linux x86_64 and macOS arm64. Stop running LAU processes before switching from a previous environment so the native modules can be replaced.
+Clone LAU and run the commands below from its root with standard CPython 3.15 and [uv](https://docs.astral.sh/uv/getting-started/installation/). The [lock file](../../uv.lock) selects the PyPI releases of [league-tools 3.0.0](https://pypi.org/project/league-tools/3.0.0/), [lol-audio-event-semantics 0.1.0](https://pypi.org/project/lol-audio-event-semantics/0.1.0/) and [pyvgmstream 0.3.0](https://pypi.org/project/pyvgmstream/0.3.0/). All three have prebuilt wheels for Windows x64 and Linux x86_64.
+
+On **macOS arm64**, install Rust, Cargo and the Xcode Command Line Tools first. The event classifier 0.1.0 has no macOS wheel, so `uv sync` builds it from the locked source distribution. The other two libraries have prebuilt wheels.
+
+Stop running LAU processes before switching from a previous environment so the native modules can be replaced.
 
 ~~~powershell
 uv sync --locked
@@ -97,7 +101,7 @@ Use `--variant full` for the complete build alone. For a standalone CLI, run `uv
 
 ### Pin one input for all platforms
 
-The [release workflow](../../.github/workflows/release-build.yml) selects the Web package once for Windows x64, Linux x86_64 and macOS arm64. Each platform installs its native wheels from the same `uv.lock`. The full archive records their versions, filenames and locked hashes in `BUILD.json`. A normal release has six portable archives. To pin a local input for repeat builds, run these commands in LAU.
+The [release workflow](../../.github/workflows/release-build.yml) selects the Web package once for Windows x64, Linux x86_64 and macOS arm64. All three platforms use the same `uv.lock`. The full archive currently records the wheel versions, filenames and locked hashes for `league-tools` and `pyvgmstream` in `BUILD.json`. Before release, also verify the event classifier's build inputs, license files and bundled extension, especially the source build on macOS arm64. A normal release has six portable archives. To pin a local input for repeat builds, run these commands in LAU.
 
 ~~~powershell
 $lock = '.temp/workbench/workbench-lock.json'
@@ -125,4 +129,4 @@ For a manual `release-build` run, choose the original Server tag and set `web_ve
 
 ## Distribute the Python API
 
-From LAU, run `uv build` or `uv build --wheel`. The wheel and source distribution include only the Python API and its shared data. They omit the CLI, web service, workbench-specific messages and pages. In a clean Python 3.15 environment, install the LAU wheel and the two matching native wheels for your platform. See the [Python API reference](api/python_api.md) for calls and examples.
+From LAU, run `uv build` or `uv build --wheel`. The wheel and source distribution include only the Python API and its shared data. They omit the CLI, web service, workbench-specific messages and pages. In a clean Python 3.15 environment, install the LAU wheel and the three native dependencies listed above. For an offline installation, prepare compatible wheels for your platform in advance. See the [Python API reference](api/python_api.md) for calls and examples.

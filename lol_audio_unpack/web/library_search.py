@@ -6,7 +6,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
 
-from ..lookup.labels import LABELS, classify, group_id, label
+from ..lookup.labels import LABELS, classify, label
 from ..lookup.search import SKILL_TERMS
 
 TERMS = json.loads(Path(__file__).with_name("search_terms.json").read_bytes())
@@ -154,8 +154,7 @@ class Event(NamedTuple):
 def event_terms(name, category, alias, kind):
     """仅缓存两种语言共同的索引。同号位置的类型以实际容器为准。"""
     hint = classify(name, category, alias)
-    tag = hint.tag
-    group = group_id(tag, alias)
+    tag, group = hint.tag, hint.group
     if tag == "music" and kind == "SFX":
         tag = "music_sfx"
         if group == "music":

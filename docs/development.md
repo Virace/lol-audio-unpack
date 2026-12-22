@@ -8,7 +8,9 @@
 
 V4 要求 **Python 3.15+**（默认标准 CPython），使用 [uv](https://docs.astral.sh/uv/getting-started/installation/) 管理环境与启动入口。
 
-只需克隆 LAU。进入主仓根目录，按 [uv.lock](../uv.lock) 从 PyPI 安装 [league-tools 3.0.0](https://pypi.org/project/league-tools/3.0.0/) 和 [pyvgmstream 0.3.0](https://pypi.org/project/pyvgmstream/0.3.0/)。Windows x64、Linux x86_64 和 macOS arm64 的标准 CPython 3.15 可使用预编译包。
+只需克隆 LAU。下方命令按 [uv.lock](../uv.lock) 从 PyPI 安装 [league-tools 3.0.0](https://pypi.org/project/league-tools/3.0.0/)、[lol-audio-event-semantics 0.1.0](https://pypi.org/project/lol-audio-event-semantics/0.1.0/) 和 [pyvgmstream 0.3.0](https://pypi.org/project/pyvgmstream/0.3.0/)。Windows x64 和 Linux x86_64 可使用这三个库的预编译包。
+
+**macOS arm64** 上先安装 Rust、Cargo 和 Xcode Command Line Tools。事件分类库 0.1.0 没有 macOS wheel，`uv sync` 会从锁定的源码包编译。另两个库有对应的预编译包。
 
 ## 安装 Python 依赖并启动 CLI
 
@@ -117,7 +119,7 @@ uv run --no-sync python -B tools/package_app.py --workbench $web
 
 ### 固定多平台构建输入
 
-LAU 发版时选一次工作台版本。`win-amd64`、`linux-x86_64`、`macos-arm64` 共用同一份固定记录和静态包，常规发版共六个便携包。各平台从同一份 `uv.lock` 安装对应的原生 wheel，完整版的 `BUILD.json` 记录版本、文件名和锁定的摘要。下例只生成本地构建输入。
+LAU 发版时选一次工作台版本。`win-amd64`、`linux-x86_64`、`macos-arm64` 共用同一份固定记录和静态包，常规发版共六个便携包。各平台使用同一份 `uv.lock`。完整版的 `BUILD.json` 目前记录 `league-tools` 与 `pyvgmstream` 的 wheel 版本、文件名和锁定摘要。发版前还需核对事件分类库的构建来源、许可和成品，特别是 macOS arm64 的源码构建。下例只生成本地构建输入。
 
 ~~~powershell
 $lock = '.temp/workbench/workbench-lock.json'
@@ -147,4 +149,4 @@ uv run --no-project --offline --python 3.15 python -B tools/package_app.py --var
 
 在主仓根目录运行 `uv build` 或 `uv build --wheel`。wheel 和源码分发包**仅包含 Python API**，带上共用错误说明、技能词和分类名称，排除顶层 `__main__.py`、`cli_*.py`、`web/` 和 `i18n/workbench/`。构建时无需编译前端。
 
-在独立的 Python 3.15 环境中验证时，同时安装配套的 `lol-audio-unpack`、`league-tools` 和 `pyvgmstream` 三个 wheel。两个依赖都要选匹配系统和架构的原生包。调用方式见 [Python API](api/python_api.md)。
+在独立的 Python 3.15 环境中安装 `lol-audio-unpack` wheel 和上文列出的三个原生依赖。离线安装时，先备齐与系统和架构匹配的 wheel。调用方式见 [Python API](api/python_api.md)。

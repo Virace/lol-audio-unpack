@@ -137,11 +137,23 @@ wheels = [
 ]
 
 [[package]]
+name = "lol-audio-event-semantics"
+version = "0.1.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/d7/84/9db84f855b5a1ee72c9d27858cc67ce246471d90f36a4c0410176d2bbd54/lol_audio_event_semantics-0.1.0.tar.gz", hash = "sha256:091e1ce1d65bfde7fcaa31f8ad67c597ecc7f536dfa00d3655e3d88bb5baf7f2", size = 28892, upload-time = "2026-12-22T22:42:00.368Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/50/50/ec6db1d6c2772ad344c864c4ca48f899a30a1d4d22d58a83b98b532e33f7/lol_audio_event_semantics-0.1.0-cp310-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:be69cd62d9bd64d7839387a70788e3d958718b66f879c0a9007848f7746bdac7", size = 235766, upload-time = "2026-12-22T22:41:56.975Z" },
+    { url = "https://files.pythonhosted.org/packages/2b/bf/a30c5baa3535a1fa6d3139425b799e3d9c272c6aa90bb653ff5bd559cfdb/lol_audio_event_semantics-0.1.0-cp310-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:d2a71b776f1c94d4031540d9c00ea12e31ca039b74f0330dec3bb263b66dd2cb", size = 243384, upload-time = "2026-12-22T22:41:58.181Z" },
+    { url = "https://files.pythonhosted.org/packages/0c/b5/b7a985590a37454f76b6f0a5377d2886cc6dd957e2859738ef9cc072c193/lol_audio_event_semantics-0.1.0-cp310-abi3-win_amd64.whl", hash = "sha256:25eab93c8eaeac371d57ecd89c7e225f20e9a3ece5a06a4edbab1098ae2b0caf", size = 148263, upload-time = "2026-12-22T22:41:59.218Z" },
+]
+
+[[package]]
 name = "lol-audio-unpack"
 version = "4.0.0rc2"
 source = { editable = "." }
 dependencies = [
     { name = "league-tools" },
+    { name = "lol-audio-event-semantics" },
     { name = "pyvgmstream" },
 ]
 
@@ -159,6 +171,7 @@ package = ">=3.15,<3.16"
 [package.metadata]
 requires-dist = [
     { name = "league-tools", specifier = ">=3.0.0" },
+    { name = "lol-audio-event-semantics", specifier = ">=0.1.0,<0.2" },
     { name = "pyvgmstream", specifier = ">=0.3.0" },
 ]
 

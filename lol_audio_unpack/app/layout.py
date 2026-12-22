@@ -162,7 +162,8 @@ def _description(location, events, preferred, champion, language):
     if not pair:
         return Path(location["path"]).stem.removesuffix("_audio")
     name, category = pair
-    tag, detail, _ = classify(name, category, champion)
+    hint = classify(name, category, champion)
+    tag, detail = hint.tag, hint.detail
     if tag in ("Q", "W", "E", "R"):
         action = f"{tag} {label('ability', language)}"
     elif tag == "P":

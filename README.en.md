@@ -159,7 +159,7 @@ Both comparisons ran separately from source on the same Windows 11 PC with CN cl
 
 ## Documentation & Development
 
-Run `uv sync --locked` from the LAU checkout to install the released dependencies. Use [`lau-dev` for automatic reload](docs/en/development.md#develop-with-automatic-reload). Before running `lau-web` from source, [install a matching workbench package](docs/en/development.md#install-the-workbench). The current source has been tested with [workbench v1.0.0](https://github.com/Virace/lol-audio-unpack-workbench/releases/tag/v1.0.0). The CLI and Python API run independently.
+Run `uv sync --locked` from the LAU checkout to install the dependencies. On macOS, first [install the build tools for the event classifier](docs/en/development.md#set-up-the-python-environment). Use [`lau-dev` for automatic reload](docs/en/development.md#develop-with-automatic-reload). Before running `lau-web` from source, [install a matching workbench package](docs/en/development.md#install-the-workbench). The current source has been tested with [workbench v1.0.0](https://github.com/Virace/lol-audio-unpack-workbench/releases/tag/v1.0.0). The CLI and Python API run independently.
 
 | Topic | Document |
 | --- | --- |
