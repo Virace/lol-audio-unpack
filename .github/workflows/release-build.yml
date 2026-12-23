@@ -7,6 +7,11 @@ on:
     # 分支只试构建打包相关改动。版本标签不受路径过滤。
     paths:
       - '.github/workflows/release-build.yml'
+      - '.github/workflows/macos-arm.yml'
+      - '.github/scripts/arm_*'
+      - '.github/scripts/codemagic_arm.py'
+      - '.github/scripts/verify_arm.py'
+      - 'codemagic.yaml'
       - 'tools/package_app.py'
       - 'tools/release_*.py'
       - 'tools/workbench*.py'
@@ -20,6 +25,10 @@ on:
     types: [published]
   workflow_dispatch:
     inputs:
+      arm_queue_minutes:
+        description: "Minutes to wait for a GitHub ARM64 runner (1–60)"
+        type: string
+        default: "5"
       web_version:
         description: '留空试构建两版。仅更新 full 时在原 Server 标签上指定已发布 Web 版本，不带 v'
         type: string
@@ -97,7 +106,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025, ubuntu-24.04, macos-15]
+        os: [windows-2025, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -127,13 +136,9 @@ jobs:
 
       - name: 安装锁定的发行依赖
         if: env.WEB_VERSION == ''
-        run: uv sync --locked --group package --no-build-package league-tools --no-build-package pyvgmstream
-
-      - name: 检查 macOS 目录选择脚本
-        if: env.WEB_VERSION == '' && runner.os == 'macOS'
+        shell: bash
         run: |
-          uv run --no-sync python -B -c 'from lol_audio_unpack.web.picker import _MAC_PICK; print(_MAC_PICK)' > "$RUNNER_TEMP/picker.applescript"
-          osacompile -o "$RUNNER_TEMP/picker.scpt" "$RUNNER_TEMP/picker.applescript"
+          uv sync --locked --group package --no-build-package league-tools --no-build-package pyvgmstream --no-build-package lol-audio-event-semantics
 
       - name: 按固定输入构建普通便携包或仅更新 full
         shell: bash
@@ -151,34 +156,6 @@ jobs:
             uv run --no-sync python -B tools/package_app.py "${args[@]}"
           fi
 
-      - name: 核对 macOS 成品的解码依赖
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          shopt -s nullglob
-          archives=(dist/*-macos-arm64-*.tar.gz)
-          expected=2
-          if [[ -n "$WEB_VERSION" ]]; then expected=1; fi
-          [[ ${#archives[@]} == "$expected" ]] || { echo "::error::缺少 macOS 便携包"; exit 1; }
-          for archive in "${archives[@]}"; do
-            tar -xzf "$archive" -C "$RUNNER_TEMP"
-            bundle="$RUNNER_TEMP/$(basename "$archive" .tar.gz)"
-            native=("$bundle"/lib/pyvgmstream/_native*.so)
-            [[ -f "${native[0]}" ]] || { echo "::error::$archive 缺少解码器"; exit 1; }
-            # 解码器静态链接 Vorbis 和 Ogg，便携包应能脱离 Homebrew 运行。
-            otool -l "${native[@]}" |
-              awk '$1 == "cmd" { load = ($2 == "LC_LOAD_DYLIB") } load && $1 == "name" { print $2 }' |
-              while read -r dep; do
-                case "$dep" in
-                  */libvorbis*.dylib|*/libogg*.dylib) echo "::error::$archive 仍动态链接 $dep"; exit 1 ;;
-                  /usr/lib/*|/System/Library/*) continue ;;
-                  @executable_path/*) [[ -f "$bundle/${dep#@executable_path/}" ]] && continue ;;
-                esac
-                echo "::error::$archive 的解码依赖未随包提供 $dep"
-                exit 1
-              done
-          done
-
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: packages-${{ matrix.os }}
@@ -189,8 +166,22 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+  apple-silicon:
+    needs: prepare
+    if: needs.prepare.outputs.build == 'true'
+    permissions:
+      actions: write
+      contents: read
+    uses: ./.github/workflows/macos-arm.yml
+    with:
+      source_sha: ${{ github.sha }}
+      version: ${{ needs.prepare.outputs.lock }}
+      queue_minutes: ${{ inputs.arm_queue_minutes || '5' }}
+    secrets:
+      CODEMAGIC_API_TOKEN: ${{ secrets.CODEMAGIC_API_TOKEN }}
+
   collect:
-    needs: [prepare, build]
+    needs: [prepare, build, apple-silicon]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

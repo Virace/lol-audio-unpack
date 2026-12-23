@@ -179,7 +179,8 @@ class _GitHubOnly(HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def _download(url: str, limit: int) -> bytes:
+def download_public(url: str, limit: int) -> bytes:
+    """只下载已核对的 GitHub 地址，限制响应大小与附件跳转域。"""
     request = Request(url, headers={"User-Agent": "lol-audio-unpack-release"})
     try:
         with build_opener(_GitHubOnly()).open(request, timeout=60) as result:
@@ -208,7 +209,7 @@ def _candidates(version: str | None, allow_prerelease: bool):
     page = 1
     while True:
         rows = json.loads(
-            _download(f"{_RELEASES}?per_page=100&page={page}", 8 * 1024 * 1024)
+            download_public(f"{_RELEASES}?per_page=100&page={page}", 8 * 1024 * 1024)
         )
         require(isinstance(rows, list), "GitHub Releases 没有返回版本列表")
         for row in rows:
@@ -248,7 +249,7 @@ def _select(server: str, version: str | None, allow_prerelease: bool) -> dict:
         version_order(version)
     for _, web, preview, assets in _candidates(version, allow_prerelease):
         url, asset = _published_asset(web, assets, "manifest.json")
-        data = _download(url, MAX_MANIFEST)
+        data = download_public(url, MAX_MANIFEST)
         require(len(data) == asset["size"], "工作台清单大小与发行附件不符")
         if asset.get("digest"):
             require(
@@ -330,7 +331,7 @@ def pin(
             archive = read_bytes(source, MAX_ARCHIVE)
         else:
             require(record["source"] != "local", f"本机缓存缺少 {filename}")
-            archive = _download(record["source"], MAX_ARCHIVE)
+            archive = download_public(record["source"], MAX_ARCHIVE)
         unpack(archive, record["manifest"])
     output.parent.mkdir(parents=True, exist_ok=True)
     _cache(target, archive)

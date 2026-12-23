@@ -21,7 +21,7 @@ from release_packages import (
     system_name,
 )
 from workbench_package import parse_manifest, require, version_order
-from workbench_releases import load_bundle, pin, validate_lock
+from workbench_releases import download_public, load_bundle, pin, validate_lock
 
 
 @dataclass(frozen=True)
@@ -156,13 +156,20 @@ def prepare(plan: Plan, *, replay: bool, allow_prerelease: bool) -> bool:
     return True
 
 
-def download_base(plan: Plan) -> Path:
+def download_base(plan: Plan, *, public: bool = False) -> Path:
     """每个矩阵任务只取本平台原包，摘要以准备阶段的同一份 GitHub 记录为准。"""
     require(plan.update, "未选择仅更新工作台")
     baseline = json.loads((plan.folder / "baseline.json").read_bytes())
     name = filename(plan.server, system_name(), "full")
     target = plan.folder / name
-    gh("release", "download", plan.tag, "--pattern", name, "--output", str(target))
+    if public:
+        # 外部机器只读公开的原版成品，不授予读取草稿或写入发布的权限。
+        url = f"https://github.com/Virace/lol-audio-unpack/releases/download/{plan.tag}/{name}"
+        data = download_public(url, 128 * 1024 * 1024)
+        with target.open("xb") as stream:
+            stream.write(data)
+    else:
+        gh("release", "download", plan.tag, "--pattern", name, "--output", str(target))
     require(
         "sha256:" + checksum(target) == baseline["digests"][name],
         f"原包摘要不符 {name}",

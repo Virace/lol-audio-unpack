@@ -117,6 +117,14 @@ uv run --no-sync python -B tools/package_app.py --workbench $web
 - 按发版标签命名时加 `--release-tag v4.0.0-pre.2`。便携包使用 Server 版本 `4.0.0-pre.2`，Python 包和锁文件中的规范版本号为 `4.0.0rc2`。
 - Linux 打包时用 `readelf`，macOS 的[发布构建](../.github/workflows/release-build.yml)用 `otool`，检查解码扩展是否意外链接了外部 Vorbis 或 Ogg。
 
+### Apple Silicon 构建与重试
+
+[macOS ARM64 工作流](../.github/workflows/macos-arm.yml)先请求 GitHub 机器。手动运行主工作流时，`arm_queue_minutes` 可设为 1 至 60，默认 5。只有首次排队超时、确认取消且从未分配机器时，才请求一次 Codemagic M2。两处执行同一份[构建脚本](../.github/scripts/arm_build.sh)。GitHub 核对提交、SHA-256、文件集合和 ARM64 架构后再归集。已开始的编译、测试或校验失败会停止发布。
+
+启用时，默认分支须包含调度工作流。在 GitHub 设置环境 `macos-arm-retry` 的等待时间为 120 分钟。使用 M2 时，在 Codemagic 个人账户关联本仓的 [codemagic.yaml](../codemagic.yaml)，在 GitHub Actions 配置变量 `CODEMAGIC_APP_ID` 和密钥 `CODEMAGIC_API_TOKEN`。缺少令牌、免费分钟耗尽或 M2 排队 30 分钟仍未启动时，回到 GitHub，每隔至少两小时重试，最多三次。未配置等待时间时脚本拒绝提前重试。Codemagic 只负责编译和验证，上传权限仍在 GitHub。
+
+Mac 按本次固定的工作台记录取回公开附件并核对摘要。只更新 full 时，还会按原包摘要核对旧版文件。Codemagic 只能读取已公开的原版 full，无法访问草稿。
+
 ### 固定多平台构建输入
 
 LAU 发版时选一次工作台版本。`win-amd64`、`linux-x86_64`、`macos-arm64` 共用同一份固定记录和静态包，常规发版共六个便携包。各平台使用同一份 `uv.lock`。完整版的 `BUILD.json` 目前记录 `league-tools` 与 `pyvgmstream` 的 wheel 版本、文件名和锁定摘要。发版前还需核对事件分类库的构建来源、许可和成品，特别是 macOS arm64 的源码构建。下例只生成本地构建输入。

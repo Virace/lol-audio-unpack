@@ -19,6 +19,7 @@ from workbench_package import ROOT, Bundle, parse_manifest, require
 from workbench_releases import project_version, validate_lock
 
 PLATFORMS = ("win-amd64", "linux-x86_64", "macos-arm64")
+SEMANTICS = "lol-audio-event-semantics"
 PAGE = Path("lib/lol_audio_unpack/web/dist")
 LICENSES = Path("licenses/frontend")
 RECORD = "BUILD.json"
@@ -92,8 +93,8 @@ def _locked_packages() -> dict:
     return {entry["name"]: entry for entry in lock["package"]}
 
 
-def _native_wheel(package: dict, system: str) -> dict:
-    """只接受该平台在锁里的发行包。摘要来自 uv 安装时校验的原始 wheel。"""
+def _native_source(package: dict, system: str) -> dict:
+    """记录 uv 安装时校验的发行文件。源码构建不以本机产生的 wheel 冒充上游发行物。"""
     platform_tag = {
         "win-amd64": r"win_amd64",
         "linux-x86_64": r"manylinux[\w.]+_x86_64",
@@ -104,16 +105,26 @@ def _native_wheel(package: dict, system: str) -> dict:
         for wheel in package.get("wheels", ())
         if re.fullmatch(platform_tag + r"\.whl", wheel["url"].rsplit("-", 1)[1])
     ]
+    kind = "wheel"
+    if not matches and system == "macos-arm64" and package["name"] == SEMANTICS:
+        kind = "sdist"
+        if package.get(kind):
+            matches = [package[kind]]
     require(
         "registry" in package["source"] and len(matches) == 1,
         f"无法在 uv.lock 中唯一确定 {system} 的 {package['name']} 发行包",
     )
-    wheel = matches[0]
+    source = matches[0]
     return {
         "version": package["version"],
-        "wheel": wheel["url"].rsplit("/", 1)[1],
-        "hash": wheel["hash"],
+        kind: source["url"].rsplit("/", 1)[1],
+        "hash": source["hash"],
     }
+
+
+def macos_needs_rust() -> bool:
+    """仅在锁文件要求用源码构建语义库时准备 Rust。"""
+    return "sdist" in _native_source(_locked_packages()[SEMANTICS], "macos-arm64")
 
 
 def _dependencies() -> dict:
@@ -121,7 +132,7 @@ def _dependencies() -> dict:
     result = {"python": platform.python_version(), "cx-freeze": version("cx-freeze")}
     for name in ("league-tools", "pyvgmstream"):
         installed = distribution(name)
-        record = _native_wheel(packages[name], system_name())
+        record = _native_source(packages[name], system_name())
         _, python, abi, platforms = record["wheel"].removesuffix(".whl").rsplit("-", 3)
         tags = (installed.read_text("WHEEL") or "").splitlines()
         require(
@@ -148,7 +159,7 @@ def check_dependencies(dependencies: dict, system: str) -> None:
     )
     for name in ("league-tools", "pyvgmstream"):
         require(
-            dependencies.get(name) == _native_wheel(packages[name], system),
+            dependencies.get(name) == _native_source(packages[name], system),
             f"便携包的 {name} 记录不完整或与锁不符",
         )
 

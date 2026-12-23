@@ -99,6 +99,14 @@ The default produces `cli` and `full` in `dist/` for the current platform. If an
 
 Use `--variant full` for the complete build alone. For a standalone CLI, run `uv run --no-sync python -B tools/package_app.py --variant cli` without a workbench. Both variants include licenses. The full build also includes the page bundle and its licenses. Use `--release-tag v4.0.0-pre.2` to set the Server release version for packaging. Its normalized Python version is `4.0.0rc2`.
 
+### Apple Silicon builds and retries
+
+The [macOS ARM64 workflow](../../.github/workflows/macos-arm.yml) starts on GitHub. For manual runs, set `arm_queue_minutes` to 1–60 minutes (default 5). Only the first confirmed cancellation of a job that never acquired a runner can trigger one Codemagic M2 build. Both machines run the same [build script](../../.github/scripts/arm_build.sh). GitHub checks the source commit, SHA-256 digests, filenames and ARM64 binaries before collecting the archives. A build, test or verification failure stops the release.
+
+Put the workflow on the default branch and set a 120-minute wait timer on the GitHub environment `macos-arm-retry`. For M2, connect the repository and its [codemagic.yaml](../../codemagic.yaml) to a personal Codemagic account. Set the Actions variable `CODEMAGIC_APP_ID` and secret `CODEMAGIC_API_TOKEN`. If the token is absent, free minutes run out or M2 waits 30 minutes without starting, GitHub retries up to three times at least two hours apart. The script rejects early retries. Release permissions stay on GitHub.
+
+The Mac build restores the original workbench record and checks its public asset against the pinned hash. A Web-only update also checks the previous full archive against its recorded digest. Codemagic needs that archive to be public and available. It cannot read a draft.
+
 ### Pin one input for all platforms
 
 The [release workflow](../../.github/workflows/release-build.yml) selects the Web package once for Windows x64, Linux x86_64 and macOS arm64. All three platforms use the same `uv.lock`. The full archive currently records the wheel versions, filenames and locked hashes for `league-tools` and `pyvgmstream` in `BUILD.json`. Before release, also verify the event classifier's build inputs, license files and bundled extension, especially the source build on macOS arm64. A normal release has six portable archives. To pin a local input for repeat builds, run these commands in LAU.

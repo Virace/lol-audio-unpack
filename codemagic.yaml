@@ -1,0 +1,16 @@
+workflows:
+  macos-arm-release:
+    name: Build tested Apple Silicon artifacts
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    environment:
+      xcode: latest
+    scripts:
+      - name: 验证源码并运行与 GitHub 相同的构建
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$WORKFLOW_SHA" ]]
+          bash .github/scripts/arm_build.sh
+    artifacts:
+      - macos-arm-release.zip
