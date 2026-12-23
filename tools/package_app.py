@@ -1,6 +1,7 @@
 """用 uv run --locked --group package python -B tools/package_app.py 构建本机便携包。"""
 
 import argparse
+import os
 import shutil
 import subprocess
 import sys
@@ -14,9 +15,12 @@ from zipfile import BadZipFile, ZipFile
 
 from release_packages import (
     LICENSES,
+    NATIVE_PACKAGES,
     PAGE,
+    SEMANTICS,
     describe_build,
     filename,
+    installed_dependencies,
     reuse_server,
     server_version,
     system_name,
@@ -85,10 +89,18 @@ def copy_licenses(target: Path) -> None:
     if not python.is_file():
         python = Path(sysconfig.get_path("stdlib")) / "LICENSE.txt"
     copy_file(python, licenses / "python" / "LICENSE.txt")
-    for name in ("league-tools", "pyvgmstream"):
-        for file in distribution(name).files or ():
+    for name in NATIVE_PACKAGES:
+        package = distribution(name)
+        expected = set(package.metadata.get_all("License-File", ()))
+        if name == SEMANTICS:
+            expected.update(("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES"))
+        for file in package.files or ():
             if len(file.parts) > 2 and file.parts[1] == "licenses":
-                copy_file(file.locate(), licenses.joinpath(name, *file.parts[2:]))
+                relative = PurePosixPath(*file.parts[2:])
+                copy_file(file.locate(), licenses / name / relative)
+                expected.discard(relative.as_posix())
+        if expected:
+            raise ValueError(f"{name} 缺少许可文件 {sorted(expected)}")
 
 
 def freeze(source: Path, target: Path, full: bool, version: str) -> None:
@@ -146,7 +158,11 @@ def freeze(source: Path, target: Path, full: bool, version: str) -> None:
         shutil.copytree(source / LICENSES, target / LICENSES)
     for exe in executables:
         subprocess.run(
-            [target / exe.target_name, "--help"], stdout=subprocess.DEVNULL, check=True
+            [(target / exe.target_name).resolve(), "--help"],
+            cwd=target,
+            env={**os.environ, "_LAU_VERIFY_NATIVE": "1"},
+            stdout=subprocess.DEVNULL,
+            check=True,
         )
 
 
@@ -184,6 +200,7 @@ def build(args: argparse.Namespace) -> None:
     work = Path(tempfile.mkdtemp(prefix="build-", dir=args.work_dir))
     source = work / "src"
     if not args.web_only:
+        dependencies = installed_dependencies()
         stage_server(source)
     archives = []
     for variant, path in outputs.items():
@@ -192,13 +209,14 @@ def build(args: argparse.Namespace) -> None:
         previous = None
         if args.web_only:
             previous = reuse_server(args.web_only, target, bundle)
+            dependencies = previous["dependencies"]
             bundle.extract(target / PAGE, target / LICENSES)
         else:
             if full:
                 stage_workbench(source, bundle)
             freeze(source, target, full, version)
         if full:
-            describe_build(target, bundle, previous, args.web_only)
+            describe_build(target, bundle, dependencies, previous, args.web_only)
         archives.append(archive_package(target))
 
     args.output.mkdir(parents=True, exist_ok=True)

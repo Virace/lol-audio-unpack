@@ -8,9 +8,9 @@
 
 V4 要求 **Python 3.15+**（默认标准 CPython），使用 [uv](https://docs.astral.sh/uv/getting-started/installation/) 管理环境与启动入口。
 
-只需克隆 LAU。下方命令按 [uv.lock](../uv.lock) 从 PyPI 安装 [league-tools 3.0.0](https://pypi.org/project/league-tools/3.0.0/)、[lol-audio-event-semantics 0.1.0](https://pypi.org/project/lol-audio-event-semantics/0.1.0/) 和 [pyvgmstream 0.3.0](https://pypi.org/project/pyvgmstream/0.3.0/)。Windows x64 和 Linux x86_64 可使用这三个库的预编译包。
+只需克隆 LAU。下方命令按 [uv.lock](../uv.lock) 从 PyPI 安装 [league-tools 3.0.1](https://pypi.org/project/league-tools/3.0.1/)、[lol-audio-event-semantics 0.1.0](https://pypi.org/project/lol-audio-event-semantics/0.1.0/) 和 [pyvgmstream 0.3.0](https://pypi.org/project/pyvgmstream/0.3.0/)。Windows x64、Linux x86_64 和 macOS arm64 可使用这三个库的预编译包。
 
-**macOS arm64** 上先安装 Rust、Cargo 和 Xcode Command Line Tools。事件分类库 0.1.0 没有 macOS wheel，`uv sync` 会从锁定的源码包编译。另两个库有对应的预编译包。
+如果本地仍使用缺少 macOS arm64 预编译包的旧锁文件，请更新到当前仓库的 `uv.lock` 后重新执行 `uv sync --locked`。
 
 ## 安装 Python 依赖并启动 CLI
 
@@ -108,12 +108,15 @@ $hello | ConvertTo-Json -Depth 6
 在主仓根目录用 [cx_Freeze 打包脚本](../tools/package_app.py)生成当前平台的便携包。下例沿用安装时的 `$web`，也可传入下节的固定记录。脚本直接校验指定静态包，不使用开发环境中已安装的页面。备齐 Python 依赖和本地输入后可断网打包。
 
 ~~~powershell
-uv sync --locked --group package --no-build-package league-tools --no-build-package pyvgmstream
+$wheels = @('--no-build-package', 'league-tools', '--no-build-package', 'pyvgmstream')
+if (-not $IsMacOS) { $wheels += @('--no-build-package', 'lol-audio-event-semantics') }
+uv sync --locked --group package @wheels
 uv run --no-sync python -B tools/package_app.py --workbench $web
 ~~~
 
 - 默认同时生成 `cli` 与 `full` 两个便携包（Windows 为 `.zip`，Linux / macOS 为 `.tar.gz`），输出至 `dist/`。已有同名文件时用 `--output` 指定新目录，`--work-dir` 可另设构建暂存目录。
 - 只构建命令行用 `uv run --no-sync python -B tools/package_app.py --variant cli`，无需工作台包。只构建完整版则在上例加 `--variant full`。两个包都带项目和依赖许可，完整版另含页面及其依赖许可。
+- 打包前核对三个原生扩展的实际加载路径和安装清单摘要。两种成品均用包内 `lau` 加载这三个扩展并检索亚索 R 事件，无需游戏文件。事件分类库的 `LICENSE`、`NOTICE` 和 `THIRD_PARTY_NOTICES` 位于 `licenses/lol-audio-event-semantics/`。
 - 按发版标签命名时加 `--release-tag v4.0.0-pre.2`。便携包使用 Server 版本 `4.0.0-pre.2`，Python 包和锁文件中的规范版本号为 `4.0.0rc2`。
 - Linux 打包时用 `readelf`，macOS 的[发布构建](../.github/workflows/release-build.yml)用 `otool`，检查解码扩展是否意外链接了外部 Vorbis 或 Ogg。
 
@@ -127,7 +130,9 @@ Mac 按本次固定的工作台记录取回公开附件并核对摘要。只更�
 
 ### 固定多平台构建输入
 
-LAU 发版时选一次工作台版本。`win-amd64`、`linux-x86_64`、`macos-arm64` 共用同一份固定记录和静态包，常规发版共六个便携包。各平台使用同一份 `uv.lock`。完整版的 `BUILD.json` 目前记录 `league-tools` 与 `pyvgmstream` 的 wheel 版本、文件名和锁定摘要。发版前还需核对事件分类库的构建来源、许可和成品，特别是 macOS arm64 的源码构建。下例只生成本地构建输入。
+LAU 发版时选一次工作台版本。`win-amd64`、`linux-x86_64`、`macos-arm64` 共用同一份固定记录和静态包，常规发版共六个便携包。各平台使用同一份 `uv.lock`。
+
+完整版的 `BUILD.json` 为三个原生依赖分别记录版本、发行文件名和锁定摘要。目前三个平台都使用预编译包（`wheel`）。若以后锁定的事件分类库没有 macOS arm64 wheel，允许从锁内源码包构建并记录 `sdist`。汇总成品和仅更新工作台时都会按目标平台核对这些记录。下例只生成本地构建输入。
 
 ~~~powershell
 $lock = '.temp/workbench/workbench-lock.json'

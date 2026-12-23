@@ -6,9 +6,9 @@ The [portable `full` build](../../README.en.md#download-portable-builds) include
 
 ## Set up the Python environment
 
-Clone LAU and run the commands below from its root with standard CPython 3.15 and [uv](https://docs.astral.sh/uv/getting-started/installation/). The [lock file](../../uv.lock) selects the PyPI releases of [league-tools 3.0.0](https://pypi.org/project/league-tools/3.0.0/), [lol-audio-event-semantics 0.1.0](https://pypi.org/project/lol-audio-event-semantics/0.1.0/) and [pyvgmstream 0.3.0](https://pypi.org/project/pyvgmstream/0.3.0/). All three have prebuilt wheels for Windows x64 and Linux x86_64.
+Clone LAU and run the commands below from its root with standard CPython 3.15 and [uv](https://docs.astral.sh/uv/getting-started/installation/). The [lock file](../../uv.lock) selects the PyPI releases of [league-tools 3.0.1](https://pypi.org/project/league-tools/3.0.1/), [lol-audio-event-semantics 0.1.0](https://pypi.org/project/lol-audio-event-semantics/0.1.0/) and [pyvgmstream 0.3.0](https://pypi.org/project/pyvgmstream/0.3.0/). All three have prebuilt wheels for Windows x64, Linux x86_64 and macOS arm64.
 
-On **macOS arm64**, install Rust, Cargo and the Xcode Command Line Tools first. The event classifier 0.1.0 has no macOS wheel, so `uv sync` builds it from the locked source distribution. The other two libraries have prebuilt wheels.
+If your old lock file lacks the macOS arm64 wheel, use the current repository’s `uv.lock` and run `uv sync --locked` again.
 
 Stop running LAU processes before switching from a previous environment so the native modules can be replaced.
 
@@ -91,13 +91,17 @@ With Ruff on your PATH, run `uv run --locked python -B tools/quality.py --python
 The [cx_Freeze packager](../../tools/package_app.py) verifies a specified manifest or pinned record and its adjacent archive. It does not copy the installed development pages. With dependencies and inputs cached, packaging works offline. Use the `$web` path from the install example.
 
 ~~~powershell
-uv sync --locked --group package --no-build-package league-tools --no-build-package pyvgmstream
+$wheels = @('--no-build-package', 'league-tools', '--no-build-package', 'pyvgmstream')
+if (-not $IsMacOS) { $wheels += @('--no-build-package', 'lol-audio-event-semantics') }
+uv sync --locked --group package @wheels
 uv run --no-sync python -B tools/package_app.py --workbench $web
 ~~~
 
 The default produces `cli` and `full` in `dist/` for the current platform. If an archive of that name already exists, use `--output` with a fresh directory. Set `--work-dir` to choose a staging directory.
 
 Use `--variant full` for the complete build alone. For a standalone CLI, run `uv run --no-sync python -B tools/package_app.py --variant cli` without a workbench. Both variants include licenses. The full build also includes the page bundle and its licenses. Use `--release-tag v4.0.0-pre.2` to set the Server release version for packaging. Its normalized Python version is `4.0.0rc2`.
+
+Before freezing, the packager checks each native extension’s actual import path and file hash against its installation record. It then runs the bundled `lau` in each variant to load all three extensions and search for a Yasuo R event without game files. The classifier’s `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES` are in `licenses/lol-audio-event-semantics/`.
 
 ### Apple Silicon builds and retries
 
@@ -109,7 +113,9 @@ The Mac build restores the original workbench record and checks its public asset
 
 ### Pin one input for all platforms
 
-The [release workflow](../../.github/workflows/release-build.yml) selects the Web package once for Windows x64, Linux x86_64 and macOS arm64. All three platforms use the same `uv.lock`. The full archive currently records the wheel versions, filenames and locked hashes for `league-tools` and `pyvgmstream` in `BUILD.json`. Before release, also verify the event classifier's build inputs, license files and bundled extension, especially the source build on macOS arm64. A normal release has six portable archives. To pin a local input for repeat builds, run these commands in LAU.
+The [release workflow](../../.github/workflows/release-build.yml) selects the Web package once for Windows x64, Linux x86_64 and macOS arm64. All three platforms use the same `uv.lock`. A normal release has six portable archives.
+
+The full archive’s `BUILD.json` records the version, distribution filename and locked hash for each native dependency. All three platforms currently use wheels. If a future lock lacks a macOS arm64 wheel for the event classifier, the build can use its locked source distribution and record the `sdist` instead. Release collection and Web-only updates verify these records against the target platform. To pin a local input for repeat builds, run these commands in LAU.
 
 ~~~powershell
 $lock = '.temp/workbench/workbench-lock.json'

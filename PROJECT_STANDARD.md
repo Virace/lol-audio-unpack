@@ -37,7 +37,7 @@
 
 ## 配置和依赖
 
-主仓构建 full 显式传递[固定工作台包](docs/development.md#固定多平台构建输入)，不加载工作台源码或本机已安装页面。仓库开发环境用 [tools/commands](tools/commands/pyproject.toml) 注册命令。改动打包范围时分别检查 `uv build` 和 `uv build --wheel`，确保即使本地已有页面产物，两条路径都只交付 Python API。在独立环境中从安装包调用 API，避免工作副本影响结果。
+主仓构建 full 显式传递[固定工作台包](docs/development.md#固定多平台构建输入)，不加载工作台源码或本机已安装页面。核对锁定的原生依赖来源、许可与安装记录，并从 CLI 和 full 成品加载扩展、执行事件检索。仓库开发环境用 [tools/commands](tools/commands/pyproject.toml) 注册命令。改动打包范围时分别检查 `uv build` 和 `uv build --wheel`，确保即使本地已有页面产物，两条路径都只交付 Python API。在独立环境中从安装包调用 API，避免工作副本影响结果。
 
 使用 uv 管理项目环境。默认 Python 版本、最低版本和依赖分别以 `.python-version`、`pyproject.toml` 和 `uv.lock` 为准。以标准 CPython 为运行基线。自由线程构建和 JIT 单独验证，记录导入实际依赖后的 GIL 与 JIT 状态。配置改变时核对实际安装、必要的源码构建和真实输入。各原生依赖独立维护兼容范围，默认从包索引锁定发行版。外部工作台和依赖源码按需显式指定路径，常规安装与发布不读取同级仓库。未采用的工具、入口和后端不提前加入依赖。
 

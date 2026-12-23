@@ -152,7 +152,7 @@ jobs:
           if [[ -n "$WEB_VERSION" ]]; then
             uv run --no-project --python 3.15 python -B tools/package_app.py "${args[@]}" --variant full --web-only "$BASE"
           else
-            uv run --no-sync python -B -c 'import pyvgmstream._native, league_tools._native'
+            # 打包器会在冻结前核对三库实际导入和安装记录，并从 cli/full 成品再次加载。
             uv run --no-sync python -B tools/package_app.py "${args[@]}"
           fi
 

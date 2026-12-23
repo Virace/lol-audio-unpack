@@ -10,7 +10,10 @@ import sys
 import sysconfig
 import tarfile
 import tomllib
+from base64 import urlsafe_b64encode
 from hashlib import file_digest, sha256
+from importlib import import_module
+from importlib.machinery import EXTENSION_SUFFIXES
 from importlib.metadata import distribution, version
 from pathlib import Path, PurePosixPath
 from zipfile import ZipFile
@@ -20,6 +23,7 @@ from workbench_releases import project_version, validate_lock
 
 PLATFORMS = ("win-amd64", "linux-x86_64", "macos-arm64")
 SEMANTICS = "lol-audio-event-semantics"
+NATIVE_PACKAGES = ("league-tools", SEMANTICS, "pyvgmstream")
 PAGE = Path("lib/lol_audio_unpack/web/dist")
 LICENSES = Path("licenses/frontend")
 RECORD = "BUILD.json"
@@ -127,22 +131,44 @@ def macos_needs_rust() -> bool:
     return "sdist" in _native_source(_locked_packages()[SEMANTICS], "macos-arm64")
 
 
-def _dependencies() -> dict:
-    packages = _locked_packages()
-    result = {"python": platform.python_version(), "cx-freeze": version("cx-freeze")}
-    for name in ("league-tools", "pyvgmstream"):
-        installed = distribution(name)
-        record = _native_source(packages[name], system_name())
-        _, python, abi, platforms = record["wheel"].removesuffix(".whl").rsplit("-", 3)
+def _check_installation(name: str, record: dict) -> None:
+    """核对实际加载的扩展与安装清单，避免将同名源码目录或已替换的扩展写入成品。"""
+    installed = distribution(name)
+    require(
+        installed.version == record["version"]
+        and installed.read_text("direct_url.json") is None,
+        f"{name} 并非锁定的发行包，请运行 uv sync --locked --group package",
+    )
+    if wheel := record.get("wheel"):
+        _, python, abi, platforms = wheel.removesuffix(".whl").rsplit("-", 3)
         tags = (installed.read_text("WHEEL") or "").splitlines()
         require(
-            installed.version == record["version"]
-            and installed.read_text("direct_url.json") is None
-            and any(
-                f"Tag: {python}-{abi}-{tag}" in tags for tag in platforms.split(".")
-            ),
-            f"{name} 并非锁定的发行包，请运行 uv sync --locked --group package",
+            any(f"Tag: {python}-{abi}-{tag}" in tags for tag in platforms.split(".")),
+            f"{name} 的已安装 wheel 与目标平台不符",
         )
+    module = name.replace("-", "_")
+    native = import_module(f"{module}._native")
+    path = Path(native.__file__).resolve()
+    expected = {f"{module}/_native{suffix}" for suffix in EXTENSION_SUFFIXES}
+    entry = next((f for f in installed.files or () if f.as_posix() in expected), None)
+    require(
+        entry is not None
+        and entry.locate().resolve() == path
+        and entry.hash is not None
+        and entry.hash.mode == "sha256"
+        and entry.hash.value
+        == urlsafe_b64encode(sha256(path.read_bytes()).digest()).decode().rstrip("="),
+        f"{name} 实际加载的原生扩展与安装清单不符",
+    )
+
+
+def installed_dependencies() -> dict:
+    """CLI 和 full 冻结前共用一次本机依赖核对。只换工作台时直接核对旧包记录。"""
+    packages = _locked_packages()
+    result = {"python": platform.python_version(), "cx-freeze": version("cx-freeze")}
+    for name in NATIVE_PACKAGES:
+        record = _native_source(packages[name], system_name())
+        _check_installation(name, record)
         result[name] = record
     return result
 
@@ -157,7 +183,7 @@ def check_dependencies(dependencies: dict, system: str) -> None:
         and dependencies["python"],
         "便携包的 Python 或 cx_Freeze 记录不完整或与锁不符",
     )
-    for name in ("league-tools", "pyvgmstream"):
+    for name in NATIVE_PACKAGES:
         require(
             dependencies.get(name) == _native_source(packages[name], system),
             f"便携包的 {name} 记录不完整或与锁不符",
@@ -251,7 +277,11 @@ def reuse_server(archive: Path, target: Path, bundle: Bundle) -> dict:
 
 
 def describe_build(
-    target: Path, bundle: Bundle, previous: dict | None, archive: Path | None
+    target: Path,
+    bundle: Bundle,
+    dependencies: dict,
+    previous: dict | None,
+    archive: Path | None,
 ) -> None:
     """归档前核对新页面与许可，记录确实内置的组件。"""
     validate_lock(bundle.record, bundle.record["server"])
@@ -267,7 +297,7 @@ def describe_build(
         "web": bundle.web,
         "workbench": bundle.record,
         "server_payload_sha256": frozen,
-        "dependencies": previous["dependencies"] if previous else _dependencies(),
+        "dependencies": dependencies,
     }
     check_dependencies(record["dependencies"], record["platform"])
     if previous and archive:
