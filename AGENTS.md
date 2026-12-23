@@ -4,9 +4,10 @@
 
 ## 接手时
 
-1. 确认当前 Git 根目录与工作区状态，保留用户改动。阅读 [开发规范](PROJECT_STANDARD.md) 和 [项目介绍](README.md)。按[开发环境与构建](docs/development.md#安装-python-依赖并启动-cli)安装 `uv.lock` 锁定的正式依赖，核实实际加载的原生扩展。联调本地依赖时显式传入路径，不要求相邻仓库。
-2. 产品问题看 [PRODUCT.md](PRODUCT.md)，行为边界看 [PROJECT_CONSTRAINTS.md](PROJECT_CONSTRAINTS.md)，设计依据看 [PROJECT_DESIGN.md](PROJECT_DESIGN.md)。
-3. 通过下方解析器定位本项目的外部资料，先读 `agent-context/00_CURRENT.md`，再按任务阅读对应专题。用户最新决定优先，实验结果只在原观察范围内有效。
+1. 确认当前 Git 根目录与工作区状态，保留用户改动。**只问开发进度、遗留问题或发版准备时**，通过下方解析器读 `agent-context/00_CURRENT.md`，只核对记录之后的提交、工作区变化和相关新证据。就地更新有变化的条目，没有变化直接答复。无需安装依赖、逐份翻旧计划或重跑已验证场景。用户要求复测、相关输入变化或证据冲突时再做针对性核查。
+2. 实施时阅读 [开发规范](PROJECT_STANDARD.md) 和 [项目介绍](README.md)。按[开发环境与构建](docs/development.md#安装-python-依赖并启动-cli)安装 `uv.lock` 锁定的正式依赖，核实实际加载的原生扩展。联调本地依赖时显式传入路径，不要求相邻仓库。
+3. 产品问题看 [PRODUCT.md](PRODUCT.md)，行为边界看 [PROJECT_CONSTRAINTS.md](PROJECT_CONSTRAINTS.md)，设计依据看 [PROJECT_DESIGN.md](PROJECT_DESIGN.md)。
+4. 外部资料先读 `agent-context/00_CURRENT.md`，再按任务阅读对应专题。它是唯一的长期开发进度表。完成阶段、发现问题、改变决定或发布后同步更新，分清本地改动、已发布版本、验证环境和待办顺序。证据链接到专题记录，不在进度表逐轮追加日志。
 
 ## 定位外部资料
 
@@ -20,6 +21,7 @@ python "$HOME/.agents/scripts/resolve_project_document_root.py" --project (Get-L
 
 | 相对路径 | 何时查阅 |
 | --- | --- |
+| `agent-context/00_CURRENT.md` | 查当前进度、已知问题、发版状态和下一步 |
 | `README.md` | 找完整目录、设计专题与研究证据 |
 | `agent-context/10_CONTEXT.md` | 理解项目来由、独立工具和优化目标 |
 | `agent-context/20_DECISIONS.md` | 区分已确认边界与仍可重选的方案 |
