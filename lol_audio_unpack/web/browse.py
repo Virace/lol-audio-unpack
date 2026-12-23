@@ -20,7 +20,7 @@ from ..lookup.ownership import read_units, skin_path
 from ..lookup.query import discover, query
 from ..lookup.resources import Client, recovery_error
 from ..messages import error, error_fields, localized
-from . import cache, music
+from . import cache, fragments
 from .interactions import annotate
 from .media_reads import listen, parameters, remember_links, retain, selected_media
 from .media_scope import (
@@ -253,7 +253,7 @@ def family_media(data):
         return results
 
 
-def _mark_origins(args, client, result, locations, response):
+def _mark_origins(args, client, result, response):
     tracks = response["tracks"]
     if args.lobby:
         # 大厅原件可能借用其他英雄的资产，每个位置分别保留来源。
@@ -263,7 +263,6 @@ def _mark_origins(args, client, result, locations, response):
             ):
                 row["origin"] = origin
     else:
-        music.mark_fragments(locations, tracks)
         response["origin"] = automatic.origin_for(args, client, result)
 
 
@@ -306,7 +305,8 @@ def browse(scope, *, relations=False, combined=False, stamp=None, comparison=Non
         catalog = None
         if args.champion and is_special_alias(args.champion):
             catalog = Catalog(client, args.client.resolve(), args.locale)
-        locations, links = query(args, client, result, catalog)
+        indexes = []
+        locations, links = query(args, client, result, catalog, event_indexes=indexes)
         warnings = result.get("unresolved_details", [])
         prime = result.get("champion", {}).get("prime_alias")
         if prime and not args.lobby and not relations and comparison is None:
@@ -334,7 +334,9 @@ def browse(scope, *, relations=False, combined=False, stamp=None, comparison=Non
             response["tracks"] = list(
                 _tracks(locations, base_paths, shared_media, comparison, client, result)
             )
-            _mark_origins(args, client, result, locations, response)
+            if not args.lobby:
+                fragments.mark_fragments(locations, response["tracks"], indexes)
+            _mark_origins(args, client, result, response)
         if relations or combined:
             try:
                 response["events"], links = _events(

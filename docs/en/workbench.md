@@ -38,6 +38,7 @@ In the local `full` build, LAU reads files directly. Choose a folder or enter it
    - In **Settings → Workbench**, change **Preview image** from **Loading portrait** to **Square icon**. Turn off **Show skin preview strip** and save to use larger slides. Each slide still has a checkbox.
 3. In the middle panel, try `ultimate voice`, `大招 语音`, `first encounter Yasuo`, `recall`, `BGM`, an original event name or `id:133696230`. Both languages work in either interface. Media IDs can change with a patch or audio pack. Use `R` for the champion's ability slot. Broader terms such as `大招` can also find an ultimate-ready line in the library.
 4. Use **Events** for the original names that describe when sounds play. **Media** also lists recordings with no linked event. Use **Scope** to include events without audio. With the base skin selected, **Lobby** includes pick and ban voice lines and champion select effects.
+5. Some effects and music tracks also have a short, preloaded copy of their opening. The workbench hides verified clips by default. Expand them to listen to or select the clips separately. To play or export the full recording, choose the matching WPK source under the same media ID.
 
 Switching between **Game** and **Library** clears the search and keeps separate selections for each source. To search across saved champions, use **Library → All saved**. Filter by game version and audio language, or open **Favorites**.
 

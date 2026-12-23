@@ -83,10 +83,11 @@ def describe_owners(client, references, paths, result):
             )
 
 
-def grouped_media(options, client, result, groups):
+def grouped_media(options, client, result, groups, event_indexes=None):
     """目录只扫描一次。跨库查询严格留在各自皮肤的声明集合中。"""
     paths = defaultdict(set)
     scopes = []
+    loaded = {}
     for numbers, units in groups:
         filtered = [
             u for u in units if not options.category or u.category == options.category
@@ -98,7 +99,10 @@ def grouped_media(options, client, result, groups):
         for unit in filtered:
             for path in unit.bank_path:
                 paths[path].update(numbers)
-        scopes.append((numbers, units, filtered))
+        index = EventIndex(client, units, loaded)
+        if event_indexes is not None:
+            event_indexes.append(index)
+        scopes.append((numbers, index, filtered))
 
     locations = {}
     result["sources"] = []
@@ -110,9 +114,7 @@ def grouped_media(options, client, result, groups):
             clip.location["skins"] = sorted(paths[clip.location["path"]])
 
     def relations():
-        loaded = {}
-        for numbers, units, filtered in scopes:
-            index = EventIndex(client, units, loaded)
+        for numbers, index, filtered in scopes:
             visible = {}
             for number, clips in locations.items():
                 matches = [c for c in clips if numbers[0] in c.location["skins"]]

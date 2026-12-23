@@ -92,9 +92,10 @@ def discover(options, client, result):
     return path
 
 
-def query(options, client, result, catalog=None):
+def query(options, client, result, catalog=None, *, event_indexes=None):
+    """返回位置和延迟求值的关系。需要核对预加载时可收集同次查询的事件索引。"""
     if not options.lobby:
-        return _query(options, client, result, catalog)
+        return _query(options, client, result, catalog, event_indexes)
     from .lobby import append_lobby
 
     catalog = catalog or Catalog(client, options.client.resolve(), options.locale)
@@ -115,12 +116,12 @@ def query(options, client, result, catalog=None):
             )
         locations, relations = {}, ()
     else:
-        locations, relations = _query(options, client, result, catalog)
+        locations, relations = _query(options, client, result, catalog, event_indexes)
     append_lobby(options, client, result, hero, locations)
     return locations, relations
 
 
-def _query(options, client, result, catalog):
+def _query(options, client, result, catalog, event_indexes):
     if options.champions is not None:
         catalog = Catalog(client, options.client.resolve(), options.locale)
         result.update(
@@ -159,7 +160,7 @@ def _query(options, client, result, catalog):
         if grouped:
             result["skin_ids"] = numbers
             result["declaration_groups"] = len(groups)
-            output = grouped_media(options, client, result, groups)
+            output = grouped_media(options, client, result, groups, event_indexes)
             paths = (
                 p
                 for u in units
@@ -173,6 +174,8 @@ def _query(options, client, result, catalog):
     if not units:
         raise error("bin_audio_missing")
     index = EventIndex(client, units)
+    if event_indexes is not None:
+        event_indexes.append(index)
     result["categories"] = list(dict.fromkeys(unit.category for unit in units))
     if options.category:
         units = [unit for unit in units if unit.category == options.category]
