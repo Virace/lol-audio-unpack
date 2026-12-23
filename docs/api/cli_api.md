@@ -53,6 +53,8 @@ uv run --locked lau $client Yasuo --locale zh_CN --lobby --category Lobby
 
 ## 同号媒体
 
+查英雄时，`--category` 限定原始声明。事件引用的文件可能放在另一类音频里。比如国服 16.24 中文的厄加特原皮，按 `--event Play_vo_Urgot_FirstEncounter3DAhri` 能找到 1 份语音和 7 份音效。加上 `--category Urgot_Base_VO` 仍能找到这 8 份文件。
+
 `candidates[].id` 是媒体 ID，`locations` 列出它在本次范围内的位置。国服 16.24 的地图 11 有一首音乐同时出现在普通和季节资源里。下面不限定分类，先列出四个位置，再按完整来源选普通版 WPK。
 
 ~~~powershell
@@ -134,6 +136,7 @@ uv run --locked lau $client --locale zh_CN --all-champions --all-maps --media --
 - `positions` 统计音频引用条目数，`multiple_sources` 统计出现在多个容器来源中的媒体 ID 数（因此 `positions` 可能大于唯一 ID 数）。
 - `batch.completed`、`written`、`reused`、`unavailable` 分别记录完成、新写、复用和不可用数量。导出按输出文件计，入库按引用条目计，`written_bytes` 只计新写入的音频字节。
 - `unresolved` 表示查询仍有未决缺口。审计和入库还会报告 `relations`、`relation_issues` 和 `missing_media`；批量导出逐项失败见 `export_errors`。
+- 限定 `--category` 或按 `--event` 选择部分候选时，找不到位置的播放引用仍会保留。单目标审计摘要的 `relations.missing_media` 统计受影响的事件声明数。比较时对应事件计入 `event_counts.unverified`，即使原件全部相同也会返回 `3`。
 - `query_wad_bytes` 和 `wad_bytes` 为查询阶段和请求结束时累计向 WAD 请求的字节数。`query_ms`、`pcm.ready_ms` 和 `total_ms` 都从应用开始执行时起算，不能直接相加；多目标的单项目耗时见 `targets[].ms`。
 
 ### 实例：为什么审计返回 3

@@ -116,6 +116,10 @@ audit = run(
 print(audit["status"], audit.get("totals"), audit.get("error"))
 ~~~
 
+指定 `category` 后，单目标审计摘要的 `relations["missing_media"]` 仍统计有播放引用未定位的事件声明数。比较时查看 `event_counts` 中的 `unverified`。即使原件一致，事件依据不全也会返回 `status="partial"`。
+
+英雄事件的 `category` 取自原始声明。确定文件来源请读 `candidates[].locations[]` 的 `wad` 和 `path`。同一个 VO 事件可以同时引用所选配音包的语音和主包里的音效。
+
 ## 读取音频字节
 
 `pcm=True` 只在结果中报告音频参数。要把声音交给自己的播放器，可以给 `run` 传入以下两个参数之一。请求需选中一条媒体，不能再指定批量任务、播放或文件保存。**从客户端调用这两种接口都会增量保存原件**，离线读取使用已有原件。

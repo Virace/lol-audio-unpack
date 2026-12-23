@@ -111,15 +111,15 @@ source = { directory = "tools/commands" }
 
 [[package]]
 name = "league-tools"
-version = "3.0.0"
+version = "3.0.1"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/3f/a3/685bc6601b828b56be3616221ca20c3a5a59b6a585012191c2471f2c8eb5/league_tools-3.0.0.tar.gz", hash = "sha256:77aa5967c3ecd87330119b602b4f8d0858ae1b9b693af26cfe00dc98666a805e", size = 116549, upload-time = "2026-12-21T13:33:24.872Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/98/31/defa3865a108350d40abfb47882999b7f6263df3c693c5e7eba2c42b8a04/league_tools-3.0.1.tar.gz", hash = "sha256:64bf6f524dd450d8bbceaa98b9c934bb0f559b1592891b9950176b1406eed58e", size = 116761, upload-time = "2026-12-23T09:23:53.442Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/7e/73/0913bc87c974513ad6739efbef48d7ba9c2e5b4cf06b2105f0646a48cf3b/league_tools-3.0.0-cp310-abi3-macosx_10_12_x86_64.whl", hash = "sha256:1465263aa43b0a94f795da4cac68e32145df59639534dd1a0a92af4f96ba71cc", size = 837371, upload-time = "2026-12-21T13:33:18.257Z" },
-    { url = "https://files.pythonhosted.org/packages/64/b8/ca0d11e2bbd5e8f4ebc9a234be080a65a17d4da7bd21a60a2b4b3dcd714c/league_tools-3.0.0-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:bae848e4671110deb12d225e0bea96707b8c1511f2af305c61adb5d5ef7954fb", size = 764804, upload-time = "2026-12-21T13:33:19.669Z" },
-    { url = "https://files.pythonhosted.org/packages/be/ad/a65e87c438e895f2b53d2af93248c312f01e443500c678e1a135b809356a/league_tools-3.0.0-cp310-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:08a3d14c7664474ee7e8f805bfe0ebe3b627d38464c368dfebd97050f834e1c5", size = 781329, upload-time = "2026-12-21T13:33:20.972Z" },
-    { url = "https://files.pythonhosted.org/packages/34/0d/6f2e96cb84fe53385c794315f4ce9d4d20f7f03c87385b06c0086af65c59/league_tools-3.0.0-cp310-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:f2ec1b926f33a4f725af6872794e5b9afef97a208294144086bfaa9582564805", size = 854318, upload-time = "2026-12-21T13:33:22.203Z" },
-    { url = "https://files.pythonhosted.org/packages/33/cb/54642cec6cf91a672de227b8f6169aa6484c75c82b8b1dccf8fa515014bd/league_tools-3.0.0-cp310-abi3-win_amd64.whl", hash = "sha256:1df3dcbda4dee5fe8d848827baa848c13134a7d8546cd4d4137e8f1df18acce2", size = 738475, upload-time = "2026-12-21T13:33:23.704Z" },
+    { url = "https://files.pythonhosted.org/packages/04/02/bc3a7cecfd7e2ff0a72053a757a23a5dbb9f3b3f04b63953a6558adde66b/league_tools-3.0.1-cp310-abi3-macosx_10_12_x86_64.whl", hash = "sha256:ecbcbe1febeff8ec8c40ac43513e3db9cca86a0f0ec742979d5f058392e7114b", size = 838108, upload-time = "2026-12-23T09:23:46.435Z" },
+    { url = "https://files.pythonhosted.org/packages/19/f2/27129e5b5688230f1089273a296073dc57238615a3fbaa807b6799c8f61d/league_tools-3.0.1-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:a20b361a341ed158dea3a3a11fef4566abe4abc5348923170a33863e4212fca4", size = 771292, upload-time = "2026-12-23T09:23:47.925Z" },
+    { url = "https://files.pythonhosted.org/packages/af/02/9d2d3258240a235b296040f7ed9a2fb3b1e47c5b012b59f63146c3625a3f/league_tools-3.0.1-cp310-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:68e387ef3b7e008f89f62eae65efdae2895a00727d1692fcc90c8d1cd9c63337", size = 782058, upload-time = "2026-12-23T09:23:49.291Z" },
+    { url = "https://files.pythonhosted.org/packages/6c/6f/dcfcc92989569d9b53d80144b5c3c0547d59284f2be96dbc08e931a77d59/league_tools-3.0.1-cp310-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:869db9a32b1e655cd514bda42f5fa682430da987d3368d0bfa454df9f7892ba7", size = 854838, upload-time = "2026-12-23T09:23:50.714Z" },
+    { url = "https://files.pythonhosted.org/packages/43/de/53e96497706c50296fba7ed75fdd1aae92ba44b7da9b9b09995c88489443/league_tools-3.0.1-cp310-abi3-win_amd64.whl", hash = "sha256:8dfc79cc3cc27cfa7c6f495c61264d407a7165e2774b58200f82b144ed0fc574", size = 739100, upload-time = "2026-12-23T09:23:52.052Z" },
 ]
 
 [[package]]
@@ -142,6 +142,7 @@ version = "0.1.0"
 source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/d7/84/9db84f855b5a1ee72c9d27858cc67ce246471d90f36a4c0410176d2bbd54/lol_audio_event_semantics-0.1.0.tar.gz", hash = "sha256:091e1ce1d65bfde7fcaa31f8ad67c597ecc7f536dfa00d3655e3d88bb5baf7f2", size = 28892, upload-time = "2026-12-22T22:42:00.368Z" }
 wheels = [
+    { url = "https://files.pythonhosted.org/packages/49/dd/a3d9a28b5f10e024122c1c783a01dba67cf6a1db94d818cf0313bdbf1066/lol_audio_event_semantics-0.1.0-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:f0334706c8768d6675a68a08cd24304e19017ef832d89845331b5f1d8d151b2e", size = 218967, upload-time = "2026-12-23T07:04:29.501Z" },
     { url = "https://files.pythonhosted.org/packages/50/50/ec6db1d6c2772ad344c864c4ca48f899a30a1d4d22d58a83b98b532e33f7/lol_audio_event_semantics-0.1.0-cp310-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:be69cd62d9bd64d7839387a70788e3d958718b66f879c0a9007848f7746bdac7", size = 235766, upload-time = "2026-12-22T22:41:56.975Z" },
     { url = "https://files.pythonhosted.org/packages/2b/bf/a30c5baa3535a1fa6d3139425b799e3d9c272c6aa90bb653ff5bd559cfdb/lol_audio_event_semantics-0.1.0-cp310-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:d2a71b776f1c94d4031540d9c00ea12e31ca039b74f0330dec3bb263b66dd2cb", size = 243384, upload-time = "2026-12-22T22:41:58.181Z" },
     { url = "https://files.pythonhosted.org/packages/0c/b5/b7a985590a37454f76b6f0a5377d2886cc6dd957e2859738ef9cc072c193/lol_audio_event_semantics-0.1.0-cp310-abi3-win_amd64.whl", hash = "sha256:25eab93c8eaeac371d57ecd89c7e225f20e9a3ece5a06a4edbab1098ae2b0caf", size = 148263, upload-time = "2026-12-22T22:41:59.218Z" },
@@ -170,7 +171,7 @@ package = ">=3.15,<3.16"
 
 [package.metadata]
 requires-dist = [
-    { name = "league-tools", specifier = ">=3.0.0" },
+    { name = "league-tools", specifier = ">=3.0.1" },
     { name = "lol-audio-event-semantics", specifier = ">=0.1.0,<0.2" },
     { name = "pyvgmstream", specifier = ">=0.3.0" },
 ]

@@ -5,8 +5,7 @@ from collections import defaultdict
 from league_tools import BIN
 
 from ..messages import error
-from .events import EventIndex
-from .resources import find_media, record_issue
+from .resources import record_issue
 
 
 def skin_path(alias, number):
@@ -81,48 +80,3 @@ def describe_owners(client, references, paths, result):
                     "declared_by": sorted({row[1] for row in claims}),
                 }
             )
-
-
-def grouped_media(options, client, result, groups, event_indexes=None):
-    """目录只扫描一次。跨库查询严格留在各自皮肤的声明集合中。"""
-    paths = defaultdict(set)
-    scopes = []
-    loaded = {}
-    for numbers, units in groups:
-        filtered = [
-            u for u in units if not options.category or u.category == options.category
-        ]
-        if not filtered:
-            raise error(
-                "skin_category_missing", skins=numbers, category=options.category
-            )
-        for unit in filtered:
-            for path in unit.bank_path:
-                paths[path].update(numbers)
-        index = EventIndex(client, units, loaded)
-        if event_indexes is not None:
-            event_indexes.append(index)
-        scopes.append((numbers, index, filtered))
-
-    locations = {}
-    result["sources"] = []
-    find_media(client, paths, locations, None, result)
-    if not locations:
-        raise error("declared_media_missing")
-    for clips in locations.values():
-        for clip in clips:
-            clip.location["skins"] = sorted(paths[clip.location["path"]])
-
-    def relations():
-        for numbers, index, filtered in scopes:
-            visible = {}
-            for number, clips in locations.items():
-                matches = [c for c in clips if numbers[0] in c.location["skins"]]
-                if matches:
-                    visible[number] = matches
-            for row, allowed in index.relations(
-                filtered, visible, full=not options.category
-            ):
-                yield dict(row, skins=numbers), allowed
-
-    return dict(sorted(locations.items())), relations()

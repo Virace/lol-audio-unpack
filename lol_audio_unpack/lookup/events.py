@@ -96,6 +96,7 @@ class EventIndex:
         self.loaded = {} if loaded is None else loaded
         self.graph = None
         self.linked = {}
+        self.paths = {p for unit in units for p in unit.bank_path}
         self.split = dict(split_banks(units))
         self.verified = {}
         for unit in units:
@@ -107,7 +108,11 @@ class EventIndex:
         if path not in self.verified:
             entry = self.client.unique(self.split[path])
             bank = self.load(path)[1].banks[path]
-            sounds = {s.source_id for s in bank.sounds.values() if s.source_id}
+            sounds = {
+                s.source_id
+                for s in bank.sounds.values()
+                if s.source_id and not s.is_silence
+            }
             with entry.open() as stream, BNK(stream) as audio:
                 ids = {record.id for record in audio.files}
                 if (
@@ -180,6 +185,24 @@ class EventIndex:
             self.graph = graph
         return self.graph
 
+    def needs_media(self, locations):
+        """源编号都已在目录里时，浏览原件可推迟逐条事件求值。"""
+        for path in self.linked:
+            try:
+                bank = self.load(path)[1].banks[path]
+            except OSError, EOFError, ValueError:
+                # 事件读取失败由 relations 按声明报告，不影响其余事件补查。
+                return True
+            if any(s.source_id not in locations for s in bank.sounds.values()):
+                return True
+            if any(
+                n not in locations
+                for track in bank.music_tracks.values()
+                for n in track.file_ids
+            ):
+                return True
+        return False
+
     def companions(self, resolution, missing, allowed):
         """缺位置时核对同一声明范围中的其他图，仅补动作和全部边一致的分支。"""
         if not missing or resolution.status != "complete":
@@ -229,7 +252,7 @@ class EventIndex:
             banks.update(dict.fromkeys(sorted(paths)))
         return banks, allowed, resolution
 
-    def relations(self, units, locations, *, full=True):
+    def relations(self, units, locations, *, supplement=None):
         """入库时按声明保留关系缺口。未解析的动作不妨碍独立保存原始媒体。"""
         for declaration in declarations(units):
             row = declaration.describe()
@@ -249,16 +272,17 @@ class EventIndex:
                 evidence = self.companions(resolution, missing, allowed)
                 if evidence:
                     row["companions"] = evidence
-                if full:
-                    absent = sorted(
-                        n
-                        for n, banks in allowed.items()
-                        if not any(
-                            c.location["path"] in banks for c in locations.get(n, ())
-                        )
+                absent = sorted(
+                    n
+                    for n, banks in allowed.items()
+                    if not any(
+                        c.location["path"] in banks for c in locations.get(n, ())
                     )
-                    if absent:
-                        row["missing_media"] = absent
+                )
+                if absent and supplement is not None:
+                    absent = supplement(absent, allowed)
+                if absent:
+                    row["missing_media"] = absent
             except (OSError, EOFError, ValueError) as exc:
                 # 原始声明还会写入固定清单，不能因两次执行的界面语言不同而冲突。
                 yield dict(row, status="failed", **error_fields(exc, language="zh")), {}

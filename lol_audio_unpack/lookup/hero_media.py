@@ -1,0 +1,170 @@
+"""同一英雄的主包和所选语言包共查媒体。事件图、声明与物理来源保持独立。"""
+
+from collections import defaultdict
+from functools import cached_property, partial
+
+from ..messages import error
+from .events import EventIndex
+from .exclusive import MediaIndex
+from .ownership import read_units, skin_path
+from .resources import find_media
+
+
+class HeroMedia:
+    """只在播放引用缺位置时补查。不同皮肤共用目录和重复内容的核对结果。"""
+
+    def __init__(self, options, client, result, references=None):
+        self.options = options
+        self.client = client
+        self.result = result
+        self.references = references
+        self.media = MediaIndex(client)
+        self.scanned = set()
+        self.inventory = {}
+        self.sources = {}
+        self.locations = {}
+
+    def _scan(self, paths, wanted=None):
+        extra = sorted(set(paths) - self.scanned)
+        if not extra:
+            return
+        # 精确事件只需本次缺少的编号。批量查找复用目录，不预读每份 WEM。
+        allowed = (
+            dict.fromkeys(wanted, frozenset(extra)) if wanted is not None else None
+        )
+        report = {"sources": []}
+        found = {}
+        find_media(self.client, extra, found, allowed, report)
+        if report.get("unresolved"):
+            raise error("selection_incomplete")
+        for n, clips in found.items():
+            self.inventory.setdefault(n, []).extend(clips)
+        self.sources.update((s["path"], s) for s in report["sources"])
+        self.scanned.update(extra)
+
+    @cached_property
+    def _other_skins(self):
+        if self.references is not None:
+            return {claims[0][3] for claims in self.references.values()}
+        # 单皮肤入口可只提供游戏 WAD。完整皮肤 ID 的末三位是皮肤号，
+        # 只在这对 WAD 的目录里查本英雄的 BIN，不依赖大厅名单。
+        paths = set()
+        for number in range(1000):
+            if number == self.options.skin:
+                continue
+            path = skin_path(self.options.champion, number)
+            if any(wad.find_entries(path) for wad in self.client.files.values()):
+                _, units = read_units(self.client, path)
+                paths.update(p for u in units for p in u.bank_path)
+        return paths
+
+    def _unique(self, number, clips):
+        if not clips or any(
+            c.location.get("recovery_issue") or not c.location["bytes"] for c in clips
+        ):
+            return None
+        if len(clips) > 1:
+            if len({c.location["source"] for c in clips}) != len(clips):
+                return None
+            if len({c.location["bytes"] for c in clips}) != 1:
+                return None
+            keys = [self.media.position(number, c) for c in clips]
+            if len({self.media.digest(k) for k in keys}) != 1:
+                return None
+        # 同内容的跨皮肤副本只补一个可重现的位置。原目录已有的位置仍全部保留。
+        return min(clips, key=lambda c: c.location["source"])
+
+    def supplement(self, index, skins, missing, allowed):
+        """优先本组声明，再查该英雄其余目录。未找到或有内容冲突的编号仍报缺口。"""
+        wanted = missing if self.options.event else None
+        if wanted is not None:
+            # 精确查找已经检索过这些编号共同允许的全部目录。
+            self.scanned.update(set.intersection(*(allowed[n] for n in missing)))
+        self._scan(index.paths, wanted)
+        local = {
+            n: [
+                c
+                for c in self.inventory.get(n, ())
+                if c.location["path"] in index.paths
+            ]
+            for n in missing
+        }
+        if not all(local.values()):
+            self._scan(self._other_skins, wanted)
+        absent = []
+        for n, matches in local.items():
+            clip = self._unique(n, matches or self.inventory.get(n))
+            if clip is None:
+                absent.append(n)
+                continue
+            path = clip.location["path"]
+            allowed[n].add(path)
+            if skins:
+                members = clip.location.get("skins", ())
+                clip.location["skins"] = sorted(set(members).union(skins))
+            visible = self.locations.setdefault(n, [])
+            if clip not in visible:
+                visible.append(clip)
+            if path in self.sources:
+                self.result["sources"].append(self.sources.pop(path))
+        return absent
+
+    def enumerate(self, paths, scopes):
+        """目录只枚举一次。先按原始声明选位置，再仅加入选中事件实际引用的文件。"""
+        self.result["sources"] = []
+        find_media(self.client, paths, self.locations, None, self.result)
+        self.scanned.update(paths)
+        self.inventory = {n: list(clips) for n, clips in self.locations.items()}
+        for clips in self.locations.values():
+            for clip in clips:
+                if members := paths[clip.location["path"]]:
+                    clip.location["skins"] = sorted(members)
+
+        relations = []
+        for numbers, index, units in scopes:
+            selected = {p for u in units for p in u.bank_path}
+            visible = {}
+            for n, clips in self.locations.items():
+                matches = [c for c in clips if c.location["path"] in selected]
+                if matches:
+                    visible[n] = matches
+            supplement = partial(self.supplement, index, numbers)
+            rows = index.relations(units, visible, supplement=supplement)
+            if (
+                self.options.batch
+                or self.options.category
+                or index.needs_media(visible)
+            ):
+                rows = list(rows)
+            relations.append((numbers, rows))
+        if not self.locations:
+            raise error("declared_media_missing")
+        return dict(sorted(self.locations.items())), _relations(relations)
+
+
+def _relations(groups):
+    for numbers, rows in groups:
+        for row, allowed in rows:
+            if numbers:
+                row["skins"] = numbers
+            yield row, allowed
+
+
+def grouped_media(pool, groups, event_indexes=None):
+    """每组只解析自身的事件图。不同组的同号媒体不自动获得事件关系。"""
+    paths = defaultdict(set)
+    scopes = []
+    loaded = {}
+    category = pool.options.category
+    for numbers, units in groups:
+        filtered = [u for u in units if not category or u.category == category]
+        if not filtered:
+            raise error("skin_category_missing", skins=numbers, category=category)
+        for unit in filtered:
+            for path in unit.bank_path:
+                paths[path].update(numbers)
+        index = EventIndex(pool.client, units, loaded)
+        if event_indexes is not None:
+            event_indexes.append(index)
+        scopes.append((numbers, index, filtered))
+    return pool.enumerate(paths, scopes)

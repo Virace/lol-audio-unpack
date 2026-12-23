@@ -6,10 +6,10 @@ from collections.abc import Collection
 from ..messages import current_language, error, error_fields
 from .catalog import Catalog, is_special_alias
 from .events import EventIndex, declarations
+from .hero_media import HeroMedia, grouped_media
 from .labels import label
 from .ownership import (
     describe_owners,
-    grouped_media,
     inspect_skins,
     read_units,
     skin_path,
@@ -93,7 +93,7 @@ def discover(options, client, result):
 
 
 def query(options, client, result, catalog=None, *, event_indexes=None):
-    """返回位置和延迟求值的关系。需要核对预加载时可收集同次查询的事件索引。"""
+    """返回位置和事件关系。需要核对预加载时可收集同次查询的事件索引。"""
     if not options.lobby:
         return _query(options, client, result, catalog, event_indexes)
     from .lobby import append_lobby
@@ -151,6 +151,7 @@ def _query(options, client, result, catalog, event_indexes):
                 return {}, ()
 
     path = discover(options, client, result)
+    references = None
     if options.ownership or grouped:
         numbers = list(skins) if options.all_skins else options.skin_ids
         groups, references = inspect_skins(
@@ -160,13 +161,15 @@ def _query(options, client, result, catalog, event_indexes):
         if grouped:
             result["skin_ids"] = numbers
             result["declaration_groups"] = len(groups)
-            output = grouped_media(options, client, result, groups, event_indexes)
-            paths = (
+            pool = HeroMedia(options, client, result, references)
+            output = grouped_media(pool, groups, event_indexes)
+            paths = {
                 p
                 for u in units
                 if not options.category or u.category == options.category
                 for p in u.bank_path
-            )
+            }
+            paths.update(s["path"] for s in result["sources"])
             describe_owners(client, references, paths, result)
             return output
     else:
@@ -201,21 +204,28 @@ def _query(options, client, result, catalog, event_indexes):
             )
         return {}, ()
 
-    locations, relations, banks = _resolve_media(options, client, units, index, result)
+    pool = HeroMedia(options, client, result, references) if options.champion else None
+    locations, relations, banks = _resolve_media(
+        options, client, units, index, result, pool
+    )
     if options.ownership:
+        banks.update(dict.fromkeys(s["path"] for s in result["sources"]))
         describe_owners(client, references, banks, result)
     if not locations:
         raise error("declared_media_missing")
     return locations, relations
 
 
-def _resolve_media(options, client, units, index, result):
+def _resolve_media(options, client, units, index, result, pool):
     """精确事件保留动作顺序，整批枚举按媒体编号排序。归属核对包含补查的事件库。"""
     allowed = None
     if options.event:
         banks, allowed, resolution = index.lookup(units, options.event, result)
     else:
         banks = dict.fromkeys(path for unit in units for path in unit.bank_path)
+        if pool is not None:
+            locations, relations = pool.enumerate(banks, [(None, index, units)])
+            return locations, relations, banks
 
     locations = {number: [] for number in allowed or ()}
     result["sources"] = []
@@ -249,9 +259,19 @@ def _resolve_media(options, client, units, index, result):
             )
             find_media(client, extra, locations, allowed, result)
             banks.update(dict.fromkeys(extra))
+        # 精确事件只保存部分候选时，也要保留查找阶段已知的缺口。
+        absent = sorted(n for n, clips in locations.items() if not clips)
+        if absent and pool is not None:
+            pool.locations = locations
+            try:
+                absent = pool.supplement(index, None, absent, allowed)
+            except (OSError, EOFError, ValueError) as exc:
+                record_issue(result, exc)
+        if absent:
+            row["missing_media"] = absent
         relations = [(row, allowed)]
     else:
-        relations = index.relations(units, locations, full=not options.category)
+        relations = index.relations(units, locations)
     return (locations if allowed else dict(sorted(locations.items()))), relations, banks
 
 

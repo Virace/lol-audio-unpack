@@ -53,6 +53,8 @@ $client = 'C:\Riot Games\League of Legends'
 
 ## Multi-Source Media
 
+For champions, `--category` filters the original declarations. A voice event can also reference files in the sound effects bank. On the CN 16.24 client with Chinese audio, `--event Play_vo_Urgot_FirstEncounter3DAhri` on base Urgot finds one voice clip and seven effects. Adding `--category Urgot_Base_VO` still returns all eight.
+
 `candidates[].id` is the Wwise media ID, and `locations` lists every container occurrence within the requested scope. For instance, on patch `16.24`, Map 11 contains a music ID (`1033476362`) present in both standard and seasonal containers plus short preload banks. List all locations first, then pass the exact `source` string to select the standard WPK track:
 
 ~~~powershell
@@ -134,6 +136,7 @@ For single-target runs, inspect `request`, `versions`, and `locale` alongside th
 - `positions` counts container audio references, whereas `multiple_sources` counts media IDs appearing in more than one container (`positions` can therefore exceed unique media IDs).
 - `batch.completed`, `written`, `reused`, and `unavailable` track delivery progress (`--export` counts output files; `--collect` counts audio references; `written_bytes` counts newly written audio bytes only).
 - `unresolved` flags incomplete resolution; `--audit` and `--collect` additionally report `relations`, `relation_issues`, and `missing_media`; per-file export failures appear in `export_errors`.
+- A `--category` filter or an explicit selection from `--event` preserves references that could not be located. In a single-target audit summary, `relations.missing_media` counts affected event declarations. A comparison counts these events in `event_counts.unverified` and returns `3` even if all originals match.
 - `query_wad_bytes` and `wad_bytes` report cumulative WAD bytes requested after query resolution and at request completion. `query_ms`, `pcm.ready_ms`, and `total_ms` are all elapsed timestamps measured from request start (do not add them together); per-target durations in batch runs live in `targets[].ms`.
 
 ### Example: Why `--audit` Can Exit With Code `3`

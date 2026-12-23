@@ -118,6 +118,10 @@ audit = run(
 print(audit["status"], audit.get("totals"), audit.get("error"))
 ~~~
 
+For a single-target audit with `category` and `summary=True`, `relations["missing_media"]` counts event declarations with missing references. Check `unverified` in `event_counts` when comparing. Incomplete evidence for an event gives `status="partial"` even if the originals match.
+
+For a champion event, `category` comes from its original declaration. Read `wad` and `path` in each entry of `candidates[].locations[]` for the actual file location. A single VO event can reference both a voice clip in the selected language pack and effects in the main archive.
+
 ## Streaming or Buffering Audio Bytes in Memory
 
 `pcm=True` only probes metadata. To consume decoded audio directly in Python (for custom players or pipelines), pass either `wav_buffer` or `on_pcm` to `run(...)` for a single selected track (cannot be combined with batch tasks, `play=True`, or file output paths). **When reading from a live game client, both interfaces incrementally archive the raw original in the local media library** (offline runs read existing originals without writing):
