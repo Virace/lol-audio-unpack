@@ -53,7 +53,7 @@
 
 同一版 LAU（Server）可能有多份完整版。只更新工作台（Web）时，新文件名会在 Server 版本后加 `-web-<版本>`。按发行页标注的 Web 版本选对应平台的 `full` 即可。只用命令行的用户无需重新下载。
 
-本地试打的 Server `4.0.0-pre.2` 和 Web `1.0.0` 完整包在 Windows x64 上约 14.7 MiB，在 Linux x86_64 上约 14.6 MiB。Windows 下用国服 `16.24.8476386` 试听亚索语音，从启动服务到收到首段音频，完整包用时约 0.50 秒，源码运行约 0.79 秒。两者均取六轮中位数，不含页面渲染和声卡播放时间。
+本地试打的 Server `4.0.0-pre.2` 和 Web `1.0.0` 完整包在 Windows x64 上约 14.9 MiB，在 Linux x86_64 上约 14.8 MiB。此前在 Windows 下用国服 `16.24.8476386` 试听亚索语音，从启动服务到收到首段音频，完整包用时约 0.50 秒，源码运行约 0.79 秒。两者均取六轮中位数，不含页面渲染和声卡播放时间。
 
 将压缩包解压到任意有写权限的目录即可使用；配置与默认媒体库自动保存在程序目录旁的 `config/` 与 `output/` 下（若放在 Windows C 盘，首次使用时需手动选择存储位置）。可直接使用本地游戏客户端或已有媒体库。
 
@@ -117,7 +117,7 @@ $client = 'D:\Games\League of Legends'
 .\lau.exe $client 亚索 --locale zh_CN --event Play_vo_Yasuo_YasuoR_cast3D --export .\Yasuo-R --format wav
 .\lau.exe $client --locale zh_CN --target 'Annie:*' --target 'Teemo:*' --target map:11 --export .\Clips --format wav --group-type
 
-# ④ 保存全客户端音频，游戏更新后对比音频与事件变化
+# ④ 保存常规英雄的全部皮肤和本地地图，游戏更新后按同一范围比较
 .\lau.exe $client --locale zh_CN --all-champions --all-maps --collect .\FullLibrary --summary --progress
 .\lau.exe $client --locale zh_CN --all-champions --all-maps --compare .\FullLibrary --changes-only
 
@@ -126,7 +126,11 @@ $client = 'D:\Games\League of Legends'
 .\lau.exe .\FullLibrary Yasuo --offline --skin 0 --export .\Offline-Yasuo --format wav
 ~~~
 
-整库命令返回 `3` 表示部分完成。国服 16.24 的同版对比中，256,431 个音频位置的内容全部一致，仍有 6,012 条事件无法核实。可在结果的 `totals` 中分别查看 `content_counts` 和 `event_counts`。
+第 ④ 步还包括 Common 公共资源。想保留大厅选用、禁用语音和选人音效，给入库和比较两条命令都加上 `--lobby`。经典模式英雄需[另选目标保存](docs/audio-and-output.md#保存当前版本的音频)。
+
+英雄事件会同时查找英雄主包和当前配音包。比如厄加特初遇阿狸的语音事件还引用了音效，按类型导出时这些音效仍在 `SFX` 目录。
+
+整库命令返回 `3` 表示部分完成。用国服 16.24 与修复前保存的同版清单对比，256,431 个音频位置的内容全部一致，仍有 6,012 条事件因新旧任一侧的信息不全而无法核实。可在 `totals` 中分别查看 `content_counts` 和 `event_counts`。只看当前客户端的缺口请用 `--audit`。
 
 V4 的第一个参数是客户端或媒体库目录，第二个是英雄。`--champions` 用于查英雄名单。更多示例见 [V3 与 V4 命令对照](docs/v3-v4.md#命令对照)。
 
@@ -152,6 +156,8 @@ V4 的第一个参数是客户端或媒体库目录，第二个是英雄。`--ch
 
 ### V3 与 V4 速度实测对比
 
+以下数据来自使用 `league-tools` 3.0.0 的 pre.2 开发版。当前源码已升级到 3.0.1，加入跨容器查找和静音识别，尚未重测这两组耗时。
+
 **从 V3.11.1 升级**，一批音频从提取到转成 WAV，耗时从 **35.03 秒降到 5.16 秒**，速度约为原来的 **6.8 倍**。我们从新目录导出安妮、基兰、拉莫斯和特朗德尔的全皮肤音频，再把其中安妮的原件离线转成 WAV。
 
 | 同一轮的两个步骤 | V3.11.1 | V4.0.0-pre.2 | 耗时减少 |
@@ -160,15 +166,15 @@ V4 的第一个参数是客户端或媒体库目录，第二个是英雄。`--ch
 | 离线转成 642 份 PCM16 WAV | 12.58 秒 | 2.00 秒 | 84.1% |
 | **两步合计** | **35.03 秒** | **5.16 秒** | **85.3%** |
 
-**从 pre.1 升级**，把命令行导出、离线转码、建库、重复入库、版本核对和工作台两次 WAV 导出各做一遍，七项合计从 **13.23 秒降到 12.66 秒**，少约 **4.3%**，四轮中有三轮更快。单独跑全量只读审计从 22.28 秒降到 11.67 秒。日常查找也更快，搜索亚索“大招”从 12.09 毫秒降到 9.64 毫秒。
+**从 pre.1 升级**，把命令行导出、离线转码、建库、重复入库、版本核对和工作台两次 WAV 导出各做一遍，七项合计从 **13.23 秒降到 12.66 秒**，少约 **4.3%**，四轮中有三轮更快。单独对常规英雄和本地地图做只读审计从 22.28 秒降到 11.67 秒。日常查找也更快，搜索亚索“大招”从 12.09 毫秒降到 9.64 毫秒。
 
 两组对照在同一台 Windows 11 电脑上分别从源码运行，使用国服 `16.24.8476386`、`zh_CN`。批量任务交替测四轮，合计取每轮总用时的中位数。两代 WEM 内容一致，WAV 的声道、采样率和帧数相同，[整数采样可能不同](docs/audio-and-output.md#同一份音频在不同系统上导出)。[查看逐项结果和复测方法](docs/v3-v4.md#预览版综合实测)
 
-**早期开发版的整库实测**中，V3.11.1 导出全部 WEM 用了 24 分 21 秒，V4 用了 7 分 33 秒，另保留 4,658 份同 ID、不同来源的音频。pre.2 未重测整库写盘。更多[整库和便携包实测](docs/v3-v4.md#同一批音频)及[不同依赖的对比](docs/performance-comparison.md)见指南。
+**早期开发版的整库实测**中，V3.11.1 导出同一批 WEM 用了 24 分 21 秒，V4 用了 7 分 33 秒，另保留 4,658 份同 ID、不同来源的音频。pre.2 未重测整库写盘。更多[整库和便携包实测](docs/v3-v4.md#同一批音频)及[不同依赖的对比](docs/performance-comparison.md)见指南。
 
 ## 进阶与开发文档
 
-克隆主仓后执行 `uv sync --locked` 安装依赖。macOS 从源码运行时，先[准备事件分类库的编译工具](docs/development.md#克隆仓库与源码目录)。用 [`lau-dev` 调试后端或联调前端](docs/development.md#调试与自动刷新)。从源码运行 `lau-web` 前，先[安装工作台静态包](docs/development.md#安装工作台页面)。当前源码已用[工作台 v1.0.0](https://github.com/Virace/lol-audio-unpack-workbench/releases/tag/v1.0.0) 验证。运行 `lau` 和调用 Python API 无需工作台。
+克隆主仓后执行 `uv sync --locked` 安装依赖。Windows x64、Linux x86_64 和 macOS Apple Silicon 均可直接安装三个原生库的预编译包。用 [`lau-dev` 调试后端或联调前端](docs/development.md#调试与自动刷新)。从源码运行 `lau-web` 前，先[安装工作台静态包](docs/development.md#安装工作台页面)。当前源码已用[工作台 v1.0.0](https://github.com/Virace/lol-audio-unpack-workbench/releases/tag/v1.0.0) 验证。运行 `lau` 和调用 Python API 无需工作台。
 
 | 我想了解什么 | 对应文档 |
 | --- | --- |

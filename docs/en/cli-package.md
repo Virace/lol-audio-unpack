@@ -84,4 +84,4 @@ To export **all** candidate recordings for that event at once, omit `--select` a
 .\lau.exe @voice --export .\Yasuo-R --format wav
 ~~~
 
-For multi-champion batch exports, full-client archiving, patch-to-patch diffing, and offline queries, continue with [CLI Arguments, Output & Exit Codes](api/cli_api.md) and [Media Library, Exported Files & Versions](audio-and-output.md).
+For multi-champion batch exports, archiving the standard roster and local maps, patch-to-patch diffing, and offline queries, continue with [CLI Arguments, Output & Exit Codes](api/cli_api.md) and [Media Library, Exported Files & Versions](audio-and-output.md).

@@ -51,7 +51,7 @@ Choose **`full`** for the graphical workbench. It includes the pages you need to
 
 One Server release can offer several full builds. When only the workbench changes, the new archive adds `-web-<version>` after the Server version. Choose the `full` archive for your platform and the Web version listed on the release page. CLI users can keep their current build.
 
-Local test builds of Server `4.0.0-pre.2` with Web `1.0.0` produced full archives of about 14.7 MiB for Windows x64 and 14.6 MiB for Linux x86_64. On Windows, the time from launching the server to receiving the first audio chunk for a Yasuo voice line from CN client `16.24.8476386` was 0.50 seconds for the full build and 0.79 seconds from source. Both figures are medians of six runs and exclude page rendering and audio device latency.
+Local test builds of Server `4.0.0-pre.2` with Web `1.0.0` produced full archives of about 14.9 MiB for Windows x64 and 14.8 MiB for Linux x86_64. In an earlier Windows test, the time from launching the server to receiving the first audio chunk for a Yasuo voice line from CN client `16.24.8476386` was 0.50 seconds for the full build and 0.79 seconds from source. Both figures are medians of six runs and exclude page rendering and audio device latency.
 
 Extract the archive into any writable folder. Configuration and the default media library live next to the executable under `config/` and `output/` (if extracted onto `C:\` on Windows, you will be prompted to pick a storage directory on first launch). Works with any regional League of Legends client (`en_US`, `ko_KR`, `ja_JP`, `zh_CN`, etc.) or an existing V4 offline library.
 
@@ -108,7 +108,7 @@ $client = 'C:\Riot Games\League of Legends'
 .\lau.exe $client Yasuo --locale en_US --event Play_vo_Yasuo_YasuoR_cast3D --export .\Yasuo-R --format wav
 .\lau.exe $client --locale en_US --target 'Annie:*' --target 'Teemo:*' --target map:11 --export .\Clips --format wav --group-type
 
-# 4. Archive the entire client into a deduplicated library, then diff changes after a game patch
+# 4. Archive the standard roster (all skins) and local maps, then compare the same selection after a patch
 .\lau.exe $client --locale en_US --all-champions --all-maps --collect .\FullLibrary --summary --progress
 .\lau.exe $client --locale en_US --all-champions --all-maps --compare .\FullLibrary --changes-only
 
@@ -117,7 +117,11 @@ $client = 'C:\Riot Games\League of Legends'
 .\lau.exe .\FullLibrary Yasuo --offline --skin 0 --export .\Offline-Yasuo --format wav
 ~~~
 
-Exit code `3` means partial completion. In a same-patch comparison on the CN 16.24 client, all 256,431 audio positions matched and 6,012 events remained unverified. See `content_counts` and `event_counts` under `totals` for the two results.
+Step 4 includes Common resources. For pick and ban lines and champion select sounds, add `--lobby` to both commands. [Archive Classic mode champions separately](docs/en/audio-and-output.md#saving-the-current-patch).
+
+Champion events can reference both the main archive and the selected language pack. For example, Urgot's first encounter with Ahri includes sound effects. Exporting by type keeps those clips in `SFX`.
+
+Exit code `3` means partial completion. Comparing CN 16.24 with an older snapshot of the same patch matched all 256,431 audio positions. Incomplete information on either side left 6,012 events unverified. See `content_counts` and `event_counts` under `totals`. Use `--audit` to check the current client alone.
 
 In V4, pass the client or library folder first and the champion second. `--champions` searches the roster. See the [V3 and V4 command comparison (Chinese)](docs/v3-v4.md#命令对照).
 
@@ -143,6 +147,8 @@ In V3, even if you only wanted to hear a single Yasuo ultimate voice line, you f
 
 ### V3 vs. V4 Benchmarks
 
+We measured both comparisons on a pre.2 development build with `league-tools` 3.0.0. The current build uses 3.0.1 and adds cross-bank lookup and silence detection. We have yet to repeat these benchmarks with those changes.
+
 **Upgrading from V3.11.1** cut the time for a batch export and conversion from **35.03 s to 5.16 s**, a **6.8× speedup**. Starting in an empty folder, we exported audio for every skin of Annie, Zilean, Rammus and Trundle, then converted Annie’s files to WAV offline.
 
 | Steps in the same run | V3.11.1 | V4.0.0-pre.2 | Time saved |
@@ -151,15 +157,15 @@ In V3, even if you only wanted to hear a single Yasuo ultimate voice line, you f
 | Convert 642 files to PCM16 WAV offline | 12.58 s | 2.00 s | 84.1% |
 | **Combined** | **35.03 s** | **5.16 s** | **85.3%** |
 
-**Upgrading from pre.1** cut the total time for seven batch tasks from **13.23 s to 12.66 s**, about **4.3%**. The new version was faster in three of four rounds. We ran five CLI tasks (export, offline conversion, initial archive, repeat archive and patch comparison) and exported WAVs twice in the Workbench. A separate read-only audit of the full client fell from 22.28 s to 11.67 s. Searching for Yasuo’s ultimate in Chinese took 9.64 ms, down from 12.09 ms.
+**Upgrading from pre.1** cut the total time for seven batch tasks from **13.23 s to 12.66 s**, about **4.3%**. The new version was faster in three of four rounds. We ran five CLI tasks (export, offline conversion, initial archive, repeat archive and patch comparison) and exported WAVs twice in the Workbench. A separate read-only audit of the standard roster and local maps fell from 22.28 s to 11.67 s. Searching for Yasuo’s ultimate in Chinese took 9.64 ms, down from 12.09 ms.
 
 Both comparisons ran separately from source on the same Windows 11 PC with CN client `16.24.8476386` and `zh_CN` audio. Batch results use four alternating rounds. Each total is the median of the per-round sums. V3 and V4 produced identical WEM contents and matching WAV channel counts, sample rates and frame counts. [Integer samples can differ](docs/en/audio-and-output.md#wav-files-across-platforms). [Full results and methodology (Chinese)](docs/v3-v4.md#预览版综合实测)
 
-**An earlier full-client export** took 24 min 21 s in V3.11.1 and 7 min 33 s in a V4 development build. V4 also kept 4,658 more files with matching IDs from different sources. We did not repeat that full export for pre.2. See the [earlier full-client and portable results](docs/v3-v4.md#同一批音频) and [dependency comparisons](docs/performance-comparison.md) (Chinese).
+**An earlier large batch export** took 24 min 21 s in V3.11.1 and 7 min 33 s in a V4 development build. V4 also kept 4,658 more files with matching IDs from different sources. We did not repeat that full export for pre.2. See the [earlier batch and portable build results](docs/v3-v4.md#同一批音频) and [dependency comparisons](docs/performance-comparison.md) (Chinese).
 
 ## Documentation & Development
 
-Run `uv sync --locked` from the LAU checkout to install the dependencies. On macOS, first [install the build tools for the event classifier](docs/en/development.md#set-up-the-python-environment). Use [`lau-dev` for automatic reload](docs/en/development.md#develop-with-automatic-reload). Before running `lau-web` from source, [install a matching workbench package](docs/en/development.md#install-the-workbench). The current source has been tested with [workbench v1.0.0](https://github.com/Virace/lol-audio-unpack-workbench/releases/tag/v1.0.0). The CLI and Python API run independently.
+Run `uv sync --locked` from the LAU checkout to install the dependencies. All three native libraries have prebuilt wheels for Windows x64, Linux x86_64 and Apple Silicon Macs. Use [`lau-dev` for automatic reload](docs/en/development.md#develop-with-automatic-reload). Before running `lau-web` from source, [install a matching workbench package](docs/en/development.md#install-the-workbench). The current source has been tested with [workbench v1.0.0](https://github.com/Virace/lol-audio-unpack-workbench/releases/tag/v1.0.0). The CLI and Python API run independently.
 
 | Topic | Document |
 | --- | --- |
