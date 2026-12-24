@@ -23,7 +23,9 @@ from workbench_releases import project_version, validate_lock
 
 PLATFORMS = ("win-amd64", "linux-x86_64", "macos-arm64")
 SEMANTICS = "lol-audio-event-semantics"
-NATIVE_PACKAGES = ("league-tools", SEMANTICS, "pyvgmstream")
+CLI_PACKAGES = ("league-tools", SEMANTICS, "pyvgmstream")
+WEB_PACKAGES = ("riotmanifest", "urllib3")
+FULL_PACKAGES = CLI_PACKAGES + WEB_PACKAGES
 PAGE = Path("lib/lol_audio_unpack/web/dist")
 LICENSES = Path("licenses/frontend")
 RECORD = "BUILD.json"
@@ -97,7 +99,7 @@ def _locked_packages() -> dict:
     return {entry["name"]: entry for entry in lock["package"]}
 
 
-def _native_source(package: dict, system: str) -> dict:
+def _dependency_source(package: dict, system: str) -> dict:
     """记录 uv 安装时校验的发行文件。源码构建不以本机产生的 wheel 冒充上游发行物。"""
     platform_tag = {
         "win-amd64": r"win_amd64",
@@ -108,6 +110,7 @@ def _native_source(package: dict, system: str) -> dict:
         wheel
         for wheel in package.get("wheels", ())
         if re.fullmatch(platform_tag + r"\.whl", wheel["url"].rsplit("-", 1)[1])
+        or (package["name"] == "urllib3" and wheel["url"].endswith("-py3-none-any.whl"))
     ]
     kind = "wheel"
     if not matches and system == "macos-arm64" and package["name"] == SEMANTICS:
@@ -128,11 +131,11 @@ def _native_source(package: dict, system: str) -> dict:
 
 def macos_needs_rust() -> bool:
     """仅在锁文件要求用源码构建语义库时准备 Rust。"""
-    return "sdist" in _native_source(_locked_packages()[SEMANTICS], "macos-arm64")
+    return "sdist" in _dependency_source(_locked_packages()[SEMANTICS], "macos-arm64")
 
 
 def _check_installation(name: str, record: dict) -> None:
-    """核对实际加载的扩展与安装清单，避免将同名源码目录或已替换的扩展写入成品。"""
+    """核对实际加载的模块与安装清单，避免将同名源码目录或已替换的扩展写入成品。"""
     installed = distribution(name)
     require(
         installed.version == record["version"]
@@ -147,9 +150,13 @@ def _check_installation(name: str, record: dict) -> None:
             f"{name} 的已安装 wheel 与目标平台不符",
         )
     module = name.replace("-", "_")
-    native = import_module(f"{module}._native")
-    path = Path(native.__file__).resolve()
-    expected = {f"{module}/_native{suffix}" for suffix in EXTENSION_SUFFIXES}
+    if name == "urllib3":
+        loaded = import_module(module)
+        expected = {f"{module}/__init__.py"}
+    else:
+        loaded = import_module(f"{module}._native")
+        expected = {f"{module}/_native{suffix}" for suffix in EXTENSION_SUFFIXES}
+    path = Path(loaded.__file__).resolve()
     entry = next((f for f in installed.files or () if f.as_posix() in expected), None)
     require(
         entry is not None
@@ -158,16 +165,16 @@ def _check_installation(name: str, record: dict) -> None:
         and entry.hash.mode == "sha256"
         and entry.hash.value
         == urlsafe_b64encode(sha256(path.read_bytes()).digest()).decode().rstrip("="),
-        f"{name} 实际加载的原生扩展与安装清单不符",
+        f"{name} 实际加载的模块与安装清单不符",
     )
 
 
-def installed_dependencies() -> dict:
+def installed_dependencies(*, full: bool) -> dict:
     """CLI 和 full 冻结前共用一次本机依赖核对。只换工作台时直接核对旧包记录。"""
     packages = _locked_packages()
     result = {"python": platform.python_version(), "cx-freeze": version("cx-freeze")}
-    for name in NATIVE_PACKAGES:
-        record = _native_source(packages[name], system_name())
+    for name in FULL_PACKAGES if full else CLI_PACKAGES:
+        record = _dependency_source(packages[name], system_name())
         _check_installation(name, record)
         result[name] = record
     return result
@@ -183,9 +190,9 @@ def check_dependencies(dependencies: dict, system: str) -> None:
         and dependencies["python"],
         "便携包的 Python 或 cx_Freeze 记录不完整或与锁不符",
     )
-    for name in NATIVE_PACKAGES:
+    for name in FULL_PACKAGES:
         require(
-            dependencies.get(name) == _native_source(packages[name], system),
+            dependencies.get(name) == _dependency_source(packages[name], system),
             f"便携包的 {name} 记录不完整或与锁不符",
         )
 

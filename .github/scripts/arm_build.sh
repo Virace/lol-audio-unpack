@@ -38,7 +38,7 @@ if [[ -f release-input/baseline.json ]]; then
   uv run --no-project --python 3.15 python -B tools/package_app.py "${args[@]}" \
     --variant full --web-only "${base[0]}"
 else
-  uv sync --locked --group package --no-build-package league-tools --no-build-package pyvgmstream
+  uv sync --locked --group package --no-build-package league-tools --no-build-package pyvgmstream --no-build-package riotmanifest
   uv run --no-sync python -B -c 'from lol_audio_unpack.web.picker import _MAC_PICK; print(_MAC_PICK)' > "$RUNNER_TEMP/picker.applescript"
   osacompile -o "$RUNNER_TEMP/picker.scpt" "$RUNNER_TEMP/picker.applescript"
   uv run --no-sync python -B tools/package_app.py "${args[@]}"

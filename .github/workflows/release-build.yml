@@ -138,7 +138,7 @@ jobs:
         if: env.WEB_VERSION == ''
         shell: bash
         run: |
-          uv sync --locked --group package --no-build-package league-tools --no-build-package pyvgmstream --no-build-package lol-audio-event-semantics
+          uv sync --locked --group package --no-build-package league-tools --no-build-package pyvgmstream --no-build-package lol-audio-event-semantics --no-build-package riotmanifest
 
       - name: 按固定输入构建普通便携包或仅更新 full
         shell: bash
@@ -152,7 +152,7 @@ jobs:
           if [[ -n "$WEB_VERSION" ]]; then
             uv run --no-project --python 3.15 python -B tools/package_app.py "${args[@]}" --variant full --web-only "$BASE"
           else
-            # 打包器会在冻结前核对三库实际导入和安装记录，并从 cli/full 成品再次加载。
+            # 冻结前核对实际导入和安装记录，再分别从 CLI 和完整版加载各自依赖。
             uv run --no-sync python -B tools/package_app.py "${args[@]}"
           fi
 

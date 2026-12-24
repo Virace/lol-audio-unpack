@@ -14,10 +14,12 @@ from pathlib import Path, PurePosixPath
 from zipfile import BadZipFile, ZipFile
 
 from release_packages import (
+    CLI_PACKAGES,
+    FULL_PACKAGES,
     LICENSES,
-    NATIVE_PACKAGES,
     PAGE,
     SEMANTICS,
+    WEB_PACKAGES,
     describe_build,
     filename,
     installed_dependencies,
@@ -82,18 +84,22 @@ def stage_workbench(source: Path, bundle: Bundle) -> None:
     bundle.extract(source / WEB / "dist", source / LICENSES)
 
 
-def copy_licenses(target: Path) -> None:
+def copy_licenses(target: Path, full: bool) -> None:
     copy_file(ROOT / "LICENSE", target / "LICENSE")
     licenses = target / "licenses"
     python = Path(sys.base_prefix) / "LICENSE.txt"
     if not python.is_file():
         python = Path(sysconfig.get_path("stdlib")) / "LICENSE.txt"
     copy_file(python, licenses / "python" / "LICENSE.txt")
-    for name in NATIVE_PACKAGES:
+    for name in FULL_PACKAGES if full else CLI_PACKAGES:
         package = distribution(name)
         expected = set(package.metadata.get_all("License-File", ()))
         if name == SEMANTICS:
             expected.update(("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES"))
+        elif name == "riotmanifest":
+            expected.update(("LICENSE", "THIRD_PARTY_NOTICES.txt"))
+        elif name == "urllib3":
+            expected.add("LICENSE.txt")
         for file in package.files or ():
             if len(file.parts) > 2 and file.parts[1] == "licenses":
                 relative = PurePosixPath(*file.parts[2:])
@@ -120,11 +126,15 @@ def freeze(source: Path, target: Path, full: bool, version: str) -> None:
     executables = [Executable(LAUNCHERS / "cli.py", target_name="lau")]
     excludes = ["tkinter", "unittest", "setuptools", "pip"]
     if full:
+        # 只读取受信任的 ASCII 域名和指定区间，未使用异步批量下载、节点发现或国际化域名。
+        excludes.extend(
+            ["riotmanifest.downloader", "riotmanifest.edge", "aiohttp", "idna"]
+        )
         executables.append(
             Executable(LAUNCHERS / "workbench.py", target_name="lau-web")
         )
     else:
-        excludes.append("lol_audio_unpack.web")
+        excludes.extend(("lol_audio_unpack.web", *WEB_PACKAGES))
     metadata = Distribution(
         {
             "name": PROJECT["name"],
@@ -153,7 +163,7 @@ def freeze(source: Path, target: Path, full: bool, version: str) -> None:
         if b"libvorbis" in dynamic or b"libogg" in dynamic:
             raise RuntimeError(f"{native} 仍动态链接 Vorbis 或 Ogg")
     filter_metadata(target / "lib" / "library.zip")
-    copy_licenses(target)
+    copy_licenses(target, full)
     if full:
         shutil.copytree(source / LICENSES, target / LICENSES)
     for exe in executables:
@@ -200,7 +210,7 @@ def build(args: argparse.Namespace) -> None:
     work = Path(tempfile.mkdtemp(prefix="build-", dir=args.work_dir))
     source = work / "src"
     if not args.web_only:
-        dependencies = installed_dependencies()
+        dependencies = installed_dependencies(full="full" in variants)
         stage_server(source)
     archives = []
     for variant, path in outputs.items():

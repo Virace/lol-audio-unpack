@@ -14,8 +14,9 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["lau-commands"]
-package = ["cx-freeze==8.8.0"]
+dev = ["lau-commands", { include-group = "workbench" }]
+workbench = ["riotmanifest==3.0.0", "urllib3>=2.8.0,<3"]
+package = ["cx-freeze==8.8.0", { include-group = "workbench" }]
 
 [tool.uv.dependency-groups]
 package = { requires-python = ">=3.15,<3.16" }
