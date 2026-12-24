@@ -86,24 +86,6 @@ def snapshot(task):
     return task
 
 
-def _public_request(payload):
-    """报告可以下载分享。保留快照与选择，去掉只用于本机服务的引用。"""
-
-    def without_ref(item):
-        if not isinstance(item, dict) or "source_ref" not in item.get("scope", {}):
-            return item
-        scope = dict(item["scope"])
-        del scope["source_ref"]
-        public = dict(item, scope=scope)
-        public.pop("key", None)
-        return public
-
-    result = without_ref(payload)
-    if "items" in result:
-        result = dict(result, items=[without_ref(item) for item in result["items"]])
-    return result
-
-
 def _shareable(value):
     """只清理分享副本。重试、定位文件和历史重跑仍使用原来的路径和任务凭据。"""
     if isinstance(value, dict):
@@ -127,11 +109,17 @@ def _shareable(value):
 
 def report(data, task, pages, payload, log):
     """分享报告不带本机绝对路径和会话凭据。"""
-    return _shareable(_report(data, task, pages, payload, log))
+    public = _shareable(_report(data, task, pages, payload, log))
+    if "target" in data and "section" not in data:
+        # 兼容旧版的文字列表必须从脱敏后的明细还原，避免原路径留在句中。
+        for section in _TEXT_LISTS:
+            if section not in public and (details := public.get(section + "_details")):
+                public[section] = [item["error"] for item in details]
+    return public
 
 
 def _report(data, task, pages, payload, log):
-    """按页读取结构化明细。下载完整报告时同时保留原有的字符串列表。"""
+    """按页读取结构化明细，保留没有结构化记录的历史说明。"""
     result = task["result"]
     if "page" in data and "section" not in data:
         raise error("task_report_page_invalid")
@@ -140,7 +128,7 @@ def _report(data, task, pages, payload, log):
             raise error("task_report_target_invalid")
         return {
             "id": task["id"],
-            "request": _public_request(payload),
+            "request": payload,
             "log": [localized(entry) for entry in log],
             **_row({k: v for k, v in result.items() if k != "targets"}),
         }
@@ -163,6 +151,6 @@ def _report(data, task, pages, payload, log):
         records = [item for part in parts for item in _read(section, part)]
         if section in _TEXT_LISTS and all(isinstance(r, dict) for r in records):
             row[section + "_details"] = records
-            records = [r["error"] for r in records]
-        row[section] = records
+        else:
+            row[section] = records
     return row
