@@ -2,6 +2,7 @@
 
 import json
 import zlib
+from pathlib import PurePath, PureWindowsPath
 
 from ..app.report import problem
 from ..lookup.labels import label
@@ -85,7 +86,33 @@ def snapshot(task):
     return task
 
 
+def _shareable(value):
+    """只清理分享副本。重试、定位文件和历史重跑仍使用原来的路径和任务凭据。"""
+    if isinstance(value, dict):
+        public = {
+            k: _shareable(v)
+            for k, v in value.items()
+            if k != "source_ref" and not (k == "key" and "scope" in value)
+        }
+        # 原说明可能已插入绝对路径，按脱敏后的参数重新生成。
+        if "error_params" in public and "error_code" in public:
+            return localized(public)
+        return public
+    if isinstance(value, (list, tuple)):
+        return [_shareable(item) for item in value]
+    if isinstance(value, (str, PurePath)):
+        text = str(value)
+        if text.startswith("/") or PureWindowsPath(text).is_absolute():
+            return "…"
+    return value
+
+
 def report(data, task, pages, payload, log):
+    """分享报告不带本机绝对路径和会话凭据。"""
+    return _shareable(_report(data, task, pages, payload, log))
+
+
+def _report(data, task, pages, payload, log):
     """按页读取结构化明细。下载完整报告时同时保留原有的字符串列表。"""
     result = task["result"]
     if "page" in data and "section" not in data:

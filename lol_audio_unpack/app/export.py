@@ -107,11 +107,13 @@ class _Writer:
         # WAD、索引和成品归并顺序均由本线程控制。后台任务只持有自己的请求副本和原件。
         number = row["id"]
         if clip is not self.previous:
+            row["stage"] = "read"
             self.data = load()
             if self.products is not None or self.options.hardlink:
                 self.digest = sha256(self.data).digest()
             self.previous = clip
 
+        row["stage"] = "write"
         single = copy(self.options)
         single.select_ids = (number,)
         single.input_ext = original_format(clip.location)
@@ -277,10 +279,19 @@ def export_files(
                     diagnostics.caught("export", exc)
                     client.check()
                     stats["unavailable"] += 1
-                    result.setdefault("export_errors", []).append(
-                        dict(row, **error_fields(exc))
-                    )
+                    fields = error_fields(exc)
+                    if fields["error_code"] in {
+                        "audio_decode_failed",
+                        "audio_payload_empty",
+                        "decoder_format_mismatch",
+                        "decode_sample_format_invalid",
+                        "pcm_first_block_invalid",
+                        "wav_stream_failed",
+                    }:
+                        row["stage"] = "decode"
+                    result.setdefault("export_errors", []).append(dict(row, **fields))
                 else:
+                    row.pop("stage", None)
                     _record(stats, row, relative, actual, outcome, length)
                     if not options.summary:
                         result["files"].append(row)

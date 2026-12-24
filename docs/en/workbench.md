@@ -59,7 +59,11 @@ With nothing checked, the export button saves the current track. Otherwise it sa
 
 ## Batch jobs and history
 
-Use **Batch** with a game client to select whole champions, individual skins or maps. You can paste IDs or internal names, for example `157, Jade_Wukong, map:11`. Selecting a champion includes Classic where available. Filtering the list keeps previously checked targets.
+Use **Batch** with an open game folder or Riot CDN manifest to select whole champions, individual skins or maps. You can paste IDs or internal names, for example `157, Jade_Wukong, map:11`. Selecting a champion includes Classic where available. Filtering the list keeps previously checked targets.
+
+If a CDN request times out, drops or hits a temporary rate limit, the local service retries that manifest or byte range up to twice. Each read has a 25-second limit including waits. Cancelling stops retries for that job. Downloads still needed by other windows continue.
+
+If one file fails, the export continues with the others. When you select both formats, a failed WAV conversion leaves the saved original in place. LAU keeps your format choice. Check the current job for the failed files and their causes, then retry only those files. Incomplete event links can also lead to a partial result, so check the file details in the report.
 
 Choose **Archive** to keep originals in the library, **Export** for separate files or **Audit** for a read-only check. Choose an audio type, then decide whether to include lobby sounds or limit the job to **Unique audio only**. The export confirmation shows example paths for the first target. If that target has no matches, other targets can still run.
 

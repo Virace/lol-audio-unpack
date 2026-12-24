@@ -137,6 +137,7 @@ def _archive(args, client, row, pairs, relations, progress):
                         {
                             "id": number,
                             "source": clip.location["source"],
+                            "stage": "archive",
                             **error_fields(exc),
                         }
                     )
@@ -215,6 +216,7 @@ def _missing_position(row, number, source, retry_files):
                 "id": number,
                 "source": source,
                 "file": name,
+                "stage": "locate",
                 **error_fields(error("export_position_missing", media_id=number)),
             }
         )

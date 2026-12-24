@@ -78,6 +78,7 @@ Open the address printed in the terminal. The globe switches between English and
 2. **Find sounds** by choosing a champion or map on the left. The English roster shows official names and titles. Try `Wukong`, `the Monkey King`, the internal alias `MonkeyKing` or the numeric ID `62`. The Chinese interface also supports nicknames and pinyin. In the middle panel, try `ultimate voice`, `大招 语音`, `R`, `VO:Laugh`, an item name or `id:133696230`. Media IDs can vary by patch and audio language. Ability names such as `Last Breath` depend on the local game data.
    - In **Find sounds** and **Batch**, [browse skins by artwork](docs/en/workbench.md#find-a-sound). Badges identify unique voices and effects. Select several skins to compare their audio.
 3. **Preview and export** by clicking a sound to play it. Use `↑` and `↓` to change tracks, `Space` to pause or resume, and the heart to save a favorite. Check the tracks you want and preview the output path. Choose WAV (16/24/32-bit PCM or float) or the original WEM or lobby OGG. **Batch** can archive or export entire champions and maps. Use **Unique audio only** to exclude shared sounds.
+   - If some exports fail, the files already saved stay in place. You can [retry just the failed files](docs/en/workbench.md#batch-jobs-and-history) in the current job.
 
 The workbench starts in **Hextech**. For a light or dark interface, choose **Settings → Workbench → Clean**. See the [Workbench guide](docs/en/workbench.md) for playback, favorites and task history.
 
