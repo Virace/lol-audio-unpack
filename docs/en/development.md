@@ -8,6 +8,8 @@ The [portable `full` build](../../README.en.md#download-portable-builds) include
 
 Clone LAU and run the commands below from its root with standard CPython 3.15 and [uv](https://docs.astral.sh/uv/getting-started/installation/). The [lock file](../../uv.lock) selects the PyPI releases of [league-tools 3.0.1](https://pypi.org/project/league-tools/3.0.1/), [lol-audio-event-semantics 0.1.0](https://pypi.org/project/lol-audio-event-semantics/0.1.0/) and [pyvgmstream 0.3.0](https://pypi.org/project/pyvgmstream/0.3.0/). All three have prebuilt wheels for Windows x64, Linux x86_64 and macOS arm64.
 
+The `workbench` dependency group adds `riotmanifest` 3.0.0 and `urllib3` to development and packaging environments. The standalone CLI archive and the Python API package omit both.
+
 If your old lock file lacks the macOS arm64 wheel, use the current repository’s `uv.lock` and run `uv sync --locked` again.
 
 Stop running LAU processes before switching from a previous environment so the native modules can be replaced.
@@ -72,7 +74,9 @@ $hello | ConvertTo-Json -Depth 6
 
 This read-only call shows the actual API version and capabilities. The local service checks Host and Origin and does not accept requests from an external website. See [protocol.py](../../lol_audio_unpack/web/protocol.py) for the API and resource format versions.
 
-The [workbench repository](https://github.com/Virace/lol-audio-unpack-workbench) maintains the interface and API contract. LAU currently targets [API 1.0 in workbench v1.0.0](https://github.com/Virace/lol-audio-unpack-workbench/tree/v1.0.0/contract/v1) and resource format 1. When upgrading, check the target release’s `contract/v1/compatibility.json` and the capabilities returned by `describe`. With `gameNames`, users can choose separate languages for game names on screen and in exports. With `skinArt`, users can view artwork when choosing skins.
+The [workbench repository](https://github.com/Virace/lol-audio-unpack-workbench) maintains the interface and API contract. The local service provides API 1.2 and remains compatible with [API 1.0 in workbench v1.0.0](https://github.com/Virace/lol-audio-unpack-workbench/tree/v1.0.0/contract/v1) and resource format 1. When upgrading, check the target release’s `contract/v1/compatibility.json` and the capabilities returned by `describe`. With `gameNames`, users can choose separate languages for game names on screen and in exports. With `skinArt`, users can view artwork when choosing skins.
+
+`capabilities.riotCdn.manifests` retains the API 1.1 list of GAME manifests. The optional `pairs` list supplies ordered GAME and LCU pairs. See `contract/v1/riot-cdn.md` in the target workbench. Send a same-origin `POST /api/inspect-manifest` using JSON for two IDs or multipart form data when either input is a file. Send the returned `source_ref` and selected `locale` to `POST /api/open-manifest`. Include the returned `source_stamp` alongside both fields in later queries. Check again after a service restart. [Input limits and caching](../../PROJECT_DESIGN.md#riot-cdn-清单) (Chinese)
 
 LAU serves the current resource revision through `POST /api/resources` and supports HTTP Range requests for `GET /preview/{key}`. Exports read the full original independently of playback. After a disconnect, check job status and history before submitting again.
 
@@ -91,7 +95,7 @@ With Ruff on your PATH, run `uv run --locked python -B tools/quality.py --python
 The [cx_Freeze packager](../../tools/package_app.py) verifies a specified manifest or pinned record and its adjacent archive. It does not copy the installed development pages. With dependencies and inputs cached, packaging works offline. Use the `$web` path from the install example.
 
 ~~~powershell
-$wheels = @('--no-build-package', 'league-tools', '--no-build-package', 'pyvgmstream')
+$wheels = @('--no-build-package', 'league-tools', '--no-build-package', 'pyvgmstream', '--no-build-package', 'riotmanifest')
 if (-not $IsMacOS) { $wheels += @('--no-build-package', 'lol-audio-event-semantics') }
 uv sync --locked --group package @wheels
 uv run --no-sync python -B tools/package_app.py --workbench $web
@@ -101,7 +105,7 @@ The default produces `cli` and `full` in `dist/` for the current platform. If an
 
 Use `--variant full` for the complete build alone. For a standalone CLI, run `uv run --no-sync python -B tools/package_app.py --variant cli` without a workbench. Both variants include licenses. The full build also includes the page bundle and its licenses. Use `--release-tag v4.0.0-pre.2` to set the Server release version for packaging. Its normalized Python version is `4.0.0rc2`.
 
-Before freezing, the packager checks each native extension’s actual import path and file hash against its installation record. It then runs the bundled `lau` in each variant to load all three extensions and search for a Yasuo R event without game files. The classifier’s `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES` are in `licenses/lol-audio-event-semantics/`.
+Before freezing, the packager checks each native extension’s actual import path and file hash against its installation record. It then runs the bundled `lau` in each variant to load the three shared extensions and search for a Yasuo R event without game files. The full build also checks the `riotmanifest` extension and `urllib3` and records all five dependencies in `BUILD.json`. The classifier’s `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES` are in `licenses/lol-audio-event-semantics/`.
 
 ### Apple Silicon builds and retries
 

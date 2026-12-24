@@ -10,6 +10,8 @@ V4 要求 **Python 3.15+**（默认标准 CPython），使用 [uv](https://docs.
 
 只需克隆 LAU。下方命令按 [uv.lock](../uv.lock) 从 PyPI 安装 [league-tools 3.0.1](https://pypi.org/project/league-tools/3.0.1/)、[lol-audio-event-semantics 0.1.0](https://pypi.org/project/lol-audio-event-semantics/0.1.0/) 和 [pyvgmstream 0.3.0](https://pypi.org/project/pyvgmstream/0.3.0/)。Windows x64、Linux x86_64 和 macOS arm64 可使用这三个库的预编译包。
 
+工作台依赖组 `workbench` 还包含 `riotmanifest` 3.0.0 和 `urllib3`。开发环境和完整版打包环境自动安装。命令行便携包和第三方 Python 包不带这两项。
+
 如果本地仍使用缺少 macOS arm64 预编译包的旧锁文件，请更新到当前仓库的 `uv.lock` 后重新执行 `uv sync --locked`。
 
 ## 安装 Python 依赖并启动 CLI
@@ -76,7 +78,9 @@ $hello | ConvertTo-Json -Depth 6
 
 服务只监听 `127.0.0.1`，仍校验 Host 与 Origin，无法直接从外部网站调用。接口版本和资源格式见 [protocol.py](../lol_audio_unpack/web/protocol.py)，各操作的输入输出见下方契约包。
 
-工作台源码和接口契约由[独立工作台仓库](https://github.com/Virace/lol-audio-unpack-workbench)维护。当前对接[工作台 v1.0.0 的 API 1.0](https://github.com/Virace/lol-audio-unpack-workbench/tree/v1.0.0/contract/v1)，资源格式为 1。升级时先核对目标版本的 `contract/v1/compatibility.json`，再看 `describe` 返回的能力。`gameNames` 支持分别选择游戏名称的显示语言和导出语言，`skinArt` 支持在选肤时查看原画。
+工作台源码和接口契约由[独立工作台仓库](https://github.com/Virace/lol-audio-unpack-workbench)维护。本机服务提供 API 1.2，兼容[工作台 v1.0.0 的 API 1.0](https://github.com/Virace/lol-audio-unpack-workbench/tree/v1.0.0/contract/v1)，资源格式为 1。升级时核对目标版本的 `contract/v1/compatibility.json` 和 `describe` 返回的能力。`gameNames` 支持分别选择游戏名称的显示语言和导出语言，`skinArt` 支持在选肤时查看原画。
+
+`capabilities.riotCdn.manifests` 保留 API 1.1 的单 GAME 列表，`pairs` 按顺序提供 GAME 和 LCU 组合。以目标工作台的 `contract/v1/riot-cdn.md` 为准。页面同源调用 `POST /api/inspect-manifest`，再用返回的 `source_ref` 和选定的 `locale` 调用 `POST /api/open-manifest`。两份 ID 用 JSON，两侧中有文件时用表单。后续查询同时带上打开结果的 `source_stamp`。重启服务后需重新检测。[输入约束与缓存](../PROJECT_DESIGN.md#riot-cdn-清单)
 
 ### 检索词与错误说明
 
@@ -108,7 +112,7 @@ $hello | ConvertTo-Json -Depth 6
 在主仓根目录用 [cx_Freeze 打包脚本](../tools/package_app.py)生成当前平台的便携包。下例沿用安装时的 `$web`，也可传入下节的固定记录。脚本直接校验指定静态包，不使用开发环境中已安装的页面。备齐 Python 依赖和本地输入后可断网打包。
 
 ~~~powershell
-$wheels = @('--no-build-package', 'league-tools', '--no-build-package', 'pyvgmstream')
+$wheels = @('--no-build-package', 'league-tools', '--no-build-package', 'pyvgmstream', '--no-build-package', 'riotmanifest')
 if (-not $IsMacOS) { $wheels += @('--no-build-package', 'lol-audio-event-semantics') }
 uv sync --locked --group package @wheels
 uv run --no-sync python -B tools/package_app.py --workbench $web
@@ -116,7 +120,7 @@ uv run --no-sync python -B tools/package_app.py --workbench $web
 
 - 默认同时生成 `cli` 与 `full` 两个便携包（Windows 为 `.zip`，Linux / macOS 为 `.tar.gz`），输出至 `dist/`。已有同名文件时用 `--output` 指定新目录，`--work-dir` 可另设构建暂存目录。
 - 只构建命令行用 `uv run --no-sync python -B tools/package_app.py --variant cli`，无需工作台包。只构建完整版则在上例加 `--variant full`。两个包都带项目和依赖许可，完整版另含页面及其依赖许可。
-- 打包前核对三个原生扩展的实际加载路径和安装清单摘要。两种成品均用包内 `lau` 加载这三个扩展并检索亚索 R 事件，无需游戏文件。事件分类库的 `LICENSE`、`NOTICE` 和 `THIRD_PARTY_NOTICES` 位于 `licenses/lol-audio-event-semantics/`。
+- 打包前核对三个共用原生扩展的实际加载路径和安装清单摘要。完整版还会核对 `riotmanifest` 原生扩展与 `urllib3`，在 `BUILD.json` 中记录五项依赖。两种成品均用包内 `lau` 加载这三个扩展并检索亚索 R 事件，无需游戏文件。事件分类库的 `LICENSE`、`NOTICE` 和 `THIRD_PARTY_NOTICES` 位于 `licenses/lol-audio-event-semantics/`。
 - 按发版标签命名时加 `--release-tag v4.0.0-pre.2`。便携包使用 Server 版本 `4.0.0-pre.2`，Python 包和锁文件中的规范版本号为 `4.0.0rc2`。
 - Linux 打包时用 `readelf`，macOS 的[发布构建](../.github/workflows/release-build.yml)用 `otool`，检查解码扩展是否意外链接了外部 Vorbis 或 Ogg。
 

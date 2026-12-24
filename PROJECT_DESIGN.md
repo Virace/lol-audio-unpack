@@ -9,7 +9,7 @@
 - [命令行](lol_audio_unpack/__main__.py)将参数转换为请求，向标准输出写最终 JSON，按需向标准错误写进度，并设置退出码。
 - [本机工作台](lol_audio_unpack/web/__main__.py)在回环地址提供构建结果和同源操作。[路由](lol_audio_unpack/web/routes.py)按设置、任务、媒体库、试听和查询安排访问与互斥。`sources.py` 识别游戏客户端、版本和音频语言，`setup.py` 管理首次确认、恢复和换目录进度，`browse.py` 按视图返回媒体目录和事件关系，默认事件视图用一次查询取得两者，关系解析失败时仍可按媒体浏览。`items.py` 用客户端装备资料匹配有播放位置的事件，将连写编号线索单列。`sharing.py` 核对皮肤和经典英雄的共享声明。[查询范围](lol_audio_unpack/web/media_scope.py)核对来源和请求身份，[按需读取](lol_audio_unpack/web/media_reads.py)服务于试听、参数和选中位置。
 - `selection.py` 按范围组织精确勾选，`batch.py` 处理对象级任务。[jobs.py](lol_audio_unpack/web/jobs.py) 在同一服务中串行受理主任务，不排队。批量期间另开一个单条另存入口，先核对主任务编号及互不重叠的输出范围。明细按页压缩，重试只沿用对应任务的范围。[选择分组](lol_audio_unpack/web/positions.py)由提交、进度和历史重跑共同使用，[交付适配](lol_audio_unpack/web/delivery.py)将工作台选项传给应用层。
-- [请求](lol_audio_unpack/app/request.py)定义和校验选择、范围、格式及冲突。[应用操作](lol_audio_unpack/app/run.py)选择本地查询或离线读取，组织审计、试听和交付。`tasks.py` 合并同一英雄的选择并逐目标执行，`report.py` 通知进度、汇总统计与诊断，统一判断是否部分完成。[媒体库](lol_audio_unpack/app/library.py)定位版本、管理共享原件和独占写入，增量记录和 `--collect` 保存的版本共用[范围与关系](lol_audio_unpack/app/manifest.py)，`collection.py` 生成目标清单、离线查询和核对变化，`layout.py` 规划独立文件名、类型与事件目录，`export.py` 负责写入与复用，`delivery.py` 负责单条保存、解码和试听。
+- [请求](lol_audio_unpack/app/request.py)定义和校验选择、范围、格式及冲突。[应用操作](lol_audio_unpack/app/run.py)选择游戏来源查询或离线读取，组织审计、试听和交付。`tasks.py` 合并同一英雄的选择并逐目标执行，`report.py` 通知进度、汇总统计与诊断，统一判断是否部分完成。[媒体库](lol_audio_unpack/app/library.py)定位版本、管理共享原件和独占写入，增量记录和 `--collect` 保存的版本共用[范围与关系](lol_audio_unpack/app/manifest.py)，`collection.py` 生成目标清单、离线查询和核对变化，`layout.py` 规划独立文件名、类型与事件目录，`export.py` 负责写入与复用，`delivery.py` 负责单条保存、解码和试听。
 - [资源查找](lol_audio_unpack/lookup/query.py)根据范围确定候选并核实选择。`catalog.py` 读取本地名单并核实经典英雄与原英雄资源包的对应，`lobby.py` 按英雄编号和语言定位大厅原件，`ownership.py` 核实共享声明，`search.py` 筛选技能线索，`labels.py` 依照分类、主体与动作段为事件展示及文件命名提供线索，`events.py` 求解播放引用，`resources.py` 对接格式库并检查来源。查找模块不依赖应用入口或终端。
 
 ### 界面、错误与自动命名
@@ -40,12 +40,26 @@
 
 [只读握手](lol_audio_unpack/web/resources.py)可在迁移时响应。describe 表明 API 版本、Server、能力和资料修订，resources 只接受同一修订。离线导出和请求从同一份进程缓存读取，版本标记随资料字节改变。默认页面遵守原有请求头与静态来源限制。未提供已声明的方法、资源损坏或版本不合时显示原因，禁止开始业务写入。
 
-[打包器](tools/package_app.py)只用明确选定的工作台清单或构建记录。发布准备按协议版本、资源格式和渠道选择一次，记录 Server 提交、有效源码与锁文件摘要、Web 来源及摘要。平台任务复用同一份输入，按 `uv.lock` 核对 `league-tools`、`lol-audio-event-semantics` 和 `pyvgmstream` 的发行文件。三平台均已锁定 wheel。若语义库缺少 macOS arm64 wheel，可从锁内源码包构建并记录原始来源。打包前核对实际导入和安装清单，两个成品都从包内加载三库并执行语义检索，完整版记录发行文件名与锁定摘要。仅更新 full 时[核对并复用旧冻结程序](tools/release_packages.py)，替换页面、工作台许可和 BUILD.json，保留 CLI 与原附件。文档站使用主仓独立的品牌图标。
+[打包器](tools/package_app.py)只用明确选定的工作台清单或构建记录。发布准备按协议版本、资源格式和渠道选择一次，记录 Server 提交、有效源码与锁文件摘要、Web 来源及摘要。平台任务复用同一份输入，按 `uv.lock` 核对 `league-tools`、`lol-audio-event-semantics` 和 `pyvgmstream` 的发行文件。完整版还核对 `riotmanifest` 和 `urllib3`。五项依赖在三平台均已锁定 wheel。若语义库缺少 macOS arm64 wheel，可从锁内源码包构建并记录原始来源。打包前核对实际导入和安装清单，两个成品都从包内加载三库并执行语义检索，完整版记录发行文件名与锁定摘要。仅更新 full 时[核对并复用旧冻结程序](tools/release_packages.py)，替换页面、工作台许可和 BUILD.json，保留 CLI 与原附件。文档站使用主仓独立的品牌图标。
 
 页面状态、交互与组件见[工作台界面实现](https://github.com/Virace/lol-audio-unpack-workbench/blob/main/PROJECT_DESIGN.md)。游戏目录的常规探测与试听优先复用内存结果，缺项从当前游戏文件按位置取。不为普通试听扫描库或写入索引。批量探测先校验每行的媒体 ID 和来源，再合并重复位置读取，按原顺序返回各行结果。开启自动保存时只登记已核实的位置。
 
 - [封面](lol_audio_unpack/web/artwork.py) 从默认资料包按单款皮肤或地图唯一的默认模式读取原画或组队背景。地图图标按同一模式取默认与选中两态。服务端按资料包文件身份缓存一份地图图标集和至多 8 张封面，每张图片不超过 4 MiB。素材缺失时保留地图编号、隐藏封面。
 - 工作台 API 1.0 的 `skinArt` 能力在 `cover` 上增加可选的 `skin_art`。用名单中的英雄内部别名和单个皮肤序号，按当前客户端声明取居中原画、加载图或方形图。离线、身份不符或缺图时返回 204。炫彩取自身 PNG。经典炫彩的图片条目缺失时，只有英雄和炫彩的关联 ID、内容 ID 均吻合才读取同客户端普通模式的同款炫彩。跨包同路径需逐字节相同，仍限制每张 4 MiB。最近 8 位英雄按默认资料包身份缓存位置，未压缩图片按区间读取，压缩图片交回格式库。仅在请求期间持有文件。预览栏开关和预览图类型通过 `profile` 保存，不参与声音查询或导出。
+
+### Riot CDN 清单
+
+本机 API 1.2 保留 `capabilities.riotCdn.manifests`，在 `pairs` 提供有序 GAME、LCU 组合，资源格式仍为 1。候选来自 [EUW1 Windows 快照](https://github.com/Morilli/riot-manifests/tree/6f3882ccb145a6ac5fafee2dd53d241276ff95e4/LoL/EUW1/windows)。两个 ID 分别保留 16 位十六进制，包括前导零。同版本可以有多组。握手和展示列表不联网。
+
+[请求正文](lol_audio_unpack/web/upload.py)仅允许同源 `inspect-manifest` 接收文件。单 GAME 继续使用 `manifest_id` 或 `file`。双 ID 的 JSON 使用 `game.manifest_id` 和 `lcu.manifest_id`。含文件的表单按角色各选一个字段，GAME 用 `game_file` 或 `game_manifest_id`，LCU 用 `lcu_file` 或 `lcu_manifest_id`。每份文件限 64 MiB，表单另限 16 KiB 开销，JSON 限 16 MiB。[输入校验](lol_audio_unpack/web/manifest_input.py)拒绝缺件、重复、混用与相同身份。整组共用可选的 `bundle_url`，按 ID 下载清单仍走官方路径。
+
+[传输](lol_audio_unpack/web/riot_transport.py)只接受 `lol.secure.dyn.riotcdn.net` 和 `lol.dyn.riotcdn.net` 的 HTTPS 公共 Bundle 目录。重定向仍须指向可信站点的同一资源。区间响应要求 206，核对范围、长度和分片内容。[检测](lol_audio_unpack/web/riot_cdn.py)分别核对 RMAN 标识与角色。GAME 配音取固定的 18 个地区与有对应主包的语言包的交集。检测和打开使用同一份列表，保留实际地区码。游戏版本来自 `content-metadata.json`，缺失时才读取游戏程序。LCU 须有客户端版本载体和 game-data 资料包，读取 `LeagueClient.exe` 或 macOS 的 `Info.plist`。只比较数值主次号，回执保留完整版本。显式提供的 LCU 失败时整组失败。
+
+[会话表](lol_audio_unpack/web/manifest_sessions.py)最多保留 8 份来源，候选空闲 10 分钟、打开后空闲 1 小时过期。检测不挤掉已打开的来源。只有默认分片地址的纯 ID 输入可复用相同组合已打开的会话。每份清单独立共享在途区间和 64 MiB 分片缓存。打开前后在设置锁内检查任务与迁移，等待读取时释放锁。请求、试听流、自动保存和后台任务各自持有引用，最后一位使用者释放后才能回收两份清单。
+
+[虚拟目录](lol_audio_unpack/lookup/game_files.py)只映射核实的游戏包和 LCU 的 `Plugins/rcp-be-lol-game-data` 资料包。WAD 通过 `EntryWindow` 读取。首次打开将英雄摘要与当前配音包和主包取交集，不逐个预读英雄详情或核实经典模式配对。皮肤、技能、图像、装备和大厅声音按需查询。核对皮肤归属时允许合并同一文件内本次必读的 BIN 区间。仅 GAME 时，[名单](lol_audio_unpack/lookup/game_catalog.py)从成对的 WAD 取英雄别名，从所选英雄的 BIN 目录取皮肤序号，不推断完整 ID 或炫彩归属。保留原始事件，不借其他客户端补充资料。
+
+`source_ref` 只在当前服务内有效。`source_stamp` 绑定按角色排序的清单 ID、每份清单的 SHA-256 和配音，列表凭据还核对当前读取会话、选择范围和文件身份。自动归档保存清单组合的身份，单 GAME 沿用原格式。收藏改用库内位置和稳定键。历史重跑从归档头重算快照，无法核实时返回 `expired`。从清单批量转码时在当前进程解码，避免把读取会话传给子进程。
 
 ### 入口调用
 
@@ -78,7 +92,7 @@ result = run(request)
 
 上图表示可依赖的信息。没有事件时也可以直接浏览媒体。从媒体库读取已保存的内容时不访问游戏源。对一个候选的试听不要求所有候选都完成求值。
 
-音频检索共用来源切换、播放器和导出入口。本机握手完成后读存储配置和工作台偏好，选择本地时跳过客户端枚举和旧收藏补存。打开已有媒体库只更新目录引用，显式更改存储位置才走迁移。库内检索按版本索引分页，跨页勾选按版本、对象、原始路径、媒体 ID 和首选事件传递。批量处理仍从客户端选取对象。手动提交的版本文字与 [source_stamp](lol_audio_unpack/web/source_stamp.py) 分开。后者由根目录、语言和两份构建元数据文件的身份生成，在受理、执行与重试时复核。它不能证明所有 WAD 都未变化，实际读文件还要按范围核对。旧页面无凭据时由首次受理绑定。
+音频检索共用来源切换、播放器和导出入口。本机握手完成后读存储配置和工作台偏好，选择本地时跳过客户端枚举和旧收藏补存。打开已有媒体库只更新目录引用，显式更改存储位置才走迁移。库内检索按版本索引分页，跨页勾选按版本、对象、原始路径、媒体 ID 和首选事件传递。批量处理从当前游戏来源选取对象。手动提交的版本文字与 [source_stamp](lol_audio_unpack/web/source_stamp.py) 分开。目录来源的凭据由根目录、语言和两份构建元数据文件的身份生成，在受理、执行与重试时复核。它不能证明所有 WAD 都未变化，实际读文件还要按范围核对。旧页面无凭据时由首次受理绑定。
 
 英雄头像和地图小图标由 `app/portraits.py` 按资料包身份批读。已建库时后台补图，空库在首次保存原件后写入。库根的 `portraits.sqlite3` 仅保存每个对象一套展示图，历史版本共用，不保存大幅原画。
 

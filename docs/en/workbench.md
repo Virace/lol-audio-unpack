@@ -8,11 +8,28 @@ Extract the **full** portable archive into a writable folder. It includes the pa
 
 Open the URL printed in the terminal, normally `http://127.0.0.1:17632/`. Use `--port 0` to pick an available port. Keep the terminal open while you work. Press `Ctrl+C` there to stop the service. The workbench runs on this computer and can access local files. Keep the port local.
 
-- Choose **Set up client** to select a detected client or browse for a folder. You can also paste the full path to the game folder, its `Game` or `LeagueClient` subfolder, or `League of Legends.app` on macOS. For WSL, enter a Linux path visible to the service.
+- Open the game source picker to select a detected client or browse for a folder. You can also paste the full path to the game folder, its `Game` or `LeagueClient` subfolder, or `League of Legends.app` on macOS. For WSL, enter a Linux path visible to the service.
 - Pick an installed audio pack and confirm the storage location. The client button at the top lets you switch clients or audio packs later. Each client remembers its last confirmed audio language.
 - With an existing workbench library, choose **Open existing library** and select the folder containing `library.json` or its parent storage folder. The workbench opens the library in place. For a separate archive made with `lau --collect`, use [CLI offline mode](audio-and-output.md#offline-selection).
 
 **Used V3?** Choose a new folder and use **Batch → Archive** to rebuild from the game client. **Open existing library** cannot import V3 output. [Which files should I keep?](audio-and-output.md#v3-output)
+
+### Use a Riot CDN manifest
+
+You can download sounds on demand without installing League. GAME provides in-game sounds and audio languages. LCU adds champion and skin names, abilities, artwork and lobby audio. Both the local service and the workbench page must support pairs. The published Web 1.0.0 has no CDN option.
+
+1. Click **Choose game source**, then **Add CDN manifest**. Inside the workbench, click the current source at the top to open the same list.
+2. Pick a pair from the list. Or click **Enter ID** or **Choose file** and supply a 16-digit hexadecimal ID or a `.manifest` file for each of GAME and LCU. You can mix IDs and files. Each file can be up to 64 MiB. The first two version numbers must match, such as `16.24`. The remaining numbers can differ.
+3. Click **Check availability**, then pick one of the detected audio languages. Leave **Bundle URL** blank for the default. Even with local manifests, LAU needs a connection to read version data and the parts of the game files you use.
+4. On first use, confirm the storage folder. Click **Add and switch**. Cancelling or a failed check leaves the previous source available.
+
+**If you only have GAME**, enter it manually and leave LCU blank. You can browse by internal champion name and skin number, preview audio and look up raw events under Common. Lists may be incomplete. Lobby lines, skin artwork and item name searches are unavailable. If LCU fails the check, correct or remove it and check again.
+
+The CDN picker lists up to 18 supported voice locales, depending on the packages in the GAME manifest. It omits `zh_TW`, `th_TH` and `vi_VN` as separate voice options. This limit applies only to CDN audio. Game data languages and local game folders are unaffected.
+
+The CDN list shows regular champions with matching game and language packages. Use a local game folder for Classic mode, which requires checking each champion’s details. Browsing or processing more targets downloads more data.
+
+Use the source menu to change audio languages. Manifests leave your default game folder unchanged. After a restart or expiry, choose a recent entry to fill in its IDs and check again. Re-enter any custom bundle URL. Originals saved by favorites, automatic saving or export remain available offline in the library. To repeat an export, keep the corresponding archive and originals.
 
 ### If your browser asks for folder access
 
@@ -25,7 +42,7 @@ In the local `full` build, LAU reads files directly. Choose a folder or enter it
 ## Language and game audio
 
 - **Interface language** starts with the first supported browser preference, falling back to English. The globe offers English and 简体中文. Confirm to save the choice locally. Your search, filters, playback position, selection and typed file name stay in place.
-- **Game audio** comes from the installed pack selected in the client menu or with `lau-web --locale`. Changing the source stops playback and reloads the tracks. [Terminal messages](api/cli_api.md#message-language) use separate preferences.
+- **Game audio** comes from the folder or manifest selected in the source menu. For a local folder you can also pass `lau-web --locale`. Changing the source stops playback and reloads the tracks. [Terminal messages](api/cli_api.md#message-language) use separate preferences.
 - **Game names** follow the interface by default. Use the roster shortcut or **Settings → Workbench** to follow game audio for champions, skins, abilities, items and maps. The shortcut hides when both choices match. Only data from the same client or saved library entry is used. A notice explains any missing translations. Original names or IDs remain visible until the preferred data becomes available.
 - **Default export names** in **Settings → Storage & export** can follow the interface or game audio independently. Override this for a single export or batch and review the [path example](audio-and-output.md#language-and-export-paths). Action labels follow the interface. Existing files stay in place, so another language may create a second copy.
 
@@ -40,7 +57,7 @@ In the local `full` build, LAU reads files directly. Choose a folder or enter it
 4. Use **Events** for the original names that describe when sounds play. **Media** also lists recordings with no linked event. Use **Scope** to include events without audio. With the base skin selected, **Lobby** includes pick and ban voice lines and champion select effects.
 5. Some effects and music tracks also have a short, preloaded copy of their opening. The workbench hides verified clips by default. Expand them to listen to or select the clips separately. To play or export the full recording, choose the matching WPK source under the same media ID.
 
-Switching between **Game** and **Library** clears the search and keeps separate selections for each source. To search across saved champions, use **Library → All saved**. Filter by game version and audio language, or open **Favorites**.
+Switching between your game source and **Library** clears the search and keeps separate selections for each source. To search across saved champions, use **Library → All saved**. Filter by game version and audio language, or open **Favorites**.
 
 ## Listen and save favorites
 
