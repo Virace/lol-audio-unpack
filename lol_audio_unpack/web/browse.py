@@ -66,7 +66,7 @@ def skin_sharing(scope):
         return found
     with ExitStack() as stack:
         client = Client(stack)
-        catalog = Catalog(client, args.client.resolve(), args.locale)
+        catalog = Catalog.for_source(client, args.client.resolve(), args.locale)
         hero = catalog.find(args.champion)
         discover(args, client, {"champion": hero})
         shared = shared_skins(client, hero["alias"], catalog.skins(hero))
@@ -169,14 +169,13 @@ def directory_response(scope, *, relations=False):
     scope = dict(scope)
     previous = scope.pop("known_stamp", None)
     combined = scope.pop("with_events", False) is True and not relations
-    stamp = scope_stamp(prepare(game_request(scope)))
+    request = prepare(game_request(scope))
+    stamp = scope_stamp(request)
     # 手动刷新只需核对文件身份，未变化时不再查询、传输整份目录。
     if not relations and previous == stamp:
         return encode({"stamp": stamp})
     names = (
-        name_stamps(Path(scope["client"]), scope["locale"])
-        if relations or combined
-        else None
+        name_stamps(request.client, scope["locale"]) if relations or combined else None
     )
     key = (stamp, relations, combined, encode(scope), names)
     cached = cache.directories.get(key)
@@ -227,7 +226,12 @@ class _Comparison:
 
 def family_media(data):
     """两种模式分别查事件和位置，只为本次联合浏览标记相同原件。"""
-    base = {"client": data["client"], "locale": data["locale"]}
+    root = game_request(data).client
+    base = {
+        k: data[k]
+        for k in ("client", "locale", "source_ref", "source_stamp")
+        if k in data
+    }
     scopes = [
         dict(base, champion=data[mode], skin_ids=data[mode + "_skins"])
         for mode in ("champion", "classic")
@@ -236,7 +240,7 @@ def family_media(data):
         raise error("family_skins_required")
     with ExitStack() as stack:
         client = Client(stack)
-        catalog = Catalog(client, Path(base["client"]).resolve(), base["locale"])
+        catalog = Catalog.for_source(client, root.resolve(), base["locale"])
         classic = catalog.find(data["classic"])
         if classic.get("prime_alias") != data["champion"]:
             raise error("family_changed")
@@ -304,7 +308,7 @@ def browse(scope, *, relations=False, combined=False, stamp=None, comparison=Non
         base_paths, base_events, shared_media = set(), set(), set()
         catalog = None
         if args.champion and is_special_alias(args.champion):
-            catalog = Catalog(client, args.client.resolve(), args.locale)
+            catalog = Catalog.for_source(client, args.client.resolve(), args.locale)
         indexes = []
         locations, links = query(args, client, result, catalog, event_indexes=indexes)
         warnings = result.get("unresolved_details", [])

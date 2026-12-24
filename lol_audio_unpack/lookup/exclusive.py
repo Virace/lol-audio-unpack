@@ -89,7 +89,7 @@ def exclusive_pairs(args, client, row, pairs, catalog):
     """经典以普通版所有款式为基准，普通款式只排除原皮和自身主款共用的内容。"""
     if not args.champion or not any("lobby" not in clip.location for _, clip in pairs):
         return pairs
-    catalog = catalog or Catalog(client, args.client.resolve(), args.locale)
+    catalog = catalog or Catalog.for_source(client, args.client.resolve(), args.locale)
     client.stamps.update(catalog.archives.stamps)
     hero = row.get("champion") or catalog.find(args.champion)
     prime = hero.get("prime_alias")
@@ -118,8 +118,9 @@ def exclusive_pairs(args, client, row, pairs, catalog):
         for number, keys in selected.items():
             inherited = set()
             skin = skins[number]
-            while skin.parent is not None:
-                skin = skins[skin.parent % 1000]
+            # GAME 只能核实原皮。不推断主款与炫彩的关系，仍按原件和原皮比较。
+            while skin.number:
+                skin = skins[skin.parent % 1000 if skin.parent is not None else 0]
                 if skin.number not in parents:
                     parents[skin.number] = index.skin(alias, skin.number)
                 inherited.update(parents[skin.number])

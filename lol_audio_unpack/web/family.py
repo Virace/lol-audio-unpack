@@ -1,7 +1,6 @@
 """按需合并展示同一英雄的普通和经典款式，保留两侧完整的选择身份。"""
 
 from contextlib import ExitStack
-from pathlib import Path
 
 from ..app import Request
 from ..app.layout import media_kind
@@ -12,6 +11,7 @@ from ..lookup.query import discover
 from ..lookup.resources import Client
 from ..messages import error
 from . import cache
+from .media_scope import game_request
 from .sharing import shared_skins, skin_declarations
 
 
@@ -103,10 +103,10 @@ def _load(scope, champion, variant):
     """只读当前英雄，缓存键包含游戏版本、资料包、英雄 WAD 和语言包身份。"""
     if scope.get("offline") or not scope.get("locale") or not variant:
         raise error("family_scope_required")
-    root = Path(scope["client"]).resolve()
+    root = game_request(scope).client.resolve()
     with ExitStack() as stack:
         client = Client(stack)
-        catalog = Catalog(client, root, scope["locale"])
+        catalog = Catalog.for_source(client, root, scope["locale"])
         classic = catalog.find(variant)
         if not classic.get("prime_alias"):
             raise error("classic_champion_required")
@@ -128,7 +128,7 @@ def _load(scope, champion, variant):
             ordinary["alias"],
             classic["alias"],
             args.locale,
-            tuple(client.stamps.items()),
+            tuple((str(path), stamp) for path, stamp in client.stamps.items()),
             catalog.name_stamps,
         )
         result = cache.families.get(key)

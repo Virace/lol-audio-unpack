@@ -3,7 +3,7 @@
 from collections import OrderedDict
 from datetime import datetime
 from pathlib import Path
-from threading import Lock, Thread
+from threading import Event, Lock, Thread
 from time import monotonic
 from uuid import uuid4
 
@@ -20,6 +20,8 @@ from ..messages import (
     using_language,
 )
 from . import batch, exports_history, selection, task_report
+from .manifest_sessions import fork_readers, manifest_root
+from .positions import SavedSelection
 from .progress import Progress
 
 
@@ -199,6 +201,11 @@ class Jobs:
         label = payload["label"]
         # 提交回执仍按页面原文判重，首次受理补全的来源凭据仅随执行和重试保留。
         accepted = batch.bind_source(payload) if payload["kind"] == "batch" else payload
+        if payload["kind"] == "selection" and not isinstance(
+            payload["items"], SavedSelection
+        ):
+            for item in payload["items"]:
+                manifest_root(item["scope"])
         progress = Progress(accepted)
         if payload["action"] == "export":
             naming = payload.get("naming_language", current_language())
@@ -243,11 +250,14 @@ class Jobs:
         else:
             self.current["submission"] = payload.get("submission")
             self._register(payload, self.current["id"])
+        readers = fork_readers()
+        self.cancelled = readers.cancelled = Event()
         try:
             Thread(
-                target=self._execute, args=(current_language(),), daemon=False
+                target=self._execute, args=(current_language(), readers), daemon=False
             ).start()
         except RuntimeError as exc:
+            readers.close()
             diagnostics.task(
                 self.current["id"],
                 "start",
@@ -269,6 +279,7 @@ class Jobs:
                 raise error("task_changed", diagnostics.Conflict)
             if action == "cancel":
                 if self.current["status"] == "running":
+                    self.cancelled.set()
                     self.log.append({"at": _time(), "phase": "cancelling"})
                     self.current = dict(self.current, status="cancelling")
                 task = self._snapshot()
@@ -330,9 +341,9 @@ class Jobs:
                 overall=self.progress.advance(update),
             )
 
-    def _execute(self, language):
+    def _execute(self, language, readers):
         task_id, request_id = self.current["id"], self.current["request_id"]
-        with using_language(language), diagnostics.bind(task_id, request_id):
+        with readers, using_language(language), diagnostics.bind(task_id, request_id):
             self._run(task_id, request_id)
 
     def _run(self, task_id, request_id):

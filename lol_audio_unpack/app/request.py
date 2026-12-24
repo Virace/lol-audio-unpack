@@ -7,6 +7,7 @@ from pathlib import Path
 
 from ..formats import DEFAULT_SAMPLE_FORMAT, EXPORT_FORMATS, SAMPLE_FORMATS
 from ..lookup.catalog import is_special_alias
+from ..lookup.game_files import GamePath
 from ..messages import LANGUAGES, error
 from .paths import client_root
 
@@ -15,7 +16,7 @@ from .paths import client_root
 class Request:
     """一次操作的输入。编号可多选，未指定与空关键词分别表示不查询和列出全部。"""
 
-    client: Path
+    client: Path | GamePath
     champion: str | None = None
     map: int | None = None
     skin_ids: Sequence[int] = ()
@@ -309,7 +310,7 @@ def prepare(request: Request) -> Request:
         target=list(request.target) if request.target else None,
     )
     _check_modes(args)
-    if not args.offline:
+    if not args.offline and not isinstance(args.client, GamePath):
         args.client = client_root(args.client, require_layout=False)
     _check_format(args)
     _prepare_query(args)

@@ -86,6 +86,24 @@ def snapshot(task):
     return task
 
 
+def _public_request(payload):
+    """报告可以下载分享。保留快照与选择，去掉只用于本机服务的引用。"""
+
+    def without_ref(item):
+        if not isinstance(item, dict) or "source_ref" not in item.get("scope", {}):
+            return item
+        scope = dict(item["scope"])
+        del scope["source_ref"]
+        public = dict(item, scope=scope)
+        public.pop("key", None)
+        return public
+
+    result = without_ref(payload)
+    if "items" in result:
+        result = dict(result, items=[without_ref(item) for item in result["items"]])
+    return result
+
+
 def _shareable(value):
     """只清理分享副本。重试、定位文件和历史重跑仍使用原来的路径和任务凭据。"""
     if isinstance(value, dict):
@@ -122,7 +140,7 @@ def _report(data, task, pages, payload, log):
             raise error("task_report_target_invalid")
         return {
             "id": task["id"],
-            "request": payload,
+            "request": _public_request(payload),
             "log": [localized(entry) for entry in log],
             **_row({k: v for k, v in result.items() if k != "targets"}),
         }

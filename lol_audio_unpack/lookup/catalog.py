@@ -1,10 +1,11 @@
-"""本地客户端的英雄与皮肤名单。名单决定需要检查哪些声明。"""
+"""客户端资料中的英雄与皮肤名单。名单决定需要检查哪些声明。"""
 
 import re
 from dataclasses import dataclass
 from functools import cached_property
 
 from ..messages import error
+from .game_files import GamePath
 from .labels import label
 from .name_tables import (
     NameTable,
@@ -74,7 +75,16 @@ class Skin:
 
 
 class Catalog(NameTable):
-    """只在本地游戏资料包查找名单，不将其加入游戏音频的候选来源。"""
+    """从资料包查找名单，不将其加入对局音频的候选来源。"""
+
+    @classmethod
+    def for_source(cls, client, root, locale):
+        """仅单 GAME 来源缺少客户端资料，按 WAD 和 BIN 目录提供简化名单。"""
+        if isinstance(root, GamePath) and not root.tree.has_metadata:
+            from .game_catalog import GameCatalog
+
+            return GameCatalog(client, root, locale)
+        return cls(client, root, locale)
 
     def __init__(self, client, root, locale):
         folders = [
@@ -110,6 +120,12 @@ class Catalog(NameTable):
             if is_special_alias(alias):
                 self._classic.append(row)
             elif alias.isalnum() and (game / f"{alias}.wad.client").is_file():
+                if (
+                    isinstance(root, GamePath)
+                    and locale
+                    and not (game / f"{alias}.{locale}.wad.client").is_file()
+                ):
+                    continue
                 self._ordinary[row["id"]] = row
                 self.heroes.append(self._summary(row))
         if not self.heroes:

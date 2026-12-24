@@ -7,6 +7,7 @@ from contextlib import closing, contextmanager
 
 from ..app import paths
 from ..app.layout import media_kind
+from ..app.library import encode, fingerprint
 from ..formats import EXPORT_FORMATS, SAMPLE_FORMATS
 from ..messages import error
 from .browse import retain
@@ -88,6 +89,8 @@ def _text(value):
 def _valid_scope(scope):
     keys = {
         "client",
+        "source_ref",
+        "source_stamp",
         "locale",
         "champion",
         "map",
@@ -98,7 +101,14 @@ def _valid_scope(scope):
     }
     if not isinstance(scope, dict) or scope.keys() - keys:
         return False
-    if not _text(scope.get("client")) or not _text(scope.get("locale")):
+    if not _text(scope.get("locale")):
+        return False
+    if {"source_ref", "source_stamp"} & scope.keys():
+        if {"client", "library"} & scope.keys() or not all(
+            _text(scope.get(k)) for k in ("source_ref", "source_stamp")
+        ):
+            return False
+    elif not (_text(scope.get("client")) or _text(scope.get("library"))):
         return False
     if "category" in scope and not _text(scope["category"]):
         return False
@@ -257,7 +267,13 @@ def read():
 def _keep(track):
     # 只记录相对版本名。迁移媒体库或移除客户端不改变收藏身份。
     _, _, version = retain(track)
-    return {**track, "scope": {**track["scope"], "library": version}}
+    scope = dict(track["scope"], library=version)
+    if "source_ref" in scope:
+        # 页面位置键也含完整请求范围。入库后只保留离线身份，跨服务重启仍可使用。
+        del scope["source_ref"], scope["source_stamp"]
+        key = fingerprint(encode([scope, track["id"], track["source"]]))
+        return dict(track, scope=scope, key=key, stamp=version)
+    return dict(track, scope=scope)
 
 
 def archive(key):

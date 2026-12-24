@@ -183,6 +183,11 @@ class Setup:
         if action == "library":
             return self._open_library(server, data.get("root"), config)
         if action == "output":
+            if data.get("onboarding") is True and (
+                config.get("client")
+                or config.get("root", "") != data.get("previous_root")
+            ):
+                raise error("setup_already_completed")
             return self.change_output(server, data, config)
         if action not in (None, "client", "onboard"):
             raise error("setup_action_invalid")
@@ -242,6 +247,8 @@ class Setup:
         if source:
             new = _with_client(new, source)
         if _needs_move(config, target):
+            if data.get("onboarding") is True:
+                raise error("storage_changed")
             return self.start(server, config, new, change_client=bool(source))
         paths.ensure_root(target)
         result = {"paths": target, "custom": root}

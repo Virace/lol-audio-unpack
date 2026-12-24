@@ -82,12 +82,24 @@ def describe() -> dict:
     ]
     if picker.available():
         features.extend(("picker", "folder"))
+    # Morilli/riot-manifests@6f3882c 的 LoL/EUW1/windows。握手不联网，版本以检测为准。
+    game = {"version": "16.24.8469498", "manifest_id": "71598DE0893FA296"}
+    lcu = {"version": "16.24.848.5056", "manifest_id": "02E01938AE89B069"}
+    previous_game = {"version": "16.24.8451217", "manifest_id": "07080F7B5263FD9B"}
+    previous_lcu = {"version": "16.24.845.1217", "manifest_id": "9818F6E1B6E39A41"}
     return {
         "api": {"major": API_MAJOR, "minor": API_MINOR},
         "backend": {"name": "LAU", "version": _server_version()},
         "resources": {"revision": bundle()["revision"], "format": RESOURCE_FORMAT},
         "capabilities": {
             "sources": ["game", "library"],
+            "riotCdn": {
+                "manifests": [game, previous_game],
+                "pairs": [
+                    {"game": game, "lcu": lcu},
+                    {"game": previous_game, "lcu": previous_lcu},
+                ],
+            },
             "targets": ["champion", "map", "item"],
             "selection": "session",
             "preview": {

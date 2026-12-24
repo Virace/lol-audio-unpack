@@ -8,12 +8,13 @@ from pathlib import Path
 from league_tools import BNK, EntryWindow
 
 from ..messages import error
+from .game_files import GamePath
 from .resources import Clip, identity
 
 
 @dataclass(frozen=True, slots=True)
 class Region:
-    file: Path
+    file: Path | str
     start: int
     length: int
     bank: bool
@@ -32,7 +33,7 @@ def positions(client, locations):
             if path not in regions:
                 regions[path] = {
                     entry.origin["wad"]: Region(
-                        Path(entry.origin["wad"]),
+                        entry.origin["wad"],
                         entry.record.offset,
                         entry.record.size,
                         path.lower().endswith(".bnk"),
@@ -56,6 +57,8 @@ class Reads:
     def __init__(self, stack, stamps):
         self.stack = stack
         self.stamps = stamps
+        # 缓存位置只保存稳定标识。读取时必须重新从本次已核验的来源取得窗口。
+        self.paths = {str(path): path for path in stamps}
         self.files = {}
         self.banks = {}
 
@@ -71,12 +74,18 @@ class Reads:
     def _read(self, region, offset, length):
         if offset < 0 or length < 0 or offset + length > region.length:
             raise error("wad_media_out_of_range")
-        file = self.files.get(region.file)
+        path = self.paths.get(str(region.file))
+        if path is None or self.stamps[path] is None:
+            raise error("source_changed")
+        file = self.files.get(path)
         if file is None:
-            file = self.stack.enter_context(region.file.open("rb", buffering=0))
-            if identity(os.fstat(file.fileno())) != self.stamps.get(region.file):
-                raise error("source_changed")
-            self.files[region.file] = file
+            if isinstance(path, GamePath):
+                file = path.open_window(self.stack)
+            else:
+                file = self.stack.enter_context(path.open("rb", buffering=0))
+                if identity(os.fstat(file.fileno())) != self.stamps[path]:
+                    raise error("source_changed")
+            self.files[path] = file
         file.seek(region.start + offset)
         data = file.read(length)
         if len(data) != length:

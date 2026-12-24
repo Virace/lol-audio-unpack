@@ -19,6 +19,7 @@ from .positions import (
     retry_groups,
 )
 from .progress import display_overall
+from .source_stamp import verify_archives
 from .sources import build_label, map_label
 
 _LIMIT = 20
@@ -54,6 +55,17 @@ def _target_name(target):
     return target["id"].replace("map:", "map-", 1).lower()
 
 
+def _saved_scope(scope, version):
+    saved = {"library": version}
+    if "locale" in scope:
+        saved["locale"] = scope["locale"]
+    if "source_ref" in scope:
+        saved["manifest_stamp"] = scope["source_stamp"]
+    elif "manifest_stamp" in scope and "locale" in scope:
+        saved["manifest_stamp"] = scope["manifest_stamp"]
+    return saved
+
+
 def _batch(payload, rows):
     targets = {_target_name(t): t for t in payload["targets"]}
     items = SavedSelection()
@@ -66,7 +78,7 @@ def _batch(payload, rows):
                 omitted += 1
             continue
         target = targets[row["target"].lower()]
-        scope = {"library": version, "locale": payload["scope"]["locale"]}
+        scope = _saved_scope(payload["scope"], version)
         name = target["id"]
         if name.startswith("map:"):
             scope["map"] = int(name[4:])
@@ -108,7 +120,7 @@ def _selection(payload, rows, *, replay):
         if replay:
             row = executed.get(key, {})
             if version := scope.get("library") or _version(row):
-                saved["library"] = version
+                saved.update(_saved_scope(scope, version))
                 entry["stamp"] = stamp
                 items.remember_layout(saved, row, stamp)
             else:
@@ -473,11 +485,13 @@ def restore(record_id, output=None):
             raise error("task_repeat_output_changed")
         output = default
     if record["picked"]:
+        verify_archives(scope for scope, _ in record["picked"])
         request["items"] = SavedSelection(
             record["picked"], record.get("multiple_ids"), record.get("layout_names")
         )
         request["targets"] = record["targets"]
     else:
+        verify_archives(item["scope"] for item in record["items"])
         request["items"] = RestoredSelection(
             (i for i in record["items"] if i["scope"].get("library")),
             record.get("multiple_ids"),

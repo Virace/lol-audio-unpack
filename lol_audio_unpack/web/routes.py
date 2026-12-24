@@ -102,6 +102,10 @@ def _access(server, route, data):
 
 def _request(server, route, data):
     match route:
+        case "inspect-manifest":
+            return server.manifests.inspect(data)
+        case "open-manifest":
+            return server.manifests.open(data, server)
         case (
             "init"
             | "storage-preview"

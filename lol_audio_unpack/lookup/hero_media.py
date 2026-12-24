@@ -6,7 +6,7 @@ from functools import cached_property, partial
 from ..messages import error
 from .events import EventIndex
 from .exclusive import MediaIndex
-from .ownership import read_units, skin_path
+from .ownership import read_units, skin_entries
 from .resources import find_media
 
 
@@ -46,16 +46,12 @@ class HeroMedia:
     def _other_skins(self):
         if self.references is not None:
             return {claims[0][3] for claims in self.references.values()}
-        # 单皮肤入口可只提供游戏 WAD。完整皮肤 ID 的末三位是皮肤号，
-        # 只在这对 WAD 的目录里查本英雄的 BIN，不依赖大厅名单。
         paths = set()
-        for number in range(1000):
-            if number == self.options.skin:
-                continue
-            path = skin_path(self.options.champion, number)
-            if any(wad.find_entries(path) for wad in self.client.files.values()):
-                _, units = read_units(self.client, path)
-                paths.update(p for u in units for p in u.bank_path)
+        for _, path in skin_entries(
+            self.client.files.values(), self.options.champion, skip=self.options.skin
+        ):
+            _, units = read_units(self.client, path)
+            paths.update(p for u in units for p in u.bank_path)
         return paths
 
     def _unique(self, number, clips):

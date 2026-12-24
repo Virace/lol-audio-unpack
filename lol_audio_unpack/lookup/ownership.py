@@ -5,6 +5,7 @@ from collections import defaultdict
 from league_tools import BIN
 
 from ..messages import error
+from .game_files import GamePath
 from .resources import record_issue
 
 
@@ -12,9 +13,37 @@ def skin_path(alias, number):
     return f"data/characters/{alias.lower()}/skins/skin{number}.bin"
 
 
+def skin_entries(archives, alias, *, skip=None):
+    """按完整皮肤 ID 末三位查本英雄的 BIN 目录项，枚举时不读正文。"""
+    for number in range(1000):
+        if number != skip:
+            path = skin_path(alias, number)
+            if any(wad.find_entries(path) for wad in archives):
+                yield number, path
+
+
 def read_units(client, path):
     entry = client.unique(path)
     return entry.origin, parse_units(entry.read(), path)
+
+
+def prefetch_skins(client, alias, numbers):
+    """只对已确定要读的清单条目合并区间。缺项或歧义由逐条读取按原规则处理。"""
+    if len(numbers) < 2:
+        return
+    for path, wad in client.files.items():
+        if not isinstance(path, GamePath):
+            continue
+        ranges = []
+        for number in numbers:
+            matches = wad.find_entries(skin_path(alias, number))
+            if len(matches) != 1:
+                continue
+            entry = matches[0]
+            if entry.offset >= wad.header_size and entry.compressed_size:
+                ranges.append((entry.offset, entry.compressed_size))
+        if len(ranges) > 1:
+            path.prefetch(ranges)
 
 
 def parse_units(source, path):
@@ -38,28 +67,38 @@ def inspect_skins(client, alias, skins, numbers, result):
     references = defaultdict(list)
     groups = {}
     bins = {}
+    # 纯 GAME 只有序号，无法证明完整归属。只查选中皮肤，缺媒体时仍可跨皮肤补查。
+    owners = all(skin.id is not None for skin in skins.values())
+    prefetch_skins(client, alias, skins if owners else selected)
     for number, skin in skins.items():
+        if not owners and number not in selected:
+            continue
         origin, units = read_units(client, skin_path(alias, number))
         if not units:
-            raise error("skin_audio_missing", skin_id=skin.id)
-        for unit in units:
-            for path in unit.bank_path:
-                references[path.lower()].append(
-                    (skin.depth, skin.id, unit.category, path)
-                )
+            raise error(
+                "skin_audio_missing", skin_id=skin.id if skin.id is not None else number
+            )
+        if owners:
+            for unit in units:
+                for path in unit.bank_path:
+                    references[path.lower()].append(
+                        (skin.depth, skin.id, unit.category, path)
+                    )
         if number in selected:
             bins[number] = origin
             members, _ = groups.setdefault(signature(units), ([], units))
             members.append(number)
 
-    result["ownership"] = {"checked": len(skins), "containers": []}
+    result["ownership"] = {"checked": len(skins) if owners else 0, "containers": []}
     result["bins"] = bins
     if len(bins) == 1:
         result["bin"] = next(iter(bins.values()))
-    return list(groups.values()), references
+    return list(groups.values()), references if owners else None
 
 
 def describe_owners(client, references, paths, result):
+    if references is None:
+        return
     containers = result["ownership"]["containers"]
     for path in sorted(set(paths)):
         claims = references[path.lower()]

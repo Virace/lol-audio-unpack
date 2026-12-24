@@ -3,16 +3,19 @@
 import re
 from collections import defaultdict
 from contextlib import ExitStack
-from functools import lru_cache
 from pathlib import Path
 from threading import Lock
 
 from ..app import Request
+from ..app.portraits import IMAGE_LIMIT, image_reference, read_image
 from ..lookup.catalog import Catalog
+from ..lookup.game_files import GamePath
 from ..lookup.name_tables import label, matches, name_stamps
 from ..lookup.resources import Client
-from ..messages import error
+from ..messages import error, error_fields
 from .browse import browse, scope_stamp
+from .cache import Recent
+from .manifest_sessions import manifest_root
 from .warnings import warning_fields
 
 
@@ -44,18 +47,17 @@ def _identify(event, names):
     return None
 
 
-def _image(catalog, path):
-    prefix = "/lol-game-data/assets/"
-    if not path.startswith(prefix) or not path.lower().endswith(".png"):
+def _image(catalog, path, remote):
+    if not remote:
+        return read_image(catalog, path, ".png")
+    # CDN 名单只核实图标位置，实际请求某一行的图标时再读取正文。
+    if not (reference := image_reference(path, ".png")):
         return None
-    asset = "plugins/rcp-be-lol-game-data/global/default/" + path[len(prefix) :]
     try:
-        image = catalog.archives.unique(asset).read()
+        entry = catalog.archives.unique(reference[0])
     except FileNotFoundError:
         return None
-    if image.startswith(b"\x89PNG\r\n\x1a\n"):
-        return image
-    return None
+    return path if 0 < entry.record.size <= IMAGE_LIMIT else None
 
 
 def _localized(row, tables):
@@ -67,18 +69,13 @@ def _localized(row, tables):
     return names
 
 
-@lru_cache(maxsize=1)
-def _build(root, locale, stamp, metadata):
-    """仅缓存当前来源中匹配到的装备和图标。缓存键覆盖音频及本次展示资料。"""
-    links = browse(
-        {"client": str(root), "locale": locale, "map": 0, "category": "ITEMS_Global"},
-        relations=True,
-    )
+def _build(root, scope, stamp):
+    links = browse(scope, relations=True)
     if links["stamp"] != stamp:
         raise error("source_changed")
     with ExitStack() as stack:
         client = Client(stack)
-        catalog = Catalog(client, root, locale)
+        catalog = Catalog(client, root, scope["locale"])
         local = catalog.item_rows
         assets = catalog.default_table
         default = assets.optional_items() if assets else {}
@@ -104,7 +101,9 @@ def _build(root, locale, stamp, metadata):
             if (
                 assets
                 and number not in icons
-                and (image := _image(assets, row["iconPath"]))
+                and (
+                    image := _image(assets, row["iconPath"], isinstance(root, GamePath))
+                )
             ):
                 icons[number] = image
             positions = {tuple(t) for e in events for t in e["targets"]}
@@ -135,12 +134,24 @@ def _build(root, locale, stamp, metadata):
 
 
 _lock = Lock()
+_recent = Recent(1)
 
 
 def _index(scope):
+    source = manifest_root(scope)
+    if source and not source.tree.has_metadata:
+        stamp = scope_stamp(Request(client=source, map=0, locale=scope["locale"]))
+        return {
+            "stamp": stamp,
+            "items": [],
+            "hints": [],
+            "total": 0,
+            "matched": 0,
+            "warning_details": [error_fields(error("manifest_items_missing"))],
+        }, {}
     if scope.get("offline"):
         raise error("offline_items_unavailable")
-    root = Path(scope["client"])
+    root = source or Path(scope["client"])
     locale = scope.get("locale")
     if locale and (
         not isinstance(locale, str)
@@ -149,9 +160,17 @@ def _index(scope):
         raise error(
             "audio_locale_invalid", requested=locale if isinstance(locale, str) else ""
         )
+    request = Request(client=root, map=0, locale=locale, category="ITEMS_Global")
+    stamp = scope_stamp(request)
+    key = (str(root), locale, stamp, name_stamps(root, locale))
+    fields = ("source_ref", "source_stamp") if source else ("client",)
+    query = {k: scope[k] for k in fields}
+    query.update(locale=locale, map=0, category=request.category)
     with _lock:
-        stamp = scope_stamp(Request(client=root, map=0, locale=locale))
-        return _build(root, locale, stamp, name_stamps(root, locale))
+        if (found := _recent.get(key)) is None:
+            found = _build(root, query, stamp)
+            _recent.put(key, found)
+        return found
 
 
 def list_items(scope):
@@ -161,6 +180,10 @@ def list_items(scope):
 
 def icon(data):
     image = _index(data)[1].get(data["id"])
+    if isinstance(image, str):
+        with ExitStack() as stack:
+            catalog = Catalog(Client(stack), manifest_root(data), None)
+            image = read_image(catalog, image, ".png")
     if not image:
         raise error("item_icon_missing", FileNotFoundError)
     return image

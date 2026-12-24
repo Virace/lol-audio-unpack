@@ -5,7 +5,7 @@ from contextlib import ExitStack
 
 from ..app.layout import media_kind
 from ..lookup.exclusive import MediaIndex
-from ..lookup.ownership import read_units, signature, skin_path
+from ..lookup.ownership import prefetch_skins, read_units, signature, skin_path
 from ..lookup.resources import EVENT_BANK, media
 from ..messages import error
 
@@ -74,6 +74,7 @@ def _declarations(units):
 
 
 def skin_declarations(client, alias, skins):
+    prefetch_skins(client, alias, skins)
     declarations = {}
     for number in skins:
         units = _units(client, alias, number)

@@ -17,6 +17,7 @@ from ..app.run import prepare
 from ..app.tasks import ordered_targets, run_targets, targets
 from ..app.tasks import request as target_request
 from ..lookup.catalog import Catalog, is_special_alias
+from ..lookup.game_files import GamePath
 from ..lookup.ownership import parse_units, skin_path
 from ..lookup.query import discover
 from ..lookup.resources import Client, find_media
@@ -31,6 +32,7 @@ from .delivery import (
     output_plan,
     preview_paths,
 )
+from .manifest_sessions import manifest_root
 from .positions import failed_files
 from .source_stamp import client_stamp
 
@@ -74,8 +76,13 @@ def _groups(targets):
 
 
 def _client_scope(scope):
-    client = local_path(scope["client"])
-    if scope.get("offline") or not client.is_dir() or not scope.get("locale"):
+    client = manifest_root(scope) or local_path(scope["client"])
+    if (
+        scope.get("offline")
+        or "library" in scope
+        or not client.is_dir()
+        or not scope.get("locale")
+    ):
         raise error("batch_client_required")
     return client, scope["locale"]
 
@@ -172,7 +179,7 @@ def music_skins(payload):
     with ExitStack() as stack:
         client = Client(stack)
         _check_stamp(payload, client_stamp(args.client, args.locale, client))
-        catalog = Catalog(client, args.client.resolve(), args.locale)
+        catalog = Catalog.for_source(client, args.client.resolve(), args.locale)
         for name in groups:
             try:
                 hero = catalog.find(name)
@@ -244,7 +251,7 @@ def preview(payload):
         _check_stamp(payload, client_stamp(root, args.locale, client))
         catalog = None
         if any(not entry.startswith("map:") for entry in args.target):
-            catalog = Catalog(client, root, args.locale)
+            catalog = Catalog.for_source(client, root, args.locale)
         groups = targets(args, catalog)
         name, skins = ordered_targets(groups, catalog, family_order=True)[0]
         options = target_request(args, name, skins)
@@ -334,6 +341,7 @@ def execute(
             # 大厅按标题命名，可能与其他成品的避让名称冲突，整次保留原顺序。
             if (
                 allow_processes
+                and not isinstance(args.client, GamePath)
                 and args.export
                 and not args.lobby
                 and args.format in {"wav", "both"}

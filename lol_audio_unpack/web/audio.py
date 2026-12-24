@@ -1,7 +1,7 @@
 """为浏览器提供可跳转的 PCM16 WAV。分段请求共用已核验原件，解码器随请求释放。"""
 
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from struct import Struct
 from threading import Lock
@@ -12,6 +12,7 @@ from ..app.delivery import deliver
 from ..messages import error, error_fields, localized
 from .browse import listen, preview_request, retain
 from .cache import Recent
+from .manifest_sessions import fork_readers
 
 HEADER = Struct("<4sI4s4sIHHIIHH4sI")
 
@@ -60,12 +61,22 @@ class Previews:
         with self.lock:
             return self.clips.get(key)
 
+    @contextmanager
+    def streaming(self, key, connection):
+        # release 可以与最后一次 GET 交错。先取得独立读取权，再放开队列锁。
+        with self.lock:
+            clip = self.clips.get(key)
+            readers = clip.readers.fork(connection) if clip else nullcontext()
+        with readers:
+            yield clip
+
     def release(self, key):
         with self.lock:
             self._discard(key)
 
     def _discard(self, key):
-        self.clips.pop(key, None)
+        if clip := self.clips.pop(key, None):
+            clip.readers.close()
         self.buffers.discard(key)
 
     @property
@@ -110,9 +121,13 @@ class Previews:
             ):
                 problem = error("preview_queue_full")
             else:
+                readers = clip.readers.fork()
                 try:
-                    self.worker.submit(self._retain, clip.key, clip.item, data, number)
+                    self.worker.submit(
+                        self._retain, clip.key, clip.item, data, number, readers
+                    )
                 except RuntimeError as exc:
+                    readers.close()
                     cause = exc
                     problem = error("preview_save_start_failed")
                 else:
@@ -125,9 +140,10 @@ class Previews:
             )
         diagnostics.background("preview-save", number, cause or problem)
 
-    def _retain(self, key, item, data, number):
+    def _retain(self, key, item, data, number, readers):
         try:
-            retain(item, payload=data)
+            with readers:
+                retain(item, payload=data)
             result = {"status": "saved"}
         except Exception as exc:  # noqa: BLE001  入库失败不能中断已经开始的试听。
             diagnostics.background("preview-save", number, exc)
@@ -192,6 +208,7 @@ class Preview:
         self.save = not request.offline and item.get("save") is True
         self.item = item
         self.request = request
+        self.readers = fork_readers()
         self.lock = Lock()
         self.info = {}
         self.peaks = []

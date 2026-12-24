@@ -1,4 +1,8 @@
 {
+  "manifest_items_missing": {"zh": "GAME 清单不含装备名单，请按原始事件或媒体浏览。", "en": "GAME manifests have no item list. Browse by raw event or media instead."},
+  "invalid": {"zh": "{role} 输入无效。请核对清单类型、版本、配音和分片地址。GAME 与 LCU 的主次版本须相同。", "en": "Invalid {role} input. Check the manifest type, version, audio language and bundle URL. GAME and LCU must have the same major and minor version."},
+  "expired": {"zh": "清单来源已失效，请重新检测并打开。", "en": "This manifest session has expired. Check and open the manifest again."},
+  "unavailable": {"zh": "暂时无法读取 {role} 数据，请稍后重试。", "en": "Could not read the required {role} data. Try again later."},
   "invalid_workbench_request": {"zh": "工作台请求格式不正确，请检查提交的数据。", "en": "Invalid workbench request. Check the submitted data."},
   "resource_revision_changed": {"zh": "检索词表已更新，请刷新页面后重试。", "en": "Search resources have changed. Reload the page and try again."},
   "base_sharing_unverified": {"zh": "原皮共享关系未核实。", "en": "Could not verify which sounds are shared with the base skin."},

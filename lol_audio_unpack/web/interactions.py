@@ -19,6 +19,8 @@ def _champion(catalog, hero, builds):
 
 def _skin_names(catalog, hero):
     # 互动名称仅接受事件原名点到的完整主款编号，不借用原皮或炫彩。
+    if "id" not in hero:
+        return {}
     try:
         skins, rows = catalog.skin_details(hero)
         by_id = {row["id"]: row for row in rows}
@@ -102,7 +104,7 @@ def annotate(events, champion, args, client, catalog, builds):
         return
     if catalog is None:
         try:
-            catalog = Catalog(client, args.client.resolve(), args.locale)
+            catalog = Catalog.for_source(client, args.client.resolve(), args.locale)
         except ValueError, KeyError, OSError, EOFError:
             # 精简客户端可能没有名单。动作、原名和音频仍可使用。
             catalog = None

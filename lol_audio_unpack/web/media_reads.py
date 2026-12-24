@@ -49,7 +49,7 @@ def remember_links(scope, locations, links, result):
 def selected_media(args, client, result, keys, evidence):
     """为精确勾选复用已核实的完整候选和事件。预览不触发音频读取。"""
     source = evidence["client"]
-    stamp = input_stamp(source)
+    stamp = input_stamp(source, args)
     scope = scope_key(args, stamp)
     positions = cache.positions.get(scope)
     links = cache.relations.get(scope)

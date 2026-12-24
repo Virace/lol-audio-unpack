@@ -7,10 +7,12 @@ from pathlib import Path
 from ..app import Request, automatic
 from ..app.library import encode, fingerprint
 from ..app.run import prepare
+from ..lookup.game_files import GamePath
 from ..lookup.lobby import asset_paths
 from ..lookup.query import discover
 from ..lookup.resources import Client
 from ..messages import current_language, error
+from .manifest_sessions import manifest_root
 from .positions import media_position
 
 
@@ -22,11 +24,12 @@ class _Inputs(Client):
 
 
 def game_request(scope):
-    if scope.get("offline") or not scope.get("locale"):
+    root = manifest_root(scope)
+    if scope.get("offline") or "library" in scope or not scope.get("locale"):
         raise error("game_scope_required")
     return Request(
         language=current_language(),
-        client=Path(scope["client"]),
+        client=root or Path(scope["client"]),
         locale=scope.get("locale"),
         champion=scope.get("champion"),
         map=scope.get("map"),
@@ -37,8 +40,11 @@ def game_request(scope):
     )
 
 
-def input_stamp(client):
-    return fingerprint(encode({str(k): v for k, v in client.stamps.items()}))
+def input_stamp(client, args):
+    files = {str(k): v for k, v in client.stamps.items()}
+    if isinstance(args.client, GamePath):
+        return fingerprint(encode(scope_key(args, (args.client.tree.session, files))))
+    return fingerprint(encode(files))
 
 
 def scope_stamp(args, evidence=None, *, hero=None):
@@ -55,13 +61,14 @@ def scope_stamp(args, evidence=None, *, hero=None):
                 evidence.update(client=inputs, result=result)
         else:
             inputs.track(args.client)
-        return input_stamp(inputs)
+        return input_stamp(inputs, args)
 
 
 def checked_request(scope, stamp, evidence=None):
     if not isinstance(stamp, str) or not stamp:
         raise error("source_changed")
     if "library" in scope:
+        manifest_root(scope)
         return Request(
             language=current_language(),
             client=automatic.saved_version(scope["library"]),

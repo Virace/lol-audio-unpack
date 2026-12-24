@@ -1,9 +1,8 @@
-"""按本机资料声明读取皮肤原画和组队背景。"""
+"""按当前来源的资料声明读取皮肤原画和组队背景。"""
 
 from contextlib import ExitStack
 from dataclasses import dataclass
 from functools import lru_cache
-from pathlib import Path
 from threading import Lock
 
 from ..app.paths import local_path
@@ -15,9 +14,11 @@ from ..app.portraits import (
     read_image,
 )
 from ..lookup.catalog import Catalog
+from ..lookup.game_files import GamePath
 from ..lookup.ranges import Reads, Region
 from ..lookup.resources import Client
-from ..messages import error
+from ..messages import error, known_error_code
+from .manifest_sessions import manifest_root
 
 _FIELDS = {
     "centered": "splashPath",
@@ -31,7 +32,7 @@ _index_lock = Lock()
 class _Image:
     key: str
     signature: bytes
-    locations: tuple[Region | Path, ...]
+    locations: tuple[Region | str, ...]
 
     def read(self, stamps):
         with ExitStack() as stack:
@@ -42,11 +43,12 @@ class _Image:
                     data = reads.read_region(location)
                 else:
                     # 压缩条目交给格式库，重开时再次核实同一个包和大小上限。
+                    path = reads.paths[location]
                     client = Client(stack)
-                    client.add(location)
+                    client.add(path)
                     entry = client.unique(self.key)
                     if (
-                        client.stamps[location] != reads.stamps[location]
+                        client.stamps[path] != reads.stamps[path]
                         or entry.record.size > IMAGE_LIMIT
                     ):
                         raise error("cover_unverified", FileNotFoundError)
@@ -68,7 +70,8 @@ def _locate(catalog, path):
     locations = []
     try:
         for entry in catalog.archives.entries(key):
-            file = Path(entry.origin["wad"])
+            # 清单内的身份不能转换成系统路径。读取时再匹配本次请求持有的文件。
+            file = entry.origin["wad"]
             record = entry.record
             if not 0 < record.size <= IMAGE_LIMIT:
                 return None
@@ -130,9 +133,8 @@ def _skin_locations(catalog, hero):
     return images
 
 
-@lru_cache(maxsize=8)
 def _index(root, alias, stamps):
-    """按默认资料包身份缓存最近八位英雄的图片位置，不保留文件句柄和图片正文。"""
+    """只定位当前英雄的图片，不预读图片正文。"""
     with ExitStack() as stack:
         client = Client(stack)
         catalog = Catalog(client, root, None)
@@ -147,7 +149,11 @@ def _index(root, alias, stamps):
         return images
 
 
-def _skin_art(scope, alias, number):
+# 本机目录复用最近八位英雄的图片位置。清单按会话复用分片，全局缓存不持有读取器。
+_local_index = lru_cache(maxsize=8)(_index)
+
+
+def _skin_art(scope, root, alias, number):
     kind = scope["skin_art"]
     if (
         not isinstance(kind, str)
@@ -157,11 +163,13 @@ def _skin_art(scope, alias, number):
     ):
         raise error("cover_missing", FileNotFoundError)
     try:
-        root = local_path(scope["client"])
         stamps = asset_stamps(root)
-        # 首次打开时主图和多张预览并发请求，共用一次目录读取，图片读取不持锁。
-        with _index_lock:
-            image = _index(root, alias, stamps).get((number, kind))
+        if isinstance(root, GamePath):
+            images = _index(root, alias, stamps)
+        else:
+            with _index_lock:
+                images = _local_index(root, alias, stamps)
+        image = images.get((number, kind))
         if image is None:
             raise error("skin_artwork_missing", FileNotFoundError)
         data = image.read(stamps)
@@ -169,12 +177,13 @@ def _skin_art(scope, alias, number):
             raise error("cover_source_changed", FileNotFoundError)
         return data
     except (KeyError, ValueError, EOFError, RuntimeError) as exc:
+        if known_error_code(exc) == "unavailable":
+            raise
         raise error("cover_unverified", FileNotFoundError) from exc
 
 
-@lru_cache(maxsize=8)
 def _cover(root, alias, number, stamps):
-    """以默认资料包身份换代，最多缓存 8 张封面，不保留文件句柄。"""
+    """只按默认资料包中核实的皮肤或地图读取封面。"""
     with ExitStack() as stack:
         client = Client(stack)
         catalog = Catalog(client, root, None)
@@ -203,16 +212,22 @@ def _cover(root, alias, number, stamps):
         raise error("skin_artwork_missing", FileNotFoundError)
 
 
+_local_cover = lru_cache(maxsize=8)(_cover)
+
+
 def cover(scope):
     """单款英雄用原画，编号地图用组队背景。公共资源和离线库不借图。"""
     alias = scope.get("champion")
     numbers = scope.get("skin_ids", [])
+    source = manifest_root(scope)
     if (
         scope.get("offline")
         or "library" in scope
-        or "source_ref" in scope
-        or not isinstance(scope.get("client"), str)
-        or not scope["client"]
+        or (source and not source.tree.has_metadata)
+        or (
+            not source
+            and (not isinstance(scope.get("client"), str) or not scope["client"])
+        )
         or not isinstance(numbers, list)
     ):
         raise error("cover_missing", FileNotFoundError)
@@ -226,10 +241,13 @@ def cover(scope):
         number = numbers[0] if numbers else 0
         if type(number) is not int or not 0 <= number < 1000:
             raise error("cover_skin_invalid", FileNotFoundError)
-    if "skin_art" in scope:
-        return _skin_art(scope, alias, number)
     try:
-        root = local_path(scope["client"])
-        return _cover(root, alias, number, asset_stamps(root))
+        root = source or local_path(scope["client"])
+        if "skin_art" in scope:
+            return _skin_art(scope, root, alias, number)
+        load = _cover if source else _local_cover
+        return load(root, alias, number, asset_stamps(root))
     except (KeyError, ValueError) as exc:
+        if known_error_code(exc) == "unavailable":
+            raise
         raise error("cover_unverified", FileNotFoundError) from exc

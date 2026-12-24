@@ -4,6 +4,7 @@ import json
 import re
 from functools import cached_property
 
+from .game_files import GamePath
 from .resources import Client, identity
 
 _OPTIONAL_ERRORS = (OSError, EOFError, ValueError, RuntimeError, KeyError, TypeError)
@@ -11,6 +12,9 @@ _OPTIONAL_ERRORS = (OSError, EOFError, ValueError, RuntimeError, KeyError, TypeE
 
 def name_stamps(root, locale):
     """仅使含专名的展示缓存失效，不改变播放位置和原件的凭据。"""
+    if isinstance(root, GamePath):
+        # 清单不可变。长寿命的展示缓存只留双清单身份，不能通过路径持有读取器。
+        return ((str(root), root.stamp()),) if root.tree.has_metadata else ()
     stamps = []
     for base in (root, root / "LeagueClient"):
         folder = base / "Plugins/rcp-be-lol-game-data"

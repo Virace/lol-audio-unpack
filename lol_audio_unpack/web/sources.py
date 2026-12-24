@@ -11,10 +11,13 @@ from ..app import Request, diagnostics, paths, portraits
 from ..app.library import encode, fingerprint
 from ..app.tasks import targets
 from ..lookup.catalog import Catalog
+from ..lookup.game_files import GamePath
 from ..lookup.name_tables import hero_text, name_stamps
 from ..lookup.query import audio_locale, game_versions
 from ..lookup.resources import Client
-from ..messages import error
+from ..messages import error, known_error_code
+from .manifest_input import invalid
+from .manifest_sessions import manifest_root
 from .source_stamp import client_stamp
 
 
@@ -99,11 +102,12 @@ def hero_entry(row, builds, source_locale=None):
     name, title = hero_text(row, source_locale, builds)
     entry = {
         "id": row["alias"],
-        "number": row["id"],
         "name": name,
         "title": title,
         "group": "champion",
     }
+    if "id" in row:
+        entry["number"] = row["id"]
     for field in ("name_en", "title_en", "localized"):
         if field in row:
             entry[field] = row[field]
@@ -118,6 +122,14 @@ def hero_entry(row, builds, source_locale=None):
 
 
 def _catalog(client, root, locale):
+    if isinstance(root, GamePath):
+        try:
+            return Catalog.for_source(client, root, locale)
+        except (OSError, EOFError, KeyError, ValueError, TypeError) as exc:
+            if not root.tree.has_metadata or known_error_code(exc) == "unavailable":
+                raise
+            # 配对的主名单不可用时必须保留原来源，不能装作用户只提供了 GAME。
+            raise invalid("LCU") from exc
     if not any(
         (base / "Plugins/rcp-be-lol-game-data").is_dir()
         for base in (root, root / "LeagueClient")
@@ -191,10 +203,15 @@ def candidates(*preferred):
 
 def open_source(path, locale=None):
     root = _root(path)
+    source = open_game(root, locale, _locales(root / "Game"))
+    return dict(source, scope={"client": str(root), "locale": source["locale"]})
+
+
+def open_game(root, locale, locales):
+    """按已核验的文件树组装名单，路径和清单各自在外层提供打开凭据。"""
     game = root / "Game"
     champions = game / "DATA/FINAL/Champions"
     maps = game / "DATA/FINAL/Maps/Shipping"
-    locales = _locales(game)
     if locale is not None and not isinstance(locale, str):
         raise error("audio_locale_invalid", requested="")
     locale = audio_locale(locale or None, locales, required=True)
@@ -215,13 +232,22 @@ def open_source(path, locale=None):
                             {"id": alias, "name": alias, "group": "champion"}
                         )
             else:
+                # 经典模式的共用关系只能逐个读取英雄详情核实。CDN 首屏限于有配套 WAD 的英雄。
+                rows = (
+                    catalog.heroes if isinstance(root, GamePath) else catalog.search("")
+                )
                 entries.extend(
                     hero_entry(catalog.with_english(row), builds, catalog.locale)
-                    for row in catalog.search("")
+                    for row in rows
                 )
         if maps.is_dir() and any(maps.glob("*.wad.client")):
             groups = targets(Request(client=root, all_maps=True), None)
-            entries.extend(_map(n, catalog) for n in sorted(int(x[4:]) for x in groups))
+            for n in sorted(int(x[4:]) for x in groups):
+                if isinstance(root, GamePath):
+                    name = f"Map{n}" if n else "Common"
+                    if not (maps / f"{name}.{locale}.wad.client").is_file():
+                        continue
+                entries.append(_map(n, catalog))
         name_locales = catalog.name_locales if catalog else {"source": None}
         # 同版本重装语言包后重新确认客户端时，不能沿用旧名单和详情。
         files = [(str(p), token) for p, token in name_stamps(root, locale)]
@@ -230,9 +256,9 @@ def open_source(path, locale=None):
     if not entries:
         raise error("client_audio_missing")
     version = build_label(builds) if builds else "版本未知"
+    edition = "Riot CDN" if isinstance(root, GamePath) else edition_label(builds)
     return {
-        "scope": {"client": str(root), "locale": locale},
-        "label": " · ".join([edition_label(builds), version, locale]),
+        "label": f"{edition} · {version} · {locale}",
         "builds": builds,
         "source_stamp": stamp,
         "entries": entries,
@@ -245,10 +271,10 @@ def open_source(path, locale=None):
 
 
 def details(scope):
+    root = manifest_root(scope) or Path(scope["client"])
     alias = scope.get("champion")
     if not alias:
         return {"skins": [], "abilities": {}}
-    root = Path(scope["client"])
     with ExitStack() as stack:
         client = Client(stack)
         catalog = _catalog(client, root, scope.get("locale"))
@@ -280,6 +306,9 @@ def cache_portraits(setup, source):
 
 
 def portrait(scope):
+    source = manifest_root(scope)
+    if source and not source.tree.has_metadata:
+        raise error("local_icon_missing", FileNotFoundError)
     number = scope.get("map")
     alias = scope.get("champion", "")
     state = scope.get("state", "default")
@@ -292,8 +321,9 @@ def portrait(scope):
     if scope.get("offline"):
         root = Path(paths.layout()["library"])
         image = portraits.saved(root, alias.casefold(), number, state)
-    elif scope.get("client"):
-        image = portraits.live(Path(scope["client"]), alias.casefold(), number, state)
+    elif source or scope.get("client"):
+        root = source or Path(scope["client"])
+        image = portraits.live(root, alias.casefold(), number, state)
     else:
         image = None
     if not image:

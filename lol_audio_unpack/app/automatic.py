@@ -10,6 +10,7 @@ from pathlib import Path
 from threading import Lock
 from time import time_ns
 
+from ..lookup.game_files import GamePath
 from ..lookup.resources import Clip
 from ..messages import error
 from . import file_jobs, portraits
@@ -167,8 +168,11 @@ def _version(options, client, result):
     info = {
         "versions": result["versions"],
         "locale": result["locale"],
-        "client": str(source),
     }
+    if isinstance(source, GamePath):
+        info["manifest"] = source.tree.identity
+    else:
+        info["client"] = str(source)
     # 同一版本热修复可能替换 WAD，按目标的实际文件身份区分。
     game = source / "Game"
     stamps = {
@@ -293,7 +297,8 @@ class Originals:
         with _initialize:
             base = versions(root, create=True)
         # 首次保存的图标工作放在原件提交、试听或交付之后，随本次任务一起收尾。
-        client.stack.callback(portraits.cache, root, options.client.resolve())
+        if not isinstance(options.client, GamePath):
+            client.stack.callback(portraits.cache, root, options.client.resolve())
         self.objects = Objects(root / "objects", write=True)
         info, identity, names = _version(options, client, result)
         for version in names:

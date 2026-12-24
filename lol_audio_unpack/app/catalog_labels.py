@@ -3,6 +3,7 @@
 from contextlib import ExitStack
 
 from ..lookup.catalog import Catalog
+from ..lookup.game_files import GamePath
 from ..lookup.resources import Client
 
 
@@ -51,6 +52,9 @@ def labels_for(
     """保存同版原文和已核实译名。复用调用方提供的目录时由其核实文件身份。"""
     if not options.champion and options.map is None:
         return {}
+    if isinstance(options.client, GamePath) and not options.client.tree.has_metadata:
+        # GAME 没有本地化资料。直接沿用别名与皮肤序号，避免为命名重新打开 WAD。
+        return {"name_locales": {"source": None}}
     localized = for_library or name_language in ("zh", "en")
     try:
         if catalog is not None:

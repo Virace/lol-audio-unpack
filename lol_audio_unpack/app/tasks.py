@@ -6,6 +6,7 @@ from contextlib import ExitStack
 from copy import copy
 
 from ..lookup.catalog import Catalog, is_special_alias
+from ..lookup.game_files import GamePath
 from ..lookup.query import game_versions
 from ..lookup.resources import Client
 from ..messages import error
@@ -140,7 +141,8 @@ def _open_targets(options, result, client, check_source):
     root = options.client.resolve()
     if options.collect:
         builds = game_versions(root / "Game", client)
-    else:
+    elif not isinstance(root, GamePath):
+        # 清单版本已由检测固定。登记不存在的本机元数据会让批量与单条生成不同的归档身份。
         metadata_stamps(root, client)
     # 受理和执行可能在不同线程。核对此后由 client.check() 持续跟踪的同一组文件。
     if check_source is not None:
@@ -149,7 +151,7 @@ def _open_targets(options, result, client, check_source):
     if options.all_champions or any(
         not t.lower().startswith("map:") for t in options.target or ()
     ):
-        catalog = Catalog(client, root, options.locale)
+        catalog = Catalog.for_source(client, root, options.locale)
     groups = targets(options, catalog)
     reference = _reference(options, groups, result)
     if options.export:

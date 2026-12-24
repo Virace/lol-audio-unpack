@@ -6,6 +6,7 @@ from functools import lru_cache
 from threading import Lock
 
 from ..lookup.catalog import Catalog
+from ..lookup.game_files import GamePath
 from ..lookup.name_tables import map_modes
 from ..lookup.resources import Client, identity
 from ..messages import error
@@ -21,7 +22,7 @@ _cache_lock = Lock()
 
 def asset_stamps(root):
     return tuple(
-        (p, identity(p.stat()))
+        (p, p.stamp() if isinstance(p, GamePath) else identity(p.stat()))
         for base in (root, root / "LeagueClient")
         for p in sorted(
             (base / "Plugins/rcp-be-lol-game-data").glob("default-assets*.wad")
@@ -102,6 +103,19 @@ def _portraits(root, stamps):
 
 
 def live(client, alias, number, state):
+    if isinstance(client, GamePath):
+        # CDN 头像由可见行触发。不能为一张图批读全部英雄或写入本机目录的图标缓存。
+        with ExitStack() as stack:
+            catalog = Catalog(Client(stack), client, None)
+            if number is not None:
+                mode = catalog.modes.get(number, {})
+                path = (mode.get("assets") or {}).get(f"game-select-icon-{state}")
+            else:
+                hero = catalog.find(alias)
+                if hero["alias"].casefold() != alias:
+                    return None
+                path = catalog.by_id[hero["id"]].get("squarePortraitPath")
+            return read_image(catalog, path, ".png")
     with _portrait_lock:
         stamps = asset_stamps(client)
         if not stamps:

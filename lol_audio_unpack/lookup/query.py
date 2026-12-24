@@ -6,6 +6,7 @@ from collections.abc import Collection
 from ..messages import current_language, error, error_fields
 from .catalog import Catalog, is_special_alias
 from .events import EventIndex, declarations
+from .game_files import GamePath
 from .hero_media import HeroMedia, grouped_media
 from .labels import label
 from .ownership import (
@@ -19,6 +20,9 @@ from .search import search
 
 
 def game_versions(game, client):
+    if isinstance(game, GamePath):
+        # 版本已在检测时核实。常规查找和位置复核不再发起元数据请求。
+        return game.tree.builds.copy()
     versions = {}
     for kind in ("code", "content"):
         metadata = game / f"{kind}-metadata.json"
@@ -64,7 +68,9 @@ def discover(options, client, result):
             # 只借用已核实的物理包。皮肤 BIN、事件范围及交付身份都保留特殊英雄。
             hero = result.get("champion")
             if not hero:
-                catalog = Catalog(client, options.client.resolve(), options.locale)
+                catalog = Catalog.for_source(
+                    client, options.client.resolve(), options.locale
+                )
                 hero = catalog.find(name)
             name = hero["prime_alias"]
     base = folder / f"{name}.wad.client"
@@ -98,7 +104,9 @@ def query(options, client, result, catalog=None, *, event_indexes=None):
         return _query(options, client, result, catalog, event_indexes)
     from .lobby import append_lobby
 
-    catalog = catalog or Catalog(client, options.client.resolve(), options.locale)
+    catalog = catalog or Catalog.for_source(
+        client, options.client.resolve(), options.locale
+    )
     client.stamps.update(catalog.archives.stamps)
     hero = catalog.find(options.champion)
     options.champion = hero["alias"]
@@ -123,7 +131,7 @@ def query(options, client, result, catalog=None, *, event_indexes=None):
 
 def _query(options, client, result, catalog, event_indexes):
     if options.champions is not None:
-        catalog = Catalog(client, options.client.resolve(), options.locale)
+        catalog = Catalog.for_source(client, options.client.resolve(), options.locale)
         result.update(
             champions=catalog.search(options.champions),
             metadata_locale=catalog.language,
@@ -139,7 +147,9 @@ def _query(options, client, result, catalog, event_indexes):
         or not options.champion.isascii()
         or options.champion.isdigit()
     ):
-        catalog = catalog or Catalog(client, options.client.resolve(), options.locale)
+        catalog = catalog or Catalog.for_source(
+            client, options.client.resolve(), options.locale
+        )
         client.stamps.update(catalog.archives.stamps)
         hero = catalog.find(options.champion)
         options.champion = hero["alias"]

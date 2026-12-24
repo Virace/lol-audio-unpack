@@ -9,6 +9,7 @@ from pathlib import Path
 from league_tools import BNK, WAD, WPK
 
 from ..messages import describe_error, error, error_fields, message
+from .game_files import GamePath
 
 # 变体可能在角色名后带后缀，例如分别声明的 eventsOLD 和 audioOLD。
 EVENT_BANK = re.compile(r"(.+)_events([a-z0-9]*)\.bnk", re.IGNORECASE)
@@ -34,14 +35,19 @@ def identity(stat):
     return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns
 
 
+def _stamp(path):
+    if isinstance(path, GamePath):
+        return path.stamp()
+    try:
+        return identity(path.stat())
+    except FileNotFoundError:
+        return None
+
+
 def check_sources(stamps):
     """核实请求记录的文件身份；独立解码进程只需这些记录，不持有 WAD。"""
     for path, before in stamps.items():
-        try:
-            now = identity(path.stat())
-        except FileNotFoundError:
-            now = None
-        if now != before:
+        if _stamp(path) != before:
             raise error("source_changed", RuntimeError)
 
 
@@ -65,19 +71,23 @@ class Client:
     def __init__(self, stack):
         self.stack = stack
         self.files = {}
+        self.windows = []
         self.stamps = {}
         self.catalog = None
         self.lobby = None
 
     def track(self, path):
-        try:
-            stamp = identity(path.stat())
-        except FileNotFoundError:
-            stamp = None
+        stamp = _stamp(path)
         self.stamps[path] = stamp
         return stamp is not None
 
     def add(self, path):
+        if isinstance(path, GamePath):
+            window = path.open_window(self.stack)
+            self.files[path] = self.stack.enter_context(WAD(window, name=path.name))
+            self.windows.append(window)
+            self.track(path)
+            return
         wad = self.stack.enter_context(WAD(path))
         # 从实际打开的句柄取身份，后续仍按路径复核，能识别同名替换。
         self.stamps[path] = tuple(wad.file_identity)
@@ -88,7 +98,9 @@ class Client:
 
     @property
     def bytes_read(self):
-        total = sum(wad.requested_bytes for wad in self.files.values())
+        # 格式库只统计本机文件。区间窗口计逻辑读取量，网络传输量由清单另计。
+        total = sum(wad.requested_bytes or 0 for wad in self.files.values())
+        total += sum(window.requested_bytes for window in self.windows)
         return total + sum(
             group.bytes_read for group in (self.catalog, self.lobby) if group
         )

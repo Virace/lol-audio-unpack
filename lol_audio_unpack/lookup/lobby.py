@@ -41,8 +41,9 @@ def append_lobby(options, client, result, hero, locations):
         # 名单与大厅可能读取同一份资料包，始终保留第一次打开时的身份。
         if client.stamps.setdefault(path, assets.stamps[path]) != assets.stamps[path]:
             raise error("source_changed", RuntimeError)
-    number = hero["id"]
-    ids = [number]
+    # 只有 GAME 时缺少大厅资料和英雄数字 ID。附带查询保留对局声音并报告缺项。
+    number = hero.get("id")
+    ids = [number] if number is not None else []
     if hero.get("prime_id"):
         ids.append(hero["prime_id"])
     for kind, folder, title in PARTS:

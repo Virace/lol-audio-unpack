@@ -68,16 +68,15 @@ class Edition:
         self.path = folder
         builds = info["versions"]
         self.locale = info["locale"] or "通用"
-        self.client = info["client"]
+        self.client = info.get("client")
         build = build_label(builds)
         self.order = tuple(map(int, re.findall(r"\d+", build)))
-        self.label = " · ".join((edition_label(builds), build, self.locale))
+        edition = "Riot CDN" if info.get("manifest") else edition_label(builds)
+        self.label = f"{edition} · {build} · {self.locale}"
         # 短版本仅用于筛选，同一地区和语言内的各次修订仍独立读取。
         self.patch = None
         if re.fullmatch(r"\d+\.\d+(?:\.\d+)*", build):
-            self.patch = " · ".join(
-                (edition_label(builds), patch_version(build), self.locale)
-            )
+            self.patch = " · ".join((edition, patch_version(build), self.locale))
         self.entries = {}
         self.scopes = {}
         self.aliases = {}
@@ -293,7 +292,9 @@ class Edition:
 
     def scope(self, name):
         meta = self.scopes[name]
-        scope = {"library": self.id, "client": self.client, "locale": self.locale}
+        scope = {"library": self.id, "locale": self.locale}
+        if self.client:
+            scope["client"] = self.client
         if meta["map"] is not None:
             scope["map"] = meta["map"]
         else:

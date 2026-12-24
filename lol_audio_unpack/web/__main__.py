@@ -2,6 +2,7 @@
 
 import json
 import sys
+from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -82,10 +83,12 @@ class Handler(BaseHTTPRequestHandler):
 
         if self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin":
             return self.send_error(403)
-        with self.server.playback:
+        with (
+            self.server.playback,
+            self.server.previews.streaming(key, self.connection) as clip,
+        ):
             if self.server.setup.moving:
                 return self.send_error(409)
-            clip = self.server.previews.get(key)
             if not clip:
                 return self.send_error(404)
             self.request_id = diagnostics.begin()
@@ -110,7 +113,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error(404)
         if path.startswith("/preview/"):
             return self._play(path.removeprefix("/preview/"))
-        self._static(path)
+        try:
+            self._static(path)
+        except BrokenPipeError, ConnectionResetError, ConnectionAbortedError:
+            # 刷新或关闭页面会取消尚未传完的静态资源，不能再向已断开的连接回写。
+            self.close_connection = True
 
     def _static(self, path):
         from ..app import diagnostics
@@ -171,15 +178,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         from ..app import diagnostics
         from ..messages import error_fields, using_language
+        from .upload import allowed
 
-        # 只有同源工作台能向本机发出读写请求。禁止跨站表单及任意静态路径。
-        if (
-            self.headers.get("Host") != self.server.address
-            or self.headers.get("Origin") != "http://" + self.server.address
-            or self.headers.get("X-Workbench") != "1"
-            or self.headers.get_content_type() != "application/json"
-            or not self.path.startswith("/api/")
-        ):
+        if not allowed(self.headers, self.path, self.server.address):
             return self.send_error(403)
         route = self.path[5:]
         self.request_id = diagnostics.begin()
@@ -192,37 +193,33 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as exc:  # noqa: BLE001  清单、格式与设备错误都作为本次请求失败返回。
             status = 409 if isinstance(exc, diagnostics.Conflict) else 400
             diagnostics.http(route, status, exc)
-            self._send(
-                {**error_fields(exc, language), "request_id": self.request_id},
-                status=status,
-            )
+            # 取消查询时浏览器可能已关闭连接，错误响应也会写入失败。
+            with suppress(ConnectionError):
+                self._send(
+                    {**error_fields(exc, language), "request_id": self.request_id},
+                    status=status,
+                )
         else:
             diagnostics.http(route, self.sent_status)
 
     def _handle(self, route):
         from ..app import diagnostics
-        from ..messages import error
         from .resources import startup
+        from .upload import read_request
 
-        size = int(self.headers.get("Content-Length", "0"))
-        if not 0 < size <= 16 * 1024 * 1024:
-            raise error("request_size_invalid")
-        try:
-            data = json.loads(self.rfile.read(size))
-        except (ValueError, RecursionError) as exc:
-            raise error("invalid_workbench_request") from exc
-        if not isinstance(data, dict):
-            raise error("invalid_workbench_request")
+        data = read_request(self.rfile, self.headers, route)
         if route in {"describe", "resources"}:
             self._send(startup(route, data))
         elif route == "page-error":
             self._send(diagnostics.page_error(data))
-        elif route in {"portrait", "cover", "item-icon"}:
-            self._send_image(route, data)
         else:
             from .routes import dispatch
 
-            self._send(dispatch(self.server, route, data))
+            with self.server.manifests.request(self.connection):
+                if route in {"portrait", "cover", "item-icon"}:
+                    self._send_image(route, data)
+                else:
+                    self._send(dispatch(self.server, route, data))
 
 
 def web_parser(prog):
@@ -316,6 +313,7 @@ def run(
         from ..messages import error_fields
         from . import audio, profile
         from .jobs import Jobs
+        from .manifest_sessions import ManifestStore
         from .setup import PLAYBACK_SLOTS, Setup
 
     diagnostics.configure(language)
@@ -348,6 +346,7 @@ def run(
             parser.exit(1, error_fields(exc, language)["error"] + "\n")
         server.jobs = Jobs(allow_processes=True)
         server.playback = BoundedSemaphore(PLAYBACK_SLOTS)
+        server.manifests = ManifestStore()
         server.previews = audio.Previews(server)
         url = f"http://{server.address}/"
         print(
@@ -386,7 +385,10 @@ def run(
             if task:
                 server.jobs.control("cancel", task["id"])
         finally:
-            server.previews.close()
+            try:
+                server.previews.close()
+            finally:
+                server.manifests.close()
 
 
 if __name__ == "__main__":
