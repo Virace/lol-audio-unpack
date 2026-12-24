@@ -1,0 +1,237 @@
+"""检测 GAME 和可选的 LCU。各自校验身份与版本，只读取版本载体和清单目录。"""
+
+import json
+import re
+from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass
+from hashlib import sha256
+
+from riotmanifest import File, Manifest, ManifestError
+from riotmanifest.game import LeagueManifestError, LeagueManifestInspector
+
+from ..messages import known_error_code
+from .manifest_input import ManifestInput, invalid, unavailable
+from .riot_transport import BundleSource, download_manifest
+
+_METADATA = "content-metadata.json"
+_EXE = "League of Legends.exe"
+_LCU = ("LeagueClient.exe", "Contents/LoL/LeagueClient.app/Contents/Info.plist")
+_WAD = re.compile(
+    r"(DATA/FINAL/(?:Champions/[A-Za-z0-9]+|Maps/Shipping/(?:Common|Map[1-9][0-9]*)))"
+    r"(?:\.([a-z]{2}_[A-Z]{2}))?\.wad\.client"
+)
+_ASSET = re.compile(r"(?:default|[a-z]{2}_[A-Z]{2})-assets[0-9]*\.wad")
+# GAME 地区包可能共用配音。沿用 CloudBox 的 18 个语音地区，LCU 资料不受此限制。
+_VOICE_LOCALES = frozenset(
+    [
+        "zh_CN",
+        "en_US",
+        "ja_JP",
+        "ko_KR",
+        "fr_FR",
+        "de_DE",
+        "ru_RU",
+        "ar_AE",
+        "cs_CZ",
+        "el_GR",
+        "hu_HU",
+        "it_IT",
+        "pl_PL",
+        "ro_RO",
+        "tr_TR",
+        "es_ES",
+        "es_MX",
+        "pt_BR",
+    ]
+)
+
+
+@dataclass(slots=True)
+class _Part:
+    manifest: Manifest
+    version: str
+    digest: str
+    archives: list[File]
+
+    @property
+    def manifest_id(self):
+        return f"{self.manifest.manifest_id:016X}"
+
+    def describe(self):
+        return {"manifest_id": self.manifest_id, "version": self.version}
+
+
+@dataclass(slots=True)
+class GameManifest:
+    """一个来源拥有一份或两份清单。单 GAME 归档继续使用原有身份。"""
+
+    game: _Part
+    builds: dict[str, str]
+    locales: list[str]
+    lcu: _Part | None
+
+    @property
+    def identity(self):
+        value = f"riot:{self.game.manifest_id}/{self.game.digest}"
+        if self.lcu:
+            value += f"/lcu/{self.lcu.manifest_id}/{self.lcu.digest}"
+        return value
+
+    def close(self):
+        try:
+            if self.lcu:
+                self.lcu.manifest.close()
+        finally:
+            self.game.manifest.close()
+
+
+@contextmanager
+def reading(manifest: Manifest, file: File | None = None, ranges=(), close=None):
+    """只在有实际读取时登记等待者。共享区间失败统一显示为暂时无法读取。"""
+    from .manifest_sessions import check_cancelled
+
+    check_cancelled()
+    try:
+        with manifest.range_source.waiting(file, ranges, close):
+            yield
+    except ManifestError as exc:
+        check_cancelled()
+        raise unavailable(manifest.range_source.role) from exc
+    check_cancelled()
+
+
+def _packages(manifest):
+    if any(name in manifest.files for name in _LCU):
+        raise invalid("GAME")
+    archives = []
+    names = set()
+    pairs = []
+    for name in manifest.files:
+        if not (match := _WAD.fullmatch(name)):
+            continue
+        item = manifest.files[name]
+        if item.link or not item.size or not item.chunk_count:
+            continue
+        archives.append(item)
+        names.add(name)
+        if (locale := match[2]) in _VOICE_LOCALES:
+            pairs.append((match[1] + ".wad.client", locale))
+    locales = sorted({locale for base, locale in pairs if base in names})
+    if not locales:
+        raise invalid("GAME")
+    return archives, locales
+
+
+def _build(manifest):
+    if _METADATA in manifest.files:
+        item = manifest.files[_METADATA]
+        if item.link or not 0 < item.size <= 64 * 1024:
+            raise invalid("GAME")
+        with reading(manifest), item.open() as source:
+            raw = source.read()
+        try:
+            data = json.loads(raw)
+        except (ValueError, RecursionError) as exc:
+            raise invalid("GAME") from exc
+        version = data.get("version") if isinstance(data, dict) else None
+        if not isinstance(version, str) or not re.fullmatch(
+            r"[0-9]+\.[0-9]+\.[0-9]+(?:\+[A-Za-z0-9._-]+)?", version
+        ):
+            raise invalid("GAME")
+        return {"content": version}, version.partition("+")[0]
+
+    if _EXE not in manifest.files or manifest.files[_EXE].link:
+        raise invalid("GAME")
+    # 3.0.0 的公开 inspect_manifest 会重新打开清单。只借用其从 PE 尾部按需取版本的实现。
+    with reading(manifest):
+        info = LeagueManifestInspector()._resolve_game_version(manifest)
+    return {"code": info.exe_version}, info.normalized_build
+
+
+def _assets(manifest):
+    """只挂载当前客户端目录下的 game-data 包，拒绝把 GAME 当成资料来源。"""
+    files = manifest.files
+    markers = [path for path in _LCU if path in files]
+    if len(markers) != 1 or _METADATA in files or _EXE in files:
+        raise invalid("LCU")
+    marker = files[markers[0]]
+    if marker.link or not marker.size or not marker.chunk_count:
+        raise invalid("LCU")
+    mac = marker.name == _LCU[1]
+    if mac and marker.size > 1024 * 1024:
+        raise invalid("LCU")
+    prefix = ("Contents/LoL/" if mac else "") + "Plugins/rcp-be-lol-game-data/"
+    assets = []
+    for name in files:
+        if name.startswith(prefix) and _ASSET.fullmatch(name[len(prefix) :]):
+            item = files[name]
+            if not item.link and item.size and item.chunk_count:
+                assets.append(item)
+    if not assets:
+        raise invalid("LCU")
+    return assets
+
+
+def _open(stack, part, url, role):
+    bundles = BundleSource(role=role) if url is None else BundleSource(url, role=role)
+    name = part if isinstance(part, str) else None
+    try:
+        raw = download_manifest(name) if name else part
+        manifest = stack.enter_context(
+            Manifest(
+                raw,
+                expected_id=int(name, 16) if name else None,
+                range_source=bundles,
+                cache_bytes=64 * 1024 * 1024,
+                concurrency=8,
+                max_retries=0,
+            )
+        )
+    except ManifestError as exc:
+        raise invalid(role) from exc
+    except ValueError as exc:
+        if known_error_code(exc) == "unavailable":
+            raise unavailable(role) from exc
+        raise invalid(role) from exc
+    return manifest, sha256(raw).hexdigest()
+
+
+def _patch(version):
+    # 版本已按各自载体验证过。逐段去除前导零，不把修订号当作配对条件。
+    return tuple(part.lstrip("0") or "0" for part in version.split(".", 2)[:2])
+
+
+def _inspect_lcu(stack, request, game):
+    manifest, digest = _open(stack, request.lcu, request.bundle_url, "LCU")
+    if manifest.manifest_id == game.manifest.manifest_id:
+        raise invalid("GAME + LCU")
+    archives = _assets(manifest)
+    # 3.0.0 的公开配对入口会重开清单并限制构建先后。沿用其 PE / plist 版本解析。
+    with reading(manifest):
+        resolver = LeagueManifestInspector()._lcu_version_resolver
+        version = resolver._resolve_from_manifest(manifest).exe_version
+    if _patch(version) != _patch(game.version):
+        raise invalid("GAME + LCU")
+    return _Part(manifest, version, digest, archives)
+
+
+def inspect_manifest(request: ManifestInput) -> GameManifest:
+    """仅在两侧都成功后移交所有权。取消、错版或缺件时关闭本次全部读取器。"""
+    with ExitStack() as stack:
+        manifest, digest = _open(stack, request.game, request.bundle_url, "GAME")
+        try:
+            archives, locales = _packages(manifest)
+            builds, version = _build(manifest)
+        except (LeagueManifestError, ManifestError) as exc:
+            raise invalid("GAME") from exc
+        game = _Part(manifest, version, digest, archives)
+        lcu = None
+        if request.lcu is not None:
+            try:
+                lcu = _inspect_lcu(stack, request, game)
+            except (LeagueManifestError, ManifestError) as exc:
+                raise invalid("LCU") from exc
+            builds["lcu"] = lcu.version
+        source = GameManifest(game, builds, locales, lcu)
+        stack.pop_all()
+        return source
