@@ -23,7 +23,12 @@ def skin_entries(archives, alias, *, skip=None):
 
 def read_units(client, path):
     entry = client.unique(path)
-    return entry.origin, parse_units(entry.read(), path)
+    units = parse_units(entry.read(), path)
+    # 事件、皮肤归属、位置复核与导出共用同一份已核实的容器路径。
+    if client.voice_pack:
+        for unit in units:
+            unit.bank_path = [client.voice_path(bank) for bank in unit.bank_path]
+    return entry.origin, units
 
 
 def prefetch_skins(client, alias, numbers):
