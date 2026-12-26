@@ -72,6 +72,7 @@ class Client:
     def __init__(self, stack):
         self.stack = stack
         self.files = {}
+        self.voice_pack = None
         self.windows = []
         self.media_bytes = 0
         self.stamps = {}
@@ -130,6 +131,33 @@ class Client:
                 archives=[Path(m.origin["wad"]).name for m in matches],
             )
         return matches[0]
+
+    def voice_path(self, path):
+        """仅在已选英雄的配音包内核实 VO 声明，不切换语言包。"""
+        locale, package = self.voice_pack
+        # 10.11 简中包沿用配音目录，16.24 简中包则与 BIN 一样使用 en_US。
+        prefix = "assets/sounds/wwise2016/vo/"
+        key = path.lower()
+        if (
+            locale.lower() == "en_us"
+            or not key.startswith(prefix + "en_us/")
+            or not key.endswith((".bnk", ".wpk"))
+        ):
+            return path
+        actual = path[: len(prefix)] + locale + path[len(prefix + "en_us") :]
+        wad = self.files[package]
+        if not wad.find_entries(actual):
+            return path
+        for file, archive in self.files.items():
+            if archive.find_entries(path):
+                raise error(
+                    "wad_entry_ambiguous",
+                    path=path,
+                    archives=[f"{file.name}/{path}", f"{package.name}/{actual}"],
+                )
+        # 替换后的路径也必须能在当前查询中唯一定位，不能借用主包中的同名条目。
+        self.unique(actual)
+        return actual
 
     def prefetch(self, names):
         """只合并已选 WAD 条目的区间。缺项或歧义仍由逐条读取处理。"""

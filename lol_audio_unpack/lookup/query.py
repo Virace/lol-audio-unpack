@@ -88,6 +88,8 @@ def discover(options, client, result):
     client.add(base)
     if locale:
         client.add(languages[locale])
+        if options.champion:
+            client.voice_pack = locale, languages[locale]
     if options.map:
         names = ["Common.wad.client"]
         if locale:
