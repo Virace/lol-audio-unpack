@@ -82,6 +82,10 @@ $hello | ConvertTo-Json -Depth 6
 
 `capabilities.riotCdn.manifests` 保留 API 1.1 的单 GAME 列表，`pairs` 按顺序提供 GAME 和 LCU 组合。以目标工作台的 `contract/v1/riot-cdn.md` 为准。页面同源调用 `POST /api/inspect-manifest`，再用返回的 `source_ref` 和选定的 `locale` 调用 `POST /api/open-manifest`。两份 ID 用 JSON，两侧中有文件时用表单。后续查询同时带上打开结果的 `source_stamp`。重启服务后需重新检测。[输入约束与缓存](../PROJECT_DESIGN.md#riot-cdn-清单)
 
+当 `describe` 的 `capabilities.features` 包含 `classicChampions` 时，页面可在选择英雄或批量确认前同源调用 `POST /api/classic-champions`。请求的 `scope` 只带本次打开的 `source_ref`、`source_stamp` 和 `locale`。在 `scope` 同级传 `"champion": "Annie"` 查询一位普通英雄，或传 `"all": true` 查询全部。首屏无需调用。未声明此能力时沿用打开时的名单。
+
+只合并 `entries` 中已核实的经典英雄。`missing` 列出未核实的别名，可重查。只有 GAME 时，`metadata` 为 `false`，两个数组为空。有配套资料但没有对应经典英雄时，`metadata` 为 `true`。切换来源或配音时取消查询并丢弃迟到的结果。保留用户细选的模式和皮肤，只提交确认过的目标。
+
 当前本机握手中 `manifests` 和 `pairs` 都为空数组。Web 1.3.0 按 `riotCdn.versions: true` 启用在线选版。进入新增清单表单时以握手请求头和空 JSON 对象调用 `POST /api/manifest-versions`。响应的 `pairs` 在每组 `game` 和 `lcu` 之外标明 `channel`（`live` 或 `pbe`），`version` 只含主次号。版本表保存在 `cache/riot-cdn/manifest-versions.json`，1 小时内复用，之后按需用 ETag 检查更新。刷新失败沿用已缓存的正式服候选。没有候选时返回 `{"pairs":[]}`，页面直接提供手填和文件输入。公开 Web 1.2.0 不调用此接口。
 
 [运行时缓存](../PROJECT_DESIGN.md#运行时文件归属)跟随程序目录。普通服务在 `cache/riot-cdn/` 保存选版表、官方清单、完整分片和 WEM 区间索引，`lau-dev` 使用 `cache/dev/riot-cdn/`。首次选版时，如果新位置没有表，会尝试迁移当前配置目录中验证通过的旧表。只改 `LAU_CONFIG_DIR` 仍会复用同一缓存。

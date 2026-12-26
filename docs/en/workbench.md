@@ -31,7 +31,7 @@ You can download sounds on demand without installing League. GAME provides in-ga
 
 The CDN picker lists up to 18 supported voice locales, depending on the packages in the GAME manifest. It omits `zh_TW`, `th_TH` and `vi_VN` as separate voice options. This limit applies only to CDN audio. Game data languages and local game folders are unaffected.
 
-The CDN list shows regular champions with matching game and language packages. Use a local game folder for Classic mode, which requires checking each champion’s details.
+The CDN list initially shows regular champions with matching game and language packages. If both the workbench and the local service support Classic mode lookup, supply GAME and LCU together to check for a Classic version when you select a champion. Review the modes and skins before confirming a batch. Older workbenches show only regular champions from the CDN. Switch to a local game folder to browse Classic mode there.
 
 **Can LAU use my installed game?** Choose a listed version or enter only manifest IDs and keep the default download URL. LAU checks your current library and download cache for matching data, then looks for missing chunks in game folders you’ve used. Even after a game update, LAU can use chunks that match the selected manifest. The patch and audio language you chose still apply. Choosing a manifest file or a custom URL skips the search for matching originals from other sources and installed game files.
 

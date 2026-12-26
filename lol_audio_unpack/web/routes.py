@@ -222,6 +222,8 @@ def _catalog(route, data):
             return batch.music_skins(data)
         case "details":
             return sources.details(data)
+        case "classic-champions":
+            return sources.classic_champions(data)
         case "skin-sharing":
             return browse.skin_sharing(data)
         case "skin-family":

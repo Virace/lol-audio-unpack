@@ -16,8 +16,9 @@ from ..lookup.name_tables import hero_text, name_stamps
 from ..lookup.query import audio_locale, game_versions
 from ..lookup.resources import Client
 from ..messages import error, known_error_code
+from . import cache
 from .manifest_input import invalid
-from .manifest_sessions import manifest_root
+from .manifest_sessions import check_cancelled, manifest_root
 from .source_stamp import client_stamp
 
 
@@ -268,6 +269,50 @@ def open_game(root, locale, locales):
         "name_locales": name_locales,
         "name_stamp": name_stamp,
     }
+
+
+def classic_champions(data):
+    """只接受已打开的清单。明确查询全部或一个普通英雄，结果供确认前合并。"""
+    scope = data.get("scope")
+    if not isinstance(scope, dict) or scope.keys() != {
+        "source_ref",
+        "source_stamp",
+        "locale",
+    }:
+        raise error("invalid_workbench_request")
+    if data.keys() == {"scope", "all"} and data["all"] is True:
+        champion = None
+    elif data.keys() == {"scope", "champion"}:
+        champion = data["champion"]
+        if (
+            not isinstance(champion, str)
+            or not champion.isascii()
+            or not champion.isalnum()
+        ):
+            raise error("invalid_workbench_request")
+    else:
+        raise error("invalid_workbench_request")
+    root = manifest_root(scope)
+    if not root.tree.has_metadata:
+        return {"entries": [], "missing": [], "metadata": False}
+    key = root.tree.session, scope["locale"], champion
+    entries = cache.classic_champions.get(key)
+    if entries is not None:
+        return {"entries": entries, "missing": [], "metadata": True}
+    with ExitStack() as stack:
+        client = Client(stack)
+        catalog = _catalog(client, root, scope["locale"])
+        rows, missing = catalog.classic_champions(client, champion, check_cancelled)
+        entries = [
+            hero_entry(catalog.with_english(row), root.tree.builds, catalog.locale)
+            for row in rows
+        ]
+        client.check()
+    # 最后一条核实后仍可能因切换来源中断连接，不能复用迟到的结果。
+    check_cancelled()
+    if not missing:
+        cache.classic_champions.put(key, entries)
+    return {"entries": entries, "missing": missing, "metadata": True}
 
 
 def details(scope):
