@@ -117,6 +117,8 @@ class BundleSource:
         self.base = f"https://{match[1].lower()}/channels/public/"
         self.role = role
         self.cache = cache
+        self.archives = frozenset()
+        self.patch = None
         self._readers = RangeReaders()
 
     @contextmanager

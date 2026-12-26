@@ -169,6 +169,7 @@ def _settings(server, route, data):
         case "open":
             source = sources.open_source(data["path"], data.get("locale"))
             sources.cache_portraits(server.setup, source)
+            server.manifests.cache.local.remember(source["scope"]["client"])
             return source
 
 

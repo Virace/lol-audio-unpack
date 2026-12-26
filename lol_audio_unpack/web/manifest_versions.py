@@ -130,6 +130,20 @@ class _Snapshot:
             Path(temp.name).replace(file)
 
 
+def cached_live(cache):
+    """只借用已有正式服选版表辅助找本地位置，不迁移旧表，也不触发在线刷新。"""
+    with suppress(OSError, ValueError, RecursionError):
+        snapshot = _Snapshot.load(cache.folder() / _CACHE_NAME)
+        if snapshot:
+            return {
+                (role.upper(), pair[role]["version"]): pair[role]["manifest_id"]
+                for pair in snapshot.pairs
+                if pair["channel"] == "live"
+                for role in ("game", "lcu")
+            }
+    return {}
+
+
 def _load_cache(cache):
     file = cache.folder() / _CACHE_NAME
     if file.is_symlink() or file.exists():

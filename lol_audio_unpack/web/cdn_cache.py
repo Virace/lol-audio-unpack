@@ -227,6 +227,7 @@ class ChunkReader:
     def __init__(self, cache):
         self.cache = cache
         self.db = None
+        self.local = None
         with suppress(*_CACHE_ERRORS):
             file = CacheDatabase(cache, "readers.lock", 0)._file(True)
             if file.exists() and file.stat().st_size:
@@ -235,6 +236,9 @@ class ChunkReader:
             self._share()
 
     def close(self):
+        if self.local is not None:
+            self.local.close()
+            self.local = None
         if self.db is not None:
             self.db.close()
             self.db = None
@@ -283,11 +287,13 @@ class CdnCache:
 
     def __init__(self, *, development=False):
         from .cdn_index import MediaIndex
+        from .cdn_local import Installations
 
         self.development = development
         self.manifests = _Store(self, "manifests.sqlite3", _MANIFEST_BYTES)
         self.chunks = _Chunks(self, "chunks.sqlite3", _CHUNK_BYTES)
         self.index = MediaIndex(self)
+        self.local = Installations()
         self.library_generation = object()
         self.recent = Recent(4096, bytes_limit=48 << 20, weight=lambda p: len(p.body))
         self._condition = Condition()
@@ -302,7 +308,7 @@ class CdnCache:
 
     @contextmanager
     def inspecting(self, part, check):
-        """同 ID 并发检测时，后来的窗口等待清单和版本分片发布，再独立核验。"""
+        """同一清单 ID 或安装文件的并发读者先等本次结果发布，等待期间不持锁读取。"""
         if not isinstance(part, str):
             yield
             return

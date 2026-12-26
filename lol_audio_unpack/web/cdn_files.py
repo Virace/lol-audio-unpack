@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from riotmanifest import ManifestError
 
 from .cdn_cache import Piece
+from .cdn_local import LocalReader
 from .manifest_input import unavailable
 from .manifest_sessions import check_cancelled, reading_chunks
 
@@ -60,9 +61,13 @@ class _Window:
 
     def _fill(self, locations, media, reader):
         cache = self.bundles.cache
+        allowed = self.file.name in self.bundles.archives
         found = {}
         for key in locations:
-            if piece := cache.recent.get(key):
+            piece = cache.recent.get(key)
+            if not piece and allowed and reader.local:
+                piece = reader.local.hot(key)
+            if piece:
                 found[key] = piece
         candidates = [k for k in locations if k not in found]
         if candidates:
@@ -76,6 +81,10 @@ class _Window:
             for key in mixed:
                 cache.recent.put(key, Piece(found[key].body))
         missing = {k: span for k, span in locations.items() if k not in found}
+        if missing and allowed:
+            if reader.local is None:
+                reader.local = LocalReader(cache)
+            found.update(reader.local.read(self.file, missing))
         if missing:
             check_cancelled()
             ranges = [(start, chunk.size) for start, chunk in missing.values()]
