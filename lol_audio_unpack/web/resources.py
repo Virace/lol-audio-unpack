@@ -70,6 +70,7 @@ def describe() -> dict:
         "autoSave",
         "sharing",
         "family",
+        "classicChampions",
         "multiSkin",
         "lobby",
         "items",

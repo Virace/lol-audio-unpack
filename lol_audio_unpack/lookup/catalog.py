@@ -4,7 +4,7 @@ import re
 from dataclasses import dataclass
 from functools import cached_property
 
-from ..messages import error
+from ..messages import error, known_error_code
 from .game_files import GamePath
 from .labels import label
 from .name_tables import (
@@ -17,6 +17,7 @@ from .name_tables import (
     supplement,
 )
 from .name_tables import label as name_label
+from .ownership import skin_entries
 from .resources import ChoiceRequired, Client
 
 CLASSIC = label("classic_rift")
@@ -153,6 +154,53 @@ class Catalog(NameTable):
             for row in self._classic
             if row["alias"].casefold() in selected and row["id"] not in self._links
         )
+
+    def _classic_candidates(self, client, champion, check):
+        if champion is None:
+            yield from self._classic
+            return
+        if not any(row["alias"] == champion for row in self.heroes):
+            raise error("champion_not_found", requested=champion)
+        if not self._classic:
+            return
+        path = self.root / "Game/DATA/FINAL/Champions" / f"{champion}.wad.client"
+        client.add(path)
+        # 与交付使用相同的声明路径。目录只缩小候选，所属关系仍须读详情核实。
+        for row in self._classic:
+            check()
+            if next(skin_entries([client.files[path]], row["alias"]), None):
+                yield row
+
+    def classic_champions(self, client, champion, check):
+        """仅在明确查询时读取经典名单。单个普通英雄只查其 WAD 中有声明的款式。"""
+        rows = list(self._classic_candidates(client, champion, check))
+        self.prefetch_classic(row["alias"] for row in rows)
+        results, missing = [], []
+        for row in rows:
+            check()
+            alias = row["alias"]
+            try:
+                linked = self.find(alias)
+                if (
+                    self.by_id.get(row["id"]) is not row
+                    or linked["prime_id"] not in self.by_id
+                    or champion is not None
+                    and linked["prime_alias"] != champion
+                ):
+                    missing.append(alias)
+                else:
+                    results.append(linked)
+            except (
+                FileNotFoundError,
+                EOFError,
+                ValueError,
+                KeyError,
+                TypeError,
+            ) as exc:
+                if known_error_code(exc) == "unavailable":
+                    raise
+                missing.append(alias)
+        return results, missing
 
     def _linked(self, row):
         # Jade_Wukong 实际使用 MonkeyKing.wad.client，不能用去前缀或 ID 偏移推断。
