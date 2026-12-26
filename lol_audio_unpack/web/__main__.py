@@ -8,6 +8,7 @@ from pathlib import Path
 
 from ..cli_language import cli_language
 from ..cli_parser import add_audio_locale, command_imports, command_parser, translator
+from ..updates import UPDATE_OPERATIONS
 
 DIST = Path(__file__).with_name("dist")
 TYPES = {
@@ -209,7 +210,16 @@ class Handler(BaseHTTPRequestHandler):
 
         data = read_request(self.rfile, self.headers, route)
         if route in {"describe", "resources"}:
-            self._send(startup(route, data))
+            response = startup(route, data)
+            if route == "describe" and self.server.updates:
+                response["capabilities"]["features"].append("lauUpdate")
+            self._send(response)
+        elif route in UPDATE_OPERATIONS:
+            if not self.server.updates:
+                from ..messages import error
+
+                raise error("invalid_workbench_request")
+            self._send(self.server.updates.request(route, data))
         elif route == "page-error":
             self._send(diagnostics.page_error(data))
         else:
@@ -358,6 +368,7 @@ def run(
         server.manifests = ManifestStore(cdn_cache)
         server.manifest_versions = ManifestVersions(cdn_cache)
         server.previews = audio.Previews(server)
+        server.updates = None
         url = f"http://{server.address}/"
         print(
             text(
@@ -371,6 +382,10 @@ def run(
             ),
             flush=True,
         )
+        if not development and getattr(sys, "frozen", False):
+            from ..updates.service import launch
+
+            server.updates = launch(language)
         if (
             open_browser
             and not args.headless

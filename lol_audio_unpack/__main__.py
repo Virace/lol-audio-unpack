@@ -375,6 +375,10 @@ def main():
     request = Request(**values, language=language, naming_language=language)
     if progress and not (request.batch or request.media):
         parser.error(message("summary_scope_invalid", language=language))
+    if getattr(sys, "frozen", False):
+        from .updates.service import launch
+
+        launch(None if progress else language, cli=True)
     try:
         result = execute_request(
             request, print_progress if progress else None, cli=True

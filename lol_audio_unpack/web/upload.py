@@ -8,6 +8,7 @@ from email.parser import BytesHeaderParser
 from io import BytesIO
 
 from ..messages import error
+from ..updates import UPDATE_OPERATIONS
 from .manifest_input import MAX_MANIFEST, invalid
 
 _MAX_JSON = 16 * 1024 * 1024
@@ -53,6 +54,8 @@ def read_request(stream, headers, route):
     manifest = route in {"inspect-manifest", "open-manifest"}
     lengths = headers.get_all("Content-Length", [])
     limit = 2 * MAX_MANIFEST + _MAX_OVERHEAD if upload else _MAX_JSON
+    if route in UPDATE_OPERATIONS:
+        limit = _MAX_FIELD
     if (
         "Transfer-Encoding" in headers
         or len(lengths) != 1
@@ -70,7 +73,12 @@ def read_request(stream, headers, route):
         return invalid() if manifest else error("invalid_workbench_request")
 
     try:
-        data = json.loads(raw, object_pairs_hook=_unique_fields if manifest else None)
+        data = json.loads(
+            raw,
+            object_pairs_hook=_unique_fields
+            if manifest or route in UPDATE_OPERATIONS
+            else None,
+        )
     except (ValueError, RecursionError) as exc:
         raise failure() from exc
     if len(raw) != size or not isinstance(data, dict):

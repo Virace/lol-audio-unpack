@@ -9,12 +9,31 @@ from pathlib import Path
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-from release_packages import PLATFORMS, checksum, filename
-from workbench_package import parse_manifest, require, version_order
+
+from .formats import (
+    PLATFORMS,
+    checksum,
+    filename,
+    parse_manifest,
+    require,
+    version_order,
+)
 
 LIMIT = 256 * 1024
 REPOSITORY = "Virace/lol-audio-unpack"
 DOMAIN = b"lol-audio-unpack/update/v1\x00"
+
+
+class Expired(ValueError):
+    """超过清单有效期。"""
+
+
+class Rollback(ValueError):
+    """与已接受的版本或修订冲突。"""
+
+
+class Missing(ValueError):
+    """缺少完整的三平台附件。"""
 
 
 def encode(value: dict) -> bytes:
@@ -45,7 +64,8 @@ def _hash(value) -> bool:
 
 def _check_assets(assets: list, version: str) -> None:
     expected = {(p, k) for p in PLATFORMS for k in ("cli", "full")}
-    require(isinstance(assets, list) and len(assets) == len(expected), "需要六个便携包")
+    if not isinstance(assets, list) or len(assets) != len(expected):
+        raise Missing("需要六个便携包")
     for item in assets:
         require(
             isinstance(item, dict)
@@ -106,7 +126,8 @@ def validate(payload: dict, now: datetime, *, historical: bool = False) -> None:
         timestamp(payload["expires_at"]),
     )
     require(published <= now and published < expires, "发布时间或有效期错误")
-    require(historical or now < expires, "清单已过期")
+    if not historical and now >= expires:
+        raise Expired("清单已过期")
     summary = payload["summary"]
     require(
         isinstance(summary, str)
@@ -176,18 +197,14 @@ def verify(
     if previous is not None:
         old = _authenticate(previous, keys, now, historical=True)
         require(current["channel"] == old["channel"], "不能跨渠道替换基线")
-        require(
-            current["revision"] > old["revision"] or current == old, "修订回退或冲突"
-        )
-        require(
-            version_order(current["version"]) >= version_order(old["version"]),
-            "本体版本回退",
-        )
-        if current["version"] == old["version"]:
-            require(
-                current["build"] == old["build"] and current["assets"] == old["assets"],
-                "同版本不能替换原构建或附件",
-            )
+        if current["revision"] <= old["revision"] and current != old:
+            raise Rollback("修订回退或冲突")
+        if version_order(current["version"]) < version_order(old["version"]):
+            raise Rollback("本体版本回退")
+        if current["version"] == old["version"] and (
+            current["build"] != old["build"] or current["assets"] != old["assets"]
+        ):
+            raise Rollback("同版本不能替换原构建或附件")
     return current
 
 

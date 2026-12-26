@@ -11,7 +11,7 @@ import sysconfig
 import tarfile
 import tomllib
 from base64 import urlsafe_b64encode
-from hashlib import file_digest, sha256
+from hashlib import sha256
 from importlib import import_module
 from importlib.machinery import EXTENSION_SUFFIXES
 from importlib.metadata import distribution, version
@@ -21,9 +21,18 @@ from zipfile import ZipFile
 from workbench_package import ROOT, Bundle, parse_manifest, require
 from workbench_releases import project_version, validate_lock
 
-PLATFORMS = ("win-amd64", "linux-x86_64", "macos-arm64")
+from lol_audio_unpack.updates import formats
+from lol_audio_unpack.updates.formats import (
+    PLATFORMS,
+    checksum,
+    filename,
+)
+
+prefix = formats.prefix
+
 SEMANTICS = "lol-audio-event-semantics"
 CLI_PACKAGES = ("league-tools", SEMANTICS, "pyvgmstream")
+VERIFY_PACKAGES = ("cryptography", "cffi", "pycparser")
 WEB_PACKAGES = ("riotmanifest", "urllib3")
 FULL_PACKAGES = CLI_PACKAGES + WEB_PACKAGES
 PAGE = Path("lib/lol_audio_unpack/web/dist")
@@ -49,17 +58,6 @@ def system_name() -> str:
     return sysconfig.get_platform()
 
 
-def prefix(server: str, update: str = "") -> str:
-    return f"lol-audio-unpack-{server}" + (f"-web-{update}" if update else "")
-
-
-def filename(server: str, system: str, variant: str, update: str = "") -> str:
-    """常规包只按 Server 命名，同版新 Web 只允许新增独立的 full。"""
-    require(not update or variant == "full", "只更新工作台时不能构建 CLI")
-    suffix = ".zip" if system.startswith("win") else ".tar.gz"
-    return f"{prefix(server, update)}-{system}-{variant}{suffix}"
-
-
 def expected_files(server: str, update: str = "") -> list[str]:
     variants = ("full",) if update else ("cli", "full")
     return [
@@ -67,11 +65,6 @@ def expected_files(server: str, update: str = "") -> list[str]:
         for system in PLATFORMS
         for variant in variants
     ]
-
-
-def checksum(path: Path) -> str:
-    with path.open("rb") as source:
-        return file_digest(source, "sha256").hexdigest()
 
 
 def _frozen_digest(directory: Path) -> str:
@@ -173,6 +166,9 @@ def installed_dependencies(*, full: bool) -> dict:
     """CLI 和 full 冻结前共用一次本机依赖核对。只换工作台时直接核对旧包记录。"""
     packages = _locked_packages()
     result = {"python": platform.python_version(), "cx-freeze": version("cx-freeze")}
+    for name in VERIFY_PACKAGES:
+        require(version(name) == packages[name]["version"], f"验签依赖与锁不符 {name}")
+        result[name] = version(name)
     for name in FULL_PACKAGES if full else CLI_PACKAGES:
         record = _dependency_source(packages[name], system_name())
         _check_installation(name, record)
@@ -190,6 +186,12 @@ def check_dependencies(dependencies: dict, system: str) -> None:
         and dependencies["python"],
         "便携包的 Python 或 cx_Freeze 记录不完整或与锁不符",
     )
+    for name in VERIFY_PACKAGES:
+        if name in packages:
+            require(
+                dependencies.get(name) == packages[name]["version"],
+                f"验签依赖与锁不符 {name}",
+            )
     for name in FULL_PACKAGES:
         require(
             dependencies.get(name) == _dependency_source(packages[name], system),

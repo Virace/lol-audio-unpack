@@ -140,6 +140,8 @@ Mac 按本次固定的工作台记录取回公开附件并核对摘要。只更�
 
 ### 离线签名与核验更新清单
 
+便携 full 在 `capabilities.features` 中声明 `lauUpdate`。同源 JSON POST 的五个操作为 `lau-update-status`、`check-lau-update`、`lau-update-notes`、`lau-update-settings` 和 `lau-update-reminder`。源码与开发服务不声明。CLI 和工作台将偏好、提醒、最近结果及防回退基线保存在配置目录的 `v4-updates.sqlite3`，与媒体库分开。自动检查按发起时间间隔 24 小时，手查复用同一进行中的检查。预设和自定义 HTTPS 代理会看到请求。换线后需重新检查。发行公钥需随构建固定，不能从下载源获取。当前未内置生产公钥，自动外联关闭，手查返回验证失败。CNB 在公开清单及对应附件验证后才能启用。
+
 [签名工具](../tools/sign_update.py)独立使用 [uv 脚本锁](../tools/sign_update.py.lock)，不改变打包、上传或客户端行为。先在仓库根目录试验[模拟清单](../tools/examples/update-example.json)。样例仅有测试公钥，文件信息是虚构的，2030 年 1 月 1 日 UTC 起过期。
 
 ```sh
@@ -159,7 +161,7 @@ uv run --locked --script tools/sign_update.py verify lau-update.json --channel s
 
 **接入与轮换。** 只在确无历史基线时用 `--first`。以后两个命令都换成 `--previous 上次通过的清单`，每次修改递增修订。按 stable 和 preview 分开保存，切换镜像沿用同渠道基线。过期旧清单只作下限。相同修订仅接受相同载荷，拒绝降版及同版本更换原包。轮换时先分发带两把受信公钥的验证器，用两次 `--public-key` 过渡，更新基线后再撤旧钥。泄露时通过独立可信渠道更新信任和基线。样例公钥不能用于发行。
 
-[验签模块](../tools/update_manifest.py)对 payload 按键排序，使用 UTF-8 紧凑 JSON，保留非 ASCII 字符。Ed25519 签名输入为 ASCII `lol-audio-unpack/update/v1`、一个零字节及该 JSON。signature 用标准 Base64，key_id 是原始公钥的 SHA-256 小写十六进制。整份清单最多 256 KiB。将 notes 当作纯文本。只按固定仓库、版本标签和文件名构造地址，代理只改变传输路径。镜像用同一份签名清单，先回读并核对六件，再提供该版入口。
+[验签模块](../lol_audio_unpack/updates/manifest.py)对 payload 按键排序，使用 UTF-8 紧凑 JSON，保留非 ASCII 字符。Ed25519 签名输入为 ASCII `lol-audio-unpack/update/v1`、一个零字节及该 JSON。signature 用标准 Base64，key_id 是原始公钥的 SHA-256 小写十六进制。整份清单最多 256 KiB。将 notes 当作纯文本。只按固定仓库、版本标签和文件名构造地址，代理只改变传输路径。镜像用同一份签名清单，先回读并核对六件，再提供该版入口。
 
 ### 固定多平台构建输入
 

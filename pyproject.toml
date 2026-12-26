@@ -14,9 +14,10 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["lau-commands", { include-group = "workbench" }]
+dev = ["lau-commands", { include-group = "workbench" }, { include-group = "updates" }]
+updates = ["cryptography==51.0.1"]
 workbench = ["riotmanifest==3.0.0", "urllib3>=2.8.0,<3"]
-package = ["cx-freeze==8.8.0", { include-group = "workbench" }]
+package = ["cx-freeze==8.8.0", { include-group = "workbench" }, { include-group = "updates" }]
 
 [tool.uv.dependency-groups]
 package = { requires-python = ">=3.15,<3.16" }
@@ -32,6 +33,7 @@ source-exclude = [
     "/lol_audio_unpack/__main__.py",
     "/lol_audio_unpack/cli_*.py",
     "/lol_audio_unpack/web/**",
+    "/lol_audio_unpack/updates/**",
     "/lol_audio_unpack/i18n/workbench/**",
 ]
 

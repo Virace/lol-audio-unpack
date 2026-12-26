@@ -19,6 +19,7 @@ from release_packages import (
     LICENSES,
     PAGE,
     SEMANTICS,
+    VERIFY_PACKAGES,
     WEB_PACKAGES,
     describe_build,
     filename,
@@ -91,7 +92,7 @@ def copy_licenses(target: Path, full: bool) -> None:
     if not python.is_file():
         python = Path(sysconfig.get_path("stdlib")) / "LICENSE.txt"
     copy_file(python, licenses / "python" / "LICENSE.txt")
-    for name in FULL_PACKAGES if full else CLI_PACKAGES:
+    for name in (FULL_PACKAGES if full else CLI_PACKAGES) + VERIFY_PACKAGES:
         package = distribution(name)
         expected = set(package.metadata.get_all("License-File", ()))
         if name == SEMANTICS:
@@ -147,7 +148,12 @@ def freeze(source: Path, target: Path, full: bool, version: str) -> None:
         executables,
         metadata=metadata,
         constants_module=PortableConstants(
-            metadata.version, constants=[f"LAU_SERVER_VERSION={version!r}"]
+            metadata.version,
+            constants=[
+                f"LAU_SERVER_VERSION={version!r}",
+                f"LAU_PACKAGE={'full' if full else 'cli'!r}",
+                f"LAU_PLATFORM={system_name()!r}",
+            ],
         ),
         path=[str(source), *sys.path],
         target_dir=target,

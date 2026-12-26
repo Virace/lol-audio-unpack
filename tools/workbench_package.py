@@ -1,9 +1,9 @@
 """工作台发行清单与静态包。只使用核对过的字节，不向服务目录直接解压。"""
 
-import json
 import re
 import runpy
 import stat
+import sys
 import zlib
 from dataclasses import dataclass, field
 from hashlib import sha256
@@ -12,46 +12,26 @@ from io import BytesIO
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile
 
+# 独立发行脚本通过 uv --no-project 启动，也要读同一份纯标准库格式约定。
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from lol_audio_unpack.updates import formats
+from lol_audio_unpack.updates.formats import (
+    require,
+    version_order,
+)
+
+parse_manifest = formats.parse_manifest
 ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT / "lol_audio_unpack" / "web"
 REPOSITORY = "Virace/lol-audio-unpack-workbench"
 MAX_ARCHIVE = 32 * 1024 * 1024
 MAX_MANIFEST = 2 * 1024 * 1024
-_NUMBER = r"(0|[1-9][0-9]*)"
-_VERSION = re.compile(
-    rf"{_NUMBER}\.{_NUMBER}\.{_NUMBER}(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?"
-)
 
 
 class Incompatible(ValueError):
     """可以跳过较新的不兼容版本，但不能绕开损坏的发行包。"""
-
-
-def require(condition, message: str) -> None:
-    if not condition:
-        raise ValueError(message)
-
-
-def version_order(version: str) -> tuple:
-    """支持三段版本和预发布标识。数字按整数比，同版正式版排在预发布之后。"""
-    match = (
-        _VERSION.fullmatch(version)
-        if isinstance(version, str) and len(version) <= 100
-        else None
-    )
-    if not match:
-        raise ValueError(f"不支持的工作台版本 {version!r}")
-    major, minor, patch, pre = match.groups()
-    parts = []
-    for part in pre.split(".") if pre else ():
-        if part.isdigit():
-            require(
-                len(part) == 1 or not part.startswith("0"), "预发布序号不能有前导零"
-            )
-            parts.append((0, int(part)))
-        else:
-            parts.append((1, part))
-    return int(major), int(minor), int(patch), not pre, parts
 
 
 def asset_name(version: str, suffix: str) -> str:
@@ -64,17 +44,6 @@ def read_bytes(path: Path, limit: int) -> bytes:
         data = stream.read(limit + 1)
     require(0 < len(data) <= limit, f"文件为空或过大 {path}")
     return data
-
-
-def parse_manifest(data: bytes) -> dict:
-    def unique(pairs):
-        obj = dict(pairs)
-        require(len(obj) == len(pairs), "清单包含重复的键")
-        return obj
-
-    result = json.loads(data, object_pairs_hook=unique)
-    require(isinstance(result, dict), "清单必须是 JSON 对象")
-    return result
 
 
 def _natural(value) -> bool:
