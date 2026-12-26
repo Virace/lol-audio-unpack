@@ -1,5 +1,7 @@
 """把已验证的 GAME 和可选的 LCU 映射到只读客户端目录，不实现本机路径协议。"""
 
+import re
+from bisect import bisect_left
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from secrets import token_hex
@@ -26,6 +28,8 @@ class GameFiles:
         for file in assets:
             name = file.name.rsplit("/", 1)[-1]
             self._mount("Plugins/rcp-be-lol-game-data/" + name, file)
+        # 挂载结束后目录不再变化，排序一次供枚举和按前缀查找共用。
+        self.children = {path: sorted(names) for path, names in self.children.items()}
 
     def _mount(self, path, file):
         directory = ""
@@ -71,11 +75,19 @@ class GamePath:
         return self.path in self.tree.children
 
     def iterdir(self):
-        for name in sorted(self.tree.children.get(self.path, ())):
+        for name in self.tree.children.get(self.path, ()):
             yield self / name
 
     def glob(self, pattern):
-        return (p for p in self.iterdir() if fnmatchcase(p.name, pattern))
+        # 同一目录包含全体英雄的各地区包。只在首个通配符之前的固定前缀内匹配。
+        names = self.tree.children.get(self.path, ())
+        prefix = re.split(r"[*?\[]", pattern, maxsplit=1)[0]
+        for index in range(bisect_left(names, prefix), len(names)):
+            name = names[index]
+            if not name.startswith(prefix):
+                break
+            if fnmatchcase(name, pattern):
+                yield self / name
 
     def stamp(self):
         if file := self.tree.files.get(self.path):
