@@ -4,7 +4,7 @@ import json
 import re
 from collections import defaultdict
 from contextlib import closing, contextmanager
-from functools import partial
+from functools import cache, partial
 from pathlib import Path
 from threading import Lock
 from time import time_ns
@@ -338,9 +338,10 @@ class Originals:
     def read(self, number, clip):
         return self.prepare_group([(number, clip)], partial)[0]()
 
-    def prepare_group(self, pairs, submit):
+    def prepare_group(self, pairs, submit, *, buffered=None):
         """先查库，再为本批未登记的 CDN 位置准备分片。已入库的原件仍按摘要复核。"""
         schedule = file_jobs.object_jobs(submit)
+        reads = {}
         jobs = []
         missing = {}
 
@@ -350,16 +351,25 @@ class Originals:
         publish = defer if self.remote else self._publish
         for number, clip in pairs:
             jobs.append(
-                file_jobs.defer_errors(self._prepare, number, clip, schedule, publish)
+                file_jobs.defer_errors(
+                    self._prepare, number, clip, schedule, publish, reads
+                )
             )
-        plans = self.media.plan((i, pairs[i][1]) for i in missing) if self.media else {}
-        if len(missing) > 1:
+        prepared = {}
+        if self.media and missing:
+            prepared = self.media.prepare(
+                ((i, pairs[i][1]) for i in missing),
+                root=self.objects.root.parent,
+                submit=submit,
+                buffered=buffered,
+            )
+        elif len(missing) > 1:
             prefetch_media(self.client, (pairs[index] for index in missing))
         for index, action in missing.items():
-            jobs[index] = file_jobs.defer_errors(action, plans.get(index))
+            jobs[index] = file_jobs.defer_errors(action, prepared.get(index))
         return jobs
 
-    def _prepare(self, number, clip, schedule, publish):
+    def _prepare(self, number, clip, schedule, publish, reads):
         """在请求线程读 WAD 和查索引，独立发布原件。调用返回的函数才登记成功。"""
         item = record_of(number, clip)
         if "recovery_issue" in item:
@@ -381,10 +391,19 @@ class Originals:
             old = json.loads(row[0])
             if origin != row[1] or item["bytes"] != old["bytes"]:
                 raise error("original_source_changed")
-            read = schedule(old["sha256"], self.objects.read, old)
+            address = old["sha256"], old["bytes"], bool(old.get("lobby"))
+            if address not in reads:
+                reads[address] = cache(schedule(old["sha256"], self.objects.read, old))
             indexed = members.issubset(old["indexed"])
             return partial(
-                self._existing, read, key, item, origin, old["sha256"], indexed, clip
+                self._existing,
+                reads[address],
+                key,
+                item,
+                origin,
+                old["sha256"],
+                indexed,
+                clip,
             )
         return publish(key, item, origin, clip, schedule)
 
@@ -397,15 +416,18 @@ class Originals:
         item["sha256"] = digest
         return self._register(key, item, origin, data, None, indexed)
 
-    def _publish(self, key, item, origin, clip, schedule, plan=None):
-        data = clip.read()
-        item["sha256"] = fingerprint(data)
+    def _publish(self, key, item, origin, clip, schedule, prepared=None):
+        data = prepared.read(self.client) if prepared else clip.read()
         self.client.check()
+        if prepared and prepared.digest:
+            item["sha256"] = prepared.digest
+            return partial(self._register, key, item, origin, data, None, False)
+        item["sha256"] = fingerprint(data)
         path = self.objects.path(item["sha256"], lobby=bool(item.get("lobby")))
         if path.is_symlink():
             raise error("library_original_link", path=str(path))
         written = schedule(item["sha256"], store, path, data, self.client.check)
-        proof = plan if plan and plan.original(data) else None
+        proof = prepared.plan if prepared and prepared.plan.original(data) else None
         return partial(self._register, key, item, origin, data, written, False, proof)
 
     def _register(self, key, item, origin, data, written, indexed, proof=None):

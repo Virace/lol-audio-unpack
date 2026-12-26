@@ -1,13 +1,16 @@
 """按用户选中的来源读取原件，复用已核实的目录、事件与探测结果。"""
 
+import sqlite3
 from contextlib import ExitStack, contextmanager
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 
-from ..app import automatic, diagnostics
+from ..app import automatic, diagnostics, file_jobs
 from ..app.library import Objects
 from ..app.run import prepare
 from ..lookup import ranges
+from ..lookup.game_files import GamePath
 from ..lookup.query import query, select
 from ..lookup.resources import Client, identity
 from ..messages import error, error_fields
@@ -97,88 +100,145 @@ def _lookup(args, client, stamp, scope):
     return locations, links, result
 
 
-def _save_candidates(locations, keys):
-    """同批可见位置可能只有一条失效。登记时只关联已核实的位置。"""
-    clips, unavailable = {}, {}
-    for pair in keys:
+def _media(args):
+    if isinstance(args.client, GamePath):
+        return args.client.tree.media
+    return None
+
+
+def _generation(args):
+    media = _media(args)
+    return media.cache.library_generation if media else None
+
+
+def _selection(args, evidence, stamp, scope, keys, client, save):
+    """按原选择核对位置。登记事件时还必须有同一来源已解析的完整关系。"""
+    positions = cache.positions.get(scope) or {}
+    linked = cache.relations.get(scope) if save else None
+    if (not save or linked is not None) and all(positions.get(k) for k in keys):
+        client.stamps.update(evidence["client"].stamps)
+        reads = ranges.Reads(client.stack, client.stamps)
+        clips = {p: reads.clip(positions[p], p[0]) for p in keys}
+        if not save:
+            return clips, {}, None
+        result = {**evidence["result"], **linked.context}
+        relations = linked.rows
+        errors = {}
+    else:
+        locations, relations, result = _lookup(args, client, stamp, scope)
+        clips, errors = {}, {}
+        for pair in keys:
+            try:
+                clips[pair] = select(locations, *pair)
+            except ValueError as exc:
+                errors[pair] = exc
+    store = None
+    if save and clips:
+        pairs = [(n, clip) for (n, _), clip in clips.items()]
+        store = automatic.Originals(args, client, result, pairs, relations)
+    return clips, errors, store
+
+
+def _loads(args, client, group, store, buffers):
+    """按同一批位置规划，错误仍由各位置按请求顺序领取。"""
+    if store:
+        pairs = []
+        buffered = {}
+        for pair, clip in group:
+            if (data := buffers.get(pair)) is not None:
+                buffered[len(pairs)] = data
+                clip = replace(clip, load=lambda raw=data: raw)
+            pairs.append((pair[0], clip))
+        return store.prepare_group(pairs, partial, buffered=buffered)
+    media = _media(args)
+    reads = media.prepare(group) if media else {}
+    return [
+        partial(reads[pair].read, client) if pair in reads else clip.read
+        for pair, clip in group
+    ]
+
+
+def _registered(args, evidence, keys, save, generation):
+    """保存和离线读必须查库。官方清单允许在试听时只读查找已有位置。"""
+    if save or args.offline:
+        return automatic.stored(args, keys, **evidence)
+    if generation is not None:
         try:
-            clips[pair] = select(locations, *pair)
-        except ValueError as exc:
-            unavailable[pair] = exc
-    return clips, unavailable
+            return automatic.stored(args, keys, **evidence)
+        except OSError, sqlite3.Error, ValueError:
+            # 只读探测时未能取得位置就继续查目标清单。已找到的原件仍须通过内容校验。
+            pass
+    return None, {}
 
 
 @contextmanager
 def _audio(args, evidence, stamp, keys, *, save, payload=None):
-    """日常读取优先用当前来源的内存结果。只有保存或离线使用时才访问媒体库。"""
+    """本地游戏目录保留原读取约束。只有已核实的 CDN 会话可只读复用当前库。"""
     scope = scope_key(args, stamp)
-    positions = cache.positions.get(scope) or {}
-    folder, hits = (
-        automatic.stored(args, keys, **evidence) if save or args.offline else (None, {})
-    )
+    generation = _generation(args)
+    folder, hits = _registered(args, evidence, keys, save, generation)
     with ExitStack() as stack:
         client = Client(stack)
-        if not args.offline:
-            reads = ranges.Reads(stack, evidence["client"].stamps)
-        originals = None
-        selected = None
-        unavailable = None
-        found = None
+        loads = {}
+        buffers = {}
+        probed = {}
+        selected = errors = originals = None
+        for pair in keys:
+            # 后台保存持有本次试听的同一份字节，不受探测缓存淘汰影响。
+            if payload is not None:
+                buffers[pair] = payload
+            elif prior := cache.probes.get((scope, generation, *pair)):
+                if save:
+                    buffers[pair] = prior[0]
+                else:
+                    probed[pair] = prior
 
-        def prepare_save():
-            linked = cache.relations.get(scope)
-            if linked is not None and all(positions.get(k) for k in keys):
-                # 这里只复用原始事件关系，展示标签和合并后的皮肤不参与登记。
-                client.stamps.update(evidence["client"].stamps)
-                result = {**evidence["result"], **linked.context}
-                relations = linked.rows
-                clips = {p: reads.clip(positions[p], p[0]) for p in keys}
-                errors = {}
-            else:
-                locations, relations, result = _lookup(args, client, stamp, scope)
-                clips, errors = _save_candidates(locations, keys)
-            if not clips:
-                return None, clips, errors
-            pairs = [(n, clip) for (n, _), clip in clips.items()]
-            store = automatic.Originals(args, client, result, pairs, relations)
-            return store, clips, errors
+        def prepare_group(first):
+            nonlocal selected, errors, originals
+            if selected is None:
+                selected, errors, originals = _selection(
+                    args, evidence, stamp, scope, keys, client, save
+                )
+            if first in errors:
+                raise errors[first]
+            remaining = [
+                (p, c)
+                for p, c in selected.items()
+                if p == first or (p not in hits and p not in probed)
+            ]
+            group = next(
+                file_jobs.blocks(remaining, lambda row: row[1].location["bytes"])
+            )
+            jobs = _loads(args, client, group, originals, buffers)
+            for (pair, clip), job in zip(group, jobs, strict=True):
+                loads[pair] = job, clip.location
+                selected.pop(pair)
 
         def read(number, source):
-            nonlocal originals, selected, unavailable, found
             pair = number, source
-            clip = hits.get(pair)
-            if clip:
+            if clip := hits.get(pair):
                 try:
-                    return clip.read(), clip.location, folder.name
+                    return (
+                        clip.read(),
+                        clip.location,
+                        folder.name if save or args.offline else generation,
+                    )
                 except FileNotFoundError:
                     if args.offline:
                         raise
             if args.offline:
                 raise error("library_track_missing")
-            key = (scope, number, source)
-            prior = cache.probes.get(key)
-            if save:
-                if selected is None:
-                    originals, selected, unavailable = prepare_save()
-                if pair in unavailable:
-                    raise unavailable[pair]
-                clip = selected[pair]
-                # 后台任务持有本次试听的同一份字节，不受探测缓存淘汰影响。
-                if payload is not None or prior is not None:
-                    raw = payload if payload is not None else prior[0]
-                    clip = replace(clip, load=lambda: raw)
-                data = originals.read(number, clip)
-                return data, clip.location, Path(originals.stats["version"]).name
-            if prior is not None:
-                return prior
-            if found is None and positions.get(pair):
-                clip = reads.clip(positions[pair], number)
-            else:
-                if found is None:
-                    found, _, _ = _lookup(args, client, stamp, scope)
-                clip = select(found, *pair)
-            result = clip.read(), clip.location, None
+            key = scope, generation, number, source
+            if pair in probed:
+                return probed[pair]
+            if pair not in loads:
+                prepare_group(pair)
+            load, location = loads.pop(pair)
+            data = load()
             client.check()
+            if save:
+                return data, location, Path(originals.stats["version"]).name
+            result = data, location, generation
             cache.probes.put(key, result)
             return result
 
@@ -206,7 +266,9 @@ def listen(item, prior=None):
     if "library" not in item["scope"]:
         if prior is None:
             return _single(item, save=False)
-        checked_request(item["scope"], item["stamp"])
+        request = checked_request(item["scope"], item["stamp"])
+        if prior[2] is not _generation(request):
+            return _single(item, save=False)
         return prior
 
     args = prepare(checked_request(item["scope"], item["stamp"]))
@@ -251,7 +313,7 @@ def parameters(data):
     evidence = {}
     args = prepare(checked_request(data["scope"], data["stamp"], evidence))
     save = data.get("save") is True and not args.offline
-    scope = scope_key(args, data["stamp"])
+    scope = scope_key(args, data["stamp"]), _generation(args)
     # 先验证再查缓存，避免布尔值或浮点数命中同值的整数 ID。
     values = [None] * len(items)
     pending = {}

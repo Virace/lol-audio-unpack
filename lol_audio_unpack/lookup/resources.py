@@ -73,6 +73,7 @@ class Client:
         self.stack = stack
         self.files = {}
         self.windows = []
+        self.media_bytes = 0
         self.stamps = {}
         self.catalog = None
         self.lobby = None
@@ -100,7 +101,9 @@ class Client:
     @property
     def bytes_read(self):
         # 格式库只统计本机文件。区间窗口计逻辑读取量，网络传输量由清单另计。
-        total = sum(wad.requested_bytes or 0 for wad in self.files.values())
+        total = self.media_bytes + sum(
+            wad.requested_bytes or 0 for wad in self.files.values()
+        )
         total += sum(window.requested_bytes for window in self.windows)
         return total + sum(
             group.bytes_read for group in (self.catalog, self.lobby) if group

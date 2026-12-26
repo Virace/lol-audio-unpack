@@ -2,11 +2,17 @@
 
 from collections import defaultdict
 from dataclasses import dataclass
+from functools import partial
+from pathlib import Path
 from struct import error as StructError
 
 from riotmanifest import File, ManifestError
 
+from ..app import paths
+from ..app.library import Objects, versions
 from ..lookup.media_span import MediaSpan
+from ..messages import known_error_code
+from .cdn_files import open_file
 from .cdn_index import locator
 from .manifest_sessions import check_cancelled
 
@@ -26,6 +32,51 @@ class PlannedMedia:
             and data[8:12] == b"WAVE"
             and int.from_bytes(data[4:8], "little") + 8 == len(data)
         )
+
+
+@dataclass(slots=True)
+class MediaRead:
+    """数据只随本批读者存在。digest 非空才表示已复核了当前库里的文件。"""
+
+    plan: PlannedMedia
+    data: bytes | None = None
+    digest: str | None = None
+
+    def read(self, client):
+        check_cancelled()
+        if self.data is not None:
+            return self.data
+        with open_file(self.plan.file) as source:
+            data = source.media([self.plan])
+        client.media_bytes += len(data)
+        return data
+
+
+def _read_object(objects, digest, size):
+    # 跨版本的候选只用于加速。当前归档已有登记时由 Originals 独立处理损坏和缺件。
+    try:
+        if objects.path(digest).stat().st_size == size:
+            return objects.read({"sha256": digest, "bytes": size})
+    except OSError, ValueError:
+        pass
+    return None
+
+
+def _prefetch(reads):
+    missing = defaultdict(list)
+    for read in reads:
+        if read.data is None:
+            missing[read.plan.file].append(read.plan)
+    for file, plans in missing.items():
+        if len(plans) < 2:
+            continue
+        try:
+            with open_file(file) as source:
+                source.media(plans, prefetch=True)
+        except ValueError as exc:
+            # 已失败的分片由传输层按任务记住。允许不依赖它们的位置继续交付。
+            if known_error_code(exc) != "unavailable":
+                raise
 
 
 def _plan(file, requests):
@@ -66,6 +117,43 @@ class MediaRanges:
                 # 辅助规划无法证明位置时，保留原有的独立读取和诊断。
                 continue
         return planned
+
+    def _reuse(self, reads, root, submit):
+        requests = {(r.plan.key, r.plan.span.length) for r in reads}
+        matches = self.cache.index.lookup(requests)
+        if not matches:
+            return
+        try:
+            if root is None:
+                root = Path(paths.layout()["library"])
+                versions(root)
+            objects = Objects(root / "objects")
+        except OSError, ValueError:
+            return
+        # 同一内容可能属于多个原始位置，仍只调度一次全量校验。
+        jobs = {}
+        for read in reads:
+            if digest := matches.get(read.plan.key):
+                key = digest, read.plan.span.length
+                if key not in jobs:
+                    jobs[key] = submit(_read_object, objects, *key)
+        verified = {key: job() for key, job in jobs.items()}
+        check_cancelled()
+        for read in reads:
+            digest = matches.get(read.plan.key)
+            if data := verified.get((digest, read.plan.span.length)):
+                read.digest = digest
+                read.data = data
+
+    def prepare(self, clips, *, root=None, submit=partial, buffered=None):
+        """预读与实际读取共享本批区间。先扣除同一次试听的字节和已核验的原件。"""
+        reads = {
+            i: MediaRead(plan, buffered.get(i) if buffered else None)
+            for i, plan in self.plan(clips).items()
+        }
+        self._reuse([r for r in reads.values() if r.data is None], root, submit)
+        _prefetch(reads.values())
+        return reads
 
     def publish(self, records):
         """此时媒体库写事务已结束。缓存发布失败只损失后续复用机会。"""

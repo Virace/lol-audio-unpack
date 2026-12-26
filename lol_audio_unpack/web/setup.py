@@ -188,6 +188,8 @@ class Setup:
         with self._exclusive(server), self.lock:
             self.check_idle(server)
             result = self._apply(server, data)
+            if "paths" in result:
+                server.manifests.cache.library_generation = object()
             if source := result.get("source"):
                 sources.cache_portraits(self, source)
             return result
@@ -305,6 +307,7 @@ class Setup:
                     if config != paths.settings():
                         raise error("setup_changed")
                     migration.move(config, next_settings, progress)
+                    server.manifests.cache.library_generation = object()
                 if change_client:
                     server.path = server.locale = None
                 progress(status="done")

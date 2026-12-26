@@ -85,7 +85,9 @@ def _deliver_one(
         originals = Originals(args, client, result, [(args.select, clip)], relations)
         data = originals.read(args.select, clip)
     else:
-        data = clip.read()
+        # 本机工作台的 PCM 首块探测同样只读，不为复用原件建立自动版本。
+        prepared = args.client.tree.media.prepare([(0, clip)]) if clip.span else {}
+        data = prepared[0].read(client) if 0 in prepared else clip.read()
     client.check()
     result.update(wem_ms=elapsed(), status="ok")
     deliver(

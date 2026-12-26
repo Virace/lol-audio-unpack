@@ -148,6 +148,7 @@ class CdnCache:
         self.manifests = _Store(self, "manifests.sqlite3", _MANIFEST_BYTES)
         self.chunks = _Store(self, "chunks.sqlite3", _CHUNK_BYTES)
         self.index = MediaIndex(self)
+        self.library_generation = object()
         self.recent = Recent(4096, bytes_limit=48 << 20)
         self._condition = Condition()
         self._inspecting = set()

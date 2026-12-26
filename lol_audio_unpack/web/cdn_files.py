@@ -14,14 +14,25 @@ def _key(algorithm, chunk):
     return f"{algorithm}:{chunk.id:016X}:{chunk.size}"
 
 
-def _batches(plan, ranges, prefetch):
+def _pieces(file, ranges, prepared):
+    """把批量和单条计划还原到相同的逻辑坐标，过滤命中项后不再按旧下标取区间。"""
+    if prepared is not None:
+        for plan in prepared:
+            for part in plan.parts:
+                yield plan.span.start, part
+        return
+    for part in file.plan(ranges).parts:
+        yield ranges[part.request][0], part
+
+
+def _batches(algorithm, pieces, prefetch):
     """按去重后的展开量限制单批大小。预读超预算时留给后续逐条读取。"""
     locations = {}
     parts = []
     size = 0
-    for part in plan.parts:
+    for offset, part in pieces:
         chunk = part.chunk
-        key = _key(plan.hash_type, chunk)
+        key = _key(algorithm, chunk)
         if key not in locations:
             if size + chunk.size > _BATCH:
                 if prefetch:
@@ -30,7 +41,7 @@ def _batches(plan, ranges, prefetch):
                     yield locations, parts
                     locations, parts, size = {}, [], 0
             # output 相对本次请求，offset 相对分片。相同内容只需任一完整的逻辑位置。
-            start = ranges[part.request][0] + part.output - part.offset
+            start = offset + part.output - part.offset
             locations[key] = start, chunk
             size += chunk.size
         if not prefetch:
@@ -75,14 +86,14 @@ class _Window:
             found.update(records)
         return found
 
-    def _read(self, ranges, *, prefetch=False):
+    def _read(self, ranges, *, prefetch=False, prepared=None):
         check_cancelled()
         try:
             if self.source.closed:
                 raise unavailable(self.bundles.role)
-            plan = self.file.plan(ranges)
+            segments = _pieces(self.file, ranges, prepared)
             result = []
-            for locations, parts in _batches(plan, ranges, prefetch):
+            for locations, parts in _batches(self.file.hash_type, segments, prefetch):
                 check_cancelled()
                 pieces = self._fill(locations)
                 for key, part in parts:
@@ -102,6 +113,13 @@ class _Window:
 
     def read(self):
         return self.read_at(0, self.size)
+
+    def media(self, plans, *, prefetch=False):
+        """只消费目标文件已经规划的原件。预读不改变后续各位置的错误边界。"""
+        ranges = [(p.span.start, p.span.length) for p in plans]
+        if prefetch and sum(length for _, length in ranges) > _BATCH:
+            return None
+        return self._read(ranges, prefetch=prefetch, prepared=plans)
 
     def prefetch(self, ranges):
         if sum(length for _, length in ranges) <= _BATCH:

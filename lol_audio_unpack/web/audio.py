@@ -101,7 +101,7 @@ class Previews:
             previous = self.buffers.get(key)
             loaded = listen(clip.item, previous)
             with self.lock:
-                if key in self.clips and previous is None:
+                if key in self.clips and loaded is not previous:
                     self.buffers.put(key, loaded)
             return loaded
 
