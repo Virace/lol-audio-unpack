@@ -6,7 +6,7 @@ Use `--wav` or `--export --format wav` when you need standalone files for an edi
 
 ## V3 output
 
-**Choose a new folder and rebuild your V4 library from the game client.** V4 uses a different folder layout and index, so it cannot open a V3 output folder as a library.
+**Choose a new folder and rebuild your V4 library from the game client.**
 
 For a few clips, search the client directly. Saving a favorite or exporting a clip adds the original to the library. To save a larger selection, choose **Batch → Archive**. In a [development benchmark](../performance-comparison.md#三种配置实测) on the CN 16.24 client, the CLI took about two minutes to archive originals for the standard roster, all skins and local maps with `--collect`.
 
@@ -28,7 +28,7 @@ Everyday playback, favorites, and exports incrementally save the originals you t
 
 The workbench and CLI default to PCM16 WAV. For mono and stereo Wwise Vorbis WEMs, the same input and sample format produced byte-identical WAV files on Windows x64 and Linux x86_64 in our checks. With `auto`, these tracks use Float32. Other codecs, surround sound and macOS arm64 still need separate verification.
 
-V4 uses the same `wwise-vorbis-v1` rule for these files with pyvgmstream 0.2.0 and 0.3.0. Integer samples may round differently than in V3. You can keep playing and editing your existing WAVs. For a byte-for-byte comparison, export the same originals to a new folder with V4. Existing V4 libraries still work.
+V4 uses the same `wwise-vorbis-v1` rule for these files with pyvgmstream 0.2.0 and 0.3.0. Integer samples may round differently than in V3. You can keep playing and editing your existing WAVs. For a byte-for-byte comparison, export the same originals to a new folder with V4.
 
 ## Language and export paths
 
@@ -43,11 +43,11 @@ New workbench exports use the interface language at submission for action labels
 
 Custom names, raw event names, IDs, source suffixes and extensions stay intact. The CLI uses its [message language](api/cli_api.md#message-language) for generated names. With an explicit export directory it still uses media IDs. Set `LAU_CLI_LANG` to keep names consistent in scripts.
 
-A champion voice event can include sound effects. Event lookup checks the champion's main archive and the selected language pack. Exporting by type keeps voice clips in `VO` and effects in `SFX`. An older offline library retains its saved links. To capture the new links, run `--collect` against the client with a new `--snapshot` name.
+A champion voice event can include sound effects. Event lookup checks the champion's main archive and the selected language pack. Exporting by type keeps voice clips in `VO` and effects in `SFX`. An offline library shows the links saved at the time of import. To save a new snapshot, run `--collect` against the client with a new `--snapshot` name.
 
 Some events use the Wwise Silence plug-in. Silent branches have no audio file, so audits do not count them as missing. You can still preview and export audio from other branches of the same event.
 
-Changing languages leaves existing files and library entries in place. A new export to a different path can create another copy. The library continues to reuse identical originals. Retrying failures or repeating a workbench export keeps the original naming language. Older records without this setting use Chinese action labels and the original game names and keep their original audio selection.
+Changing languages leaves existing files and library entries in place. A new export to a different path can create another copy. The library continues to reuse identical originals. Retrying failures or repeating a workbench export keeps the original naming language.
 
 ## Saving the Current Patch
 
@@ -130,7 +130,7 @@ Even when all audio bytes are `same`, event links can still change or remain `un
 
 `--compare` is strictly read-only. To archive the new patch into the same deduplicated library, run your original `--collect` command again (identical raw files are shared automatically). To resume an interrupted `--collect` job, re-run the same command; `lau` verifies existing originals and fills in remaining targets.
 
-You can compare older archives by category or event directly. The new version reports previously missed references, so some events can remain unverified even when the audio matches. If another `--collect` on the same game build refuses to overwrite a record, or if you want to keep both sides of a hotfix, use `--snapshot` to save a separate record. The library reuses existing originals.
+If another `--collect` on the same game build refuses to overwrite a record, or if you want to keep both sides of a hotfix, use `--snapshot` to save a separate record. The library reuses existing originals.
 
 Use a unique name of 1–64 characters matching `[a-z0-9][a-z0-9_-]*`.
 
@@ -150,9 +150,7 @@ Windows and macOS support native folder pickers (`League of Legends.app` bundles
 
 ## Storage Layout and Backups
 
-**To upgrade a V4 portable build**, wait for jobs and library moves to finish, quit the old version and extract the new one into a writable folder. If you used the defaults, copy both `config/` and `output/` next to the new executable before the first launch. For a large library, you can leave it in place and use **Open existing media library** to select the folder containing `library.json`. Check offline playback before reorganizing the old folder.
-
-By default, storage lives under `output/` next to the portable executable (or `output/` in the repository root when running from source). When running from `C:\` on Windows, you must explicitly choose a storage directory. Passing an explicit output folder to `--export <dir>` against a game client only redirects the exported files — `lau` still registers raw originals in the default media library. For pure CLI workflows without a default storage folder, run `--collect <library_root>` first and then `--offline --export`.
+By default, storage lives under `output/` next to the portable executable (or `output/` in the repository root when running from source). Keep the portable build and its data off the system drive and outside your user profile. Current versions may accept unsuitable paths. Passing an explicit output folder to `--export <dir>` against a game client only redirects the exported files — `lau` still registers raw originals in the default media library. For pure CLI workflows without a default storage folder, run `--collect <library_root>` first and then `--offline --export`.
 
 ~~~text
 output/
@@ -163,7 +161,7 @@ output/
 └── exports/                  Default destination when --export omits a directory
 ~~~
 
-When you pass `<library_root>` to `--collect`, `library.json` is created directly inside `<library_root>`. Back up a library only after active write jobs finish, and copy the entire library folder together: manifests without `objects/` contain no audio, and `objects/` without `versions/` loses patch versions and event mappings. V3 output directories cannot be imported directly into V4.
+When you pass `<library_root>` to `--collect`, `library.json` is created directly inside `<library_root>`. Back up a library only after active write jobs finish, and copy the entire library folder together: manifests without `objects/` contain no audio, and `objects/` without `versions/` loses patch versions and event mappings.
 
 Single-track exports never overwrite existing files; batch exports verify and reuse matching outputs. Do not edit shared files under `objects/` or files exported with `--hardlink` in place.
 

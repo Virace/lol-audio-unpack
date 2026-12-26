@@ -12,16 +12,16 @@ Open the URL printed in the terminal, normally `http://127.0.0.1:17632/`. Use `-
 - Pick an installed audio pack and confirm the storage location. The client button at the top lets you switch clients or audio packs later. Each client remembers its last confirmed audio language.
 - With an existing workbench library, choose **Open existing library** and select the folder containing `library.json` or its parent storage folder. The workbench opens the library in place. For a separate archive made with `lau --collect`, use [CLI offline mode](audio-and-output.md#offline-selection).
 
-**Used V3?** Choose a new folder and use **Batch → Archive** to rebuild from the game client. **Open existing library** cannot import V3 output. [Which files should I keep?](audio-and-output.md#v3-output)
+**Used V3?** Choose a new folder and use **Batch → Archive** to rebuild from the game client. [Which files should I keep?](audio-and-output.md#v3-output)
 
 ### Use a Riot CDN manifest
 
-You can download sounds on demand without installing League. GAME provides in-game sounds and audio languages. LCU adds champion and skin names, abilities, artwork and lobby audio. Both the local service and the workbench page must support pairs. The published Web 1.0.0 has no CDN option.
+You can download sounds on demand without installing League. GAME provides in-game sounds and audio languages. LCU adds champion and skin names, abilities, artwork and lobby audio. These steps apply to the current source build with Web 1.2.0.
 
-1. Click **Choose game source**, then **Add CDN manifest**. Inside the workbench, click the current source at the top to open the same list.
-2. Pick a pair from the list. Or click **Enter ID** or **Choose file** and supply a 16-digit hexadecimal ID or a `.manifest` file for each of GAME and LCU. You can mix IDs and files. Each file can be up to 64 MiB. The first two version numbers must match, such as `16.24`. The remaining numbers can differ.
+1. On the welcome screen, choose **Riot CDN**. Inside the workbench, click the current game source at the top, then **Add CDN manifest**.
+2. Pick a pair from the list. Or click **Enter IDs or choose files** and supply a 16-digit hexadecimal ID or a `.manifest` file for each of GAME and LCU. You can mix IDs and files. Each file can be up to 64 MiB. The first two version numbers must match, such as `16.24`. The remaining numbers can differ.
 3. Click **Check availability**, then pick one of the detected audio languages. Leave **Bundle URL** blank for the default. Even with local manifests, LAU needs a connection to read version data and the parts of the game files you use.
-4. On first use, confirm the storage folder. Click **Add and switch**. Cancelling or a failed check leaves the previous source available.
+4. On first use, confirm the storage folder and click **Open workbench**. When switching sources, click **Add and switch**. To change just the audio language, open the current game source, select a language and click **Apply audio language**. Cancelling or a failed check leaves the previous source available.
 
 **If you only have GAME**, enter it manually and leave LCU blank. You can browse by internal champion name and skin number, preview audio and look up raw events under Common. Lists may be incomplete. Lobby lines, skin artwork and item name searches are unavailable. If LCU fails the check, correct or remove it and check again.
 
@@ -48,7 +48,7 @@ In the local `full` build, LAU reads files directly. Choose a folder or enter it
 
 ## Find a sound
 
-1. In **Find sounds**, select **Game**. Choose a champion, Classic entry, map or item on the left. Both Game and Library sort the English roster by official name, preserving the punctuation in `Kai'Sa` and the space in `Miss Fortune`. Search by name, title, internal alias or number, such as `Wukong`, `the Monkey King`, `MonkeyKing` or `62`. The Chinese interface also matches local names, titles, nicknames and pinyin. Switching languages keeps the query and updates the matches. The library saves available translations when it first stores a champion. Older entries keep their original names or aliases.
+1. In **Find sounds**, select **Game**. Choose a champion, Classic entry, map or item on the left. Both Game and Library sort the English roster by official name, preserving the punctuation in `Kai'Sa` and the space in `Miss Fortune`. Search by name, title, internal alias or number, such as `Wukong`, `the Monkey King`, `MonkeyKing` or `62`. The Chinese interface also matches local names, titles, nicknames and pinyin. Switching languages keeps the query and updates the matches. The library saves available translations when it first stores a champion.
 2. Open the skin selector next to the champion name. The artwork comes from your game client. You can still select a skin by name or number when an image is missing.
    - In **Find sounds** and **Batch**, click a preview or use the arrows on the large image to switch skins. Badges show which skins have unique voices or effects. Browsing keeps your selections.
    - Click **Browse audio** or **Only this skin** to use the current skin. To compare several skins, check the boxes at the top right of their images and click **Apply**. Expand matching skins to select Standard and Classic separately. Turn off **Base & unique audio only** and **Collapse shared skins** to see skins and chromas with shared audio.
@@ -86,14 +86,14 @@ Choose **Archive** to keep originals in the library, **Export** for separate fil
 
 One main job runs at a time. You can keep listening or save one track to a separate folder. Cancelling keeps completed files. Reloading reconnects to the current job. Download its full JSON report before another job replaces it or the service stops.
 
-**Task history** keeps the latest 20 jobs, including failures and cancellations. Repeat an export using the recorded selection when the originals are available. Choose a destination again for a previous Save As export. A retry of failed files keeps their scope. Running jobs, retries and repeats keep the original naming language, even after you switch the interface. Jobs missing these settings use Chinese action labels and original game names. To change the naming language, start a new export. Clearing history leaves the audio intact.
+**Task history** keeps the latest 20 jobs, including failures and cancellations. Repeat an export using the recorded selection when the originals are available. Choose a destination again for a previous Save As export. A retry of failed files keeps their scope. Running jobs, retries and repeats keep the original naming language, even after you switch the interface. To change the naming language, start a new export. Clearing history leaves the audio intact.
 
 ## Appearance, storage and troubleshooting
 
 Under **Settings → Workbench**, choose **Hextech** or **Clean**. Clean supports light, dark and system colors. Drag the dividers to resize the panels. Double-click a divider to reset one side, or use **Reset layout** at the top. In narrow windows the player and export controls move below the list.
 
-Back up both the configuration folder and the library. Portable builds normally use `config/` and `output/` next to the executable. Set `LAU_CONFIG_DIR` before startup to choose another local configuration folder outside the library. Windows prompts for a storage folder if the application is on drive C. Changing storage in **Settings → Storage & export** moves the workbench library and leaves previous exports in place. An interrupted move can resume.
+Back up both the configuration folder and the library. Portable builds default to `config/` and `output/` next to the executable. The workbench creates `output/` when you confirm the default location. If a custom location is missing, reconnect its drive or choose another folder. Set `LAU_CONFIG_DIR` before startup to choose another local configuration folder outside the library. In v4.0.0-pre.1 and the current development build, a missing local configuration can still cause the app to read an older configuration outside the application folder. If the first launch reports a missing storage location, check which configuration was loaded and back up the old files. Keep the portable build, configuration and storage off the system drive and outside your user profile. Current path checks are incomplete. Changing storage in **Settings → Storage & export** moves the workbench library and leaves previous exports in place. An interrupted move can resume.
 
-The top bar shows **Server** for the local program and **Web** for its bundled pages. Include both versions and the request ID when reporting a problem. If the versions are incompatible, extract a matching `full` archive or [roll back the workbench](development.md#install-the-workbench) in your source checkout. Keep your configuration and library.
+The top bar shows **Server** for the local program and **Web** for its bundled pages. Include both versions and the request ID when reporting a problem.
 
 If the page disconnects, check the terminal, reconnect and verify the last job before submitting again. Use the request ID to find the matching entry in the diagnostic log. Change the log level in **Settings → Workbench** if you need more detail. Technical identifiers in the log stay in English.

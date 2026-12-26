@@ -96,7 +96,7 @@ uv run --locked python -B tools/benchmark_league_tools.py $client @packages --ro
 
 ## 依赖对照和改动前后对照
 
-先按上方 [对比 league-tools 性能](#对比-league-tools-性能) 中的方式准备好 `$packages`。如需对照本地构建，先将 `$wheelDir` 设为存放 wheel 的目录，再用 `uv pip install --no-index --find-links "$wheelDir" --no-deps --target "$run/auto" 'league-tools==3.0.1'` 单独验证兼容 wheel 的自动选择，查看实际导入的 `native` 路径。只读全库审计仍使用 `tools/benchmark_league_tools.py --full`。
+先按上方 [对比 league-tools 性能](#对比-league-tools-性能) 中的方式准备好 `$packages`。如需对照本地构建，先将 `$wheelDir` 设为存放 wheel 的目录，再用 `uv pip install --no-index --find-links "$wheelDir" --no-deps --target "$run/auto" 'league-tools==3.0.1'` 单独验证当前平台的 wheel 选择结果，查看实际导入的 `native` 路径。只读全库审计仍使用 `tools/benchmark_league_tools.py --full`。
 
 ~~~powershell
 uv run --locked python -B "$bench/run.py" $client "$run/deps" --rounds 6 --packages @packages

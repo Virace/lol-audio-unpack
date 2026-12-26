@@ -2,7 +2,7 @@
 
 [文档目录](../README.md) · [开发环境](../development.md) · [CLI 参数与结果](cli_api.md) · [应用架构](../architecture.md) · [English](../en/api/python_api.md)
 
-V4 当前的 Python 调用入口是 [`lol_audio_unpack.app`](../../lol_audio_unpack/app/__init__.py) 导出的 `Request` 和 `run`，CLI 也走同一条执行路径。下面按当前 V4 源码说明用法（跨大版本的长期 API 兼容策略待正式固定，集成时建议按 [uv.lock](../../uv.lock) 固定主仓配套的原生依赖版本）。
+V4 当前的 Python 调用入口是 [`lol_audio_unpack.app`](../../lol_audio_unpack/app/__init__.py) 导出的 `Request` 和 `run`，CLI 也走同一条执行路径。下面按当前 V4 源码说明用法。集成时建议按 [uv.lock](../../uv.lock) 固定主仓配套的原生依赖版本。
 
 ## 从技能名查到首块 PCM
 

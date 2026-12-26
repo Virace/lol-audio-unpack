@@ -41,7 +41,7 @@ The portable builds include the Python runtime and native audio decoders. No Pyt
 
 Choose **`full`** for the graphical workbench. It includes the pages you need to search, listen and export offline. No Node.js installation is required. Gitee may lag behind GitHub. An earlier macOS arm64 preview passed packaging and dependency checks. The new workbench still needs a Mac build and playback and export checks with a real client.
 
-> **Used V3? Rebuild your V4 library in a new folder.** V4 cannot import V3 output directly. After checking the new library, keep WAVs in use, edited files and sounds missing from the current client. You can delete the remaining V3 output if you no longer need it. [What to keep](docs/en/audio-and-output.md#v3-output)
+> **Used V3? Rebuild your V4 library in a new folder.** After checking the new library, keep WAVs in use, edited files and sounds missing from the current client. You can delete the remaining V3 output if you no longer need it. [What to keep](docs/en/audio-and-output.md#v3-output)
 
 | OS | Full Edition (Workbench UI + CLI, Recommended) | CLI-Only Edition (Smaller Archive) | Executables |
 | --- | --- | --- | --- |
@@ -51,9 +51,9 @@ Choose **`full`** for the graphical workbench. It includes the pages you need to
 
 One Server release can offer several full builds. When only the workbench changes, the new archive adds `-web-<version>` after the Server version. Choose the `full` archive for your platform and the Web version listed on the release page. CLI users can keep their current build.
 
-Local test builds of Server `4.0.0-pre.2` with Web `1.0.0` produced full archives of about 14.9 MiB for Windows x64 and 14.8 MiB for Linux x86_64. In an earlier Windows test, the time from launching the server to receiving the first audio chunk for a Yasuo voice line from CN client `16.24.8476386` was 0.50 seconds for the full build and 0.79 seconds from source. Both figures are medians of six runs and exclude page rendering and audio device latency.
+The local Windows x64 test build of Server `4.0.0-pre.2` with Web `1.2.0` produced a full archive of about 16.4 MiB. The earlier Linux x86_64 full archive with Web `1.0.0` was about 14.8 MiB. In an earlier Windows test, the time from launching the server to receiving the first audio chunk for a Yasuo voice line from CN client `16.24.8476386` was 0.50 seconds for the full build and 0.79 seconds from source. Both figures are medians of six runs and exclude page rendering and audio device latency.
 
-Extract the archive into any writable folder. Configuration and the default media library live next to the executable under `config/` and `output/` (if extracted onto `C:\` on Windows, you will be prompted to pick a storage directory on first launch). Works with any regional League of Legends client (`en_US`, `ko_KR`, `ja_JP`, `zh_CN`, etc.) or an existing V4 offline library.
+Extract the portable build to a writable folder outside the system drive and your user profile. Configuration and storage default to `config/` and `output/` beside the executable. Check these locations yourself because current builds do not enforce every path restriction. Works with any regional League of Legends client (`en_US`, `ko_KR`, `ja_JP`, `zh_CN`, etc.) or an existing V4 offline library.
 
 ## Quick Start
 
@@ -75,7 +75,7 @@ Extract the `full` portable archive and launch `lau-web`:
 Open the address printed in the terminal. The globe switches between English and 简体中文, starting with your browser preference. Choose game audio in the client menu. Game names follow the interface by default. Use the roster shortcut to follow game audio. Choose export names independently and check the path before confirming. Missing translations keep the original names. Existing files stay unchanged. See [language and game audio](docs/en/workbench.md#language-and-game-audio).
 
 1. **Choose a source.** Select the game folder, its `Game` subfolder, or `League of Legends.app` on macOS. Choose an installed audio pack and confirm the storage folder. For offline use, choose **Open existing library**.
-   - With the current source build and a compatible workbench, you can [read audio from Riot CDN](docs/en/workbench.md#use-a-riot-cdn-manifest) without installing League. Choose a GAME and LCU pair, check availability and pick an audio language to browse by champion and skin name. You can also preview audio with GAME alone. The published Web 1.0.0 lacks this option.
+   - With the current source build and Web 1.2.0, you can [read audio from Riot CDN](docs/en/workbench.md#use-a-riot-cdn-manifest) without installing League. Choose a GAME and LCU pair, check availability and pick an audio language to browse by champion and skin name. You can also preview audio with GAME alone.
 2. **Find sounds** by choosing a champion or map on the left. The English roster shows official names and titles. Try `Wukong`, `the Monkey King`, the internal alias `MonkeyKing` or the numeric ID `62`. The Chinese interface also supports nicknames and pinyin. In the middle panel, try `ultimate voice`, `大招 语音`, `R`, `VO:Laugh`, an item name or `id:133696230`. Media IDs can vary by patch and audio language. Ability names such as `Last Breath` depend on the local game data.
    - In **Find sounds** and **Batch**, [browse skins by artwork](docs/en/workbench.md#find-a-sound). Badges identify unique voices and effects. Select several skins to compare their audio.
 3. **Preview and export** by clicking a sound to play it. Use `↑` and `↓` to change tracks, `Space` to pause or resume, and the heart to save a favorite. Check the tracks you want and preview the output path. Choose WAV (16/24/32-bit PCM or float) or the original WEM or lobby OGG. **Batch** can archive or export entire champions and maps. Use **Unique audio only** to exclude shared sounds.
@@ -151,7 +151,7 @@ In V3, even if you only wanted to hear a single Yasuo ultimate voice line, you f
 
 We measured both comparisons on a pre.2 development build with `league-tools` 3.0.0. The current build uses 3.0.1 and adds cross-bank lookup and silence detection. We have yet to repeat these benchmarks with those changes.
 
-**Upgrading from V3.11.1** cut the time for a batch export and conversion from **35.03 s to 5.16 s**, a **6.8× speedup**. Starting in an empty folder, we exported audio for every skin of Annie, Zilean, Rammus and Trundle, then converted Annie’s files to WAV offline.
+**Compared with V3.11.1**, V4 cut the time for a batch export and conversion from **35.03 s to 5.16 s**, a **6.8× speedup**. Starting in an empty folder, we exported audio for every skin of Annie, Zilean, Rammus and Trundle, then converted Annie’s files to WAV offline.
 
 | Steps in the same run | V3.11.1 | V4.0.0-pre.2 | Time saved |
 | --- | ---: | ---: | ---: |
@@ -159,7 +159,7 @@ We measured both comparisons on a pre.2 development build with `league-tools` 3.
 | Convert 642 files to PCM16 WAV offline | 12.58 s | 2.00 s | 84.1% |
 | **Combined** | **35.03 s** | **5.16 s** | **85.3%** |
 
-**Upgrading from pre.1** cut the total time for seven batch tasks from **13.23 s to 12.66 s**, about **4.3%**. The new version was faster in three of four rounds. We ran five CLI tasks (export, offline conversion, initial archive, repeat archive and patch comparison) and exported WAVs twice in the Workbench. A separate read-only audit of the standard roster and local maps fell from 22.28 s to 11.67 s. Searching for Yasuo’s ultimate in Chinese took 9.64 ms, down from 12.09 ms.
+**Compared with pre.1**, this build cut the total time for seven batch tasks from **13.23 s to 12.66 s**, about **4.3%**. The new version was faster in three of four rounds. We ran five CLI tasks (export, offline conversion, initial archive, repeat archive and patch comparison) and exported WAVs twice in the Workbench. A separate read-only audit of the standard roster and local maps fell from 22.28 s to 11.67 s. Searching for Yasuo’s ultimate in Chinese took 9.64 ms, down from 12.09 ms.
 
 Both comparisons ran separately from source on the same Windows 11 PC with CN client `16.24.8476386` and `zh_CN` audio. Batch results use four alternating rounds. Each total is the median of the per-round sums. V3 and V4 produced identical WEM contents and matching WAV channel counts, sample rates and frame counts. [Integer samples can differ](docs/en/audio-and-output.md#wav-files-across-platforms). [Full results and methodology (Chinese)](docs/v3-v4.md#预览版综合实测)
 
@@ -167,7 +167,7 @@ Both comparisons ran separately from source on the same Windows 11 PC with CN cl
 
 ## Documentation & Development
 
-Run `uv sync --locked` from the LAU checkout to install the dependencies. All three native libraries have prebuilt wheels for Windows x64, Linux x86_64 and Apple Silicon Macs. Use [`lau-dev` for automatic reload](docs/en/development.md#develop-with-automatic-reload). Before running `lau-web` from source, [install a matching workbench package](docs/en/development.md#install-the-workbench). The current source has been tested with [workbench v1.0.0](https://github.com/Virace/lol-audio-unpack-workbench/releases/tag/v1.0.0). The CLI and Python API run independently.
+Run `uv sync --locked` from the LAU checkout to install the dependencies. All three native libraries have prebuilt wheels for Windows x64, Linux x86_64 and Apple Silicon Macs. Use [`lau-dev` for automatic reload](docs/en/development.md#develop-with-automatic-reload). Before running `lau-web` from source, [install a matching workbench package](docs/en/development.md#install-the-workbench). The current source provides API 1.3 and has been tested with [workbench v1.2.0](https://github.com/Virace/lol-audio-unpack-workbench/releases/tag/v1.2.0). The CLI and Python API run independently.
 
 | Topic | Document |
 | --- | --- |
