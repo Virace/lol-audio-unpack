@@ -71,7 +71,7 @@ class _Window:
                 found[key] = piece
         candidates = [k for k in locations if k not in found]
         if candidates:
-            for key, piece in cache.chunks.get(candidates).items():
+            for key, piece in cache.chunks.get(candidates, reader=reader).items():
                 if len(piece.body) == locations[key][1].size:
                     cache.recent.put(key, piece)
                     found[key] = piece

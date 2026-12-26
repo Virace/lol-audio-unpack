@@ -113,11 +113,18 @@ class CacheDatabase:
         if db.execute("PRAGMA user_version").fetchone()[0] != self.version:
             raise ValueError
 
-    @contextmanager
-    def _database(self, write):
+    def _connect(self, write):
         file = self._file(write)
         uri = file.as_uri() + ("?mode=rwc" if write else "?mode=ro")
-        with closing(connect(uri, uri=True, timeout=0.2)) as db, db:
+        return connect(uri, uri=True, timeout=0.2)
+
+    @contextmanager
+    def _database(self, write, *, reader=None):
+        if not write and reader is not None:
+            connection = nullcontext(reader.connection(self))
+        else:
+            connection = closing(self._connect(write))
+        with connection as db, db:
             db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, MAX_MANIFEST + 4096)
             db.execute("PRAGMA trusted_schema=OFF")
             if write:
@@ -140,10 +147,14 @@ class _Store(CacheDatabase):
 
     chunks = False
 
-    def get(self, keys):
+    def get(self, keys, *, reader=None):
         """只返回完整、长度受限且与本次查找键匹配的内容。"""
         result = {}
-        with suppress(*_CACHE_ERRORS), self.lock, self._database(False) as db:
+        with (
+            suppress(*_CACHE_ERRORS),
+            self.lock,
+            self._database(False, reader=reader) as db,
+        ):
             db.execute("BEGIN")
             chunk = self.chunks and db.execute("PRAGMA user_version").fetchone()[0]
             for key in keys:
@@ -182,6 +193,35 @@ class _Store(CacheDatabase):
             values = "?,?,?,?" if self.chunks else "?,?,?"
             db.executemany(f"INSERT OR REPLACE INTO entries VALUES({values})", pending)
         return generations
+
+
+class _Manifests(_Store):
+    """清单 ID 与补丁的对应关系只用于查找已缓存的 RMAN，不记安装目录或本机版本。"""
+
+    def remember(self, rows):
+        with suppress(*_CACHE_ERRORS), self.lock, self._database(True) as db:
+            page = db.execute("PRAGMA page_size").fetchone()[0]
+            db.execute(f"PRAGMA max_page_count={self.limit // page}")
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS patches("
+                "key TEXT PRIMARY KEY, role TEXT NOT NULL, patch TEXT NOT NULL)"
+            )
+            db.execute("DELETE FROM patches WHERE key NOT IN (SELECT key FROM entries)")
+            db.executemany(
+                "INSERT OR IGNORE INTO patches SELECT key,?,? FROM entries WHERE key=?",
+                rows,
+            )
+
+    def hints(self):
+        """兼容只有正文的旧库。开发版本和同补丁的多次更新可以对应不同 ID。"""
+        with suppress(*_CACHE_ERRORS), self.lock, self._database(False) as db:
+            return db.execute(
+                "SELECT role,patch,key FROM patches JOIN entries USING(key) "
+                "WHERE role IN ('GAME','LCU') AND length(patch) BETWEEN 1 AND 64 "
+                "AND typeof(key)='text' AND length(key)=16 AND key NOT GLOB '*[^0-9A-F]*' "
+                "ORDER BY entries.rowid DESC LIMIT 64"
+            ).fetchall()
+        return []
 
 
 class _Chunks(_Store):
@@ -227,6 +267,7 @@ class ChunkReader:
     def __init__(self, cache):
         self.cache = cache
         self.db = None
+        self._chunks = None
         self.local = None
         with suppress(*_CACHE_ERRORS):
             file = CacheDatabase(cache, "readers.lock", 0)._file(True)
@@ -235,7 +276,18 @@ class ChunkReader:
             self.db = connect(file.as_uri() + "?mode=rwc", uri=True, timeout=0.1)
             self._share()
 
+    def connection(self, store):
+        """本次请求沿用同一只读句柄。每批独立校验和结束事务，等待网络时不占分片库读锁。"""
+        if store is not self.cache.chunks:
+            raise ValueError
+        if self._chunks is None:
+            self._chunks = store._connect(False)
+        return self._chunks
+
     def close(self):
+        if self._chunks is not None:
+            self._chunks.close()
+            self._chunks = None
         if self.local is not None:
             self.local.close()
             self.local = None
@@ -290,7 +342,7 @@ class CdnCache:
         from .cdn_local import Installations
 
         self.development = development
-        self.manifests = _Store(self, "manifests.sqlite3", _MANIFEST_BYTES)
+        self.manifests = _Manifests(self, "manifests.sqlite3", _MANIFEST_BYTES)
         self.chunks = _Chunks(self, "chunks.sqlite3", _CHUNK_BYTES)
         self.index = MediaIndex(self)
         self.local = Installations()

@@ -237,8 +237,9 @@ def inspect_manifest(request: ManifestInput, *, cache=None) -> GameManifest:
             builds["lcu"] = lcu.version
         source = GameManifest(game, builds, locales, lcu)
         if request.reuse_key is not None:
-            cache.local.positions.attach(game)
+            hints = [cache.local.positions.attach(game)]
             if lcu:
-                cache.local.positions.attach(lcu)
+                hints.append(cache.local.positions.attach(lcu))
+            cache.manifests.remember(hints)
         stack.pop_all()
         return source

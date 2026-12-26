@@ -84,7 +84,9 @@ $hello | ConvertTo-Json -Depth 6
 
 当前本机握手中 `manifests` 和 `pairs` 都为空数组。Web 1.3.0 按 `riotCdn.versions: true` 启用在线选版。进入新增清单表单时以握手请求头和空 JSON 对象调用 `POST /api/manifest-versions`。响应的 `pairs` 在每组 `game` 和 `lcu` 之外标明 `channel`（`live` 或 `pbe`），`version` 只含主次号。版本表保存在 `cache/riot-cdn/manifest-versions.json`，1 小时内复用，之后按需用 ETag 检查更新。刷新失败沿用已缓存的正式服候选。没有候选时返回 `{"pairs":[]}`，页面直接提供手填和文件输入。公开 Web 1.2.0 不调用此接口。
 
-[运行时缓存](../PROJECT_DESIGN.md#运行时文件归属)跟随程序目录。普通服务在 `cache/riot-cdn/` 保存选版表、官方清单和完整分片，`lau-dev` 使用 `cache/dev/riot-cdn/`。首次选版时，如果新位置没有表，会尝试迁移当前配置目录中验证通过的旧表。只改 `LAU_CONFIG_DIR` 仍会复用同一缓存。核对冷读时请使用独立程序目录，并将选版表、清单和 Bundle 请求分开计数。
+[运行时缓存](../PROJECT_DESIGN.md#运行时文件归属)跟随程序目录。普通服务在 `cache/riot-cdn/` 保存选版表、官方清单、完整分片和 WEM 区间索引，`lau-dev` 使用 `cache/dev/riot-cdn/`。首次选版时，如果新位置没有表，会尝试迁移当前配置目录中验证通过的旧表。只改 `LAU_CONFIG_DIR` 仍会复用同一缓存。
+
+测冷读时请隔离程序目录、配置和媒体库，分别计数选版表、清单和 Bundle 请求。要排除本机安装的影响，使用没有当前或历史客户端的配置，新进程中只打开 CDN 来源。要核对[原件和本机分片复用](../PROJECT_DESIGN.md#复用已入库的-wem-和本机游戏分片)，使用默认地址和纯 ID 输入，记录已打开的安装、实际选择及目标清单。比较重启前后的请求量时，同时核对入库位置、事件和原件摘要。
 
 ### 检索词与错误说明
 

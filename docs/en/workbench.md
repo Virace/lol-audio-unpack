@@ -20,7 +20,7 @@ You can download sounds on demand without installing League. GAME provides in-ga
 
 1. On the welcome screen, choose **Riot CDN**. Inside the workbench, click the current game source at the top, then **Add CDN manifest**.
 2. If a list is available, click **Select game version** to pick a pair or **Enter IDs or choose files** to switch to manual input. Otherwise the input fields appear directly. Supply a 16-digit hexadecimal ID or a `.manifest` file for each of GAME and LCU. You can mix IDs and files. Each file can be up to 64 MiB. The first two version numbers must match, such as `16.24`. The remaining numbers can differ.
-3. Click **Check availability**, then pick one of the detected audio languages. Leave **Bundle URL** blank for the default. Even with local manifests, LAU needs a connection to read version data and the parts of the game files you use.
+3. Click **Check availability**, then pick one of the detected audio languages. Leave **Bundle URL** blank for the default. Manifests describe where to find data. LAU still needs a connection for missing version information or game data.
 4. On first use, confirm the storage folder and click **Open workbench**. When switching sources, click **Add and switch**. To change just the audio language, open the current game source, select a language and click **Apply audio language**. Cancelling or a failed check leaves the previous source available.
 
 **Online version list** is available with Web 1.3.0 and later. LAU downloads and saves the list locally when you first add a CDN manifest. The next time you add one after an hour, LAU checks for updates. A PBE preview appears first when available, followed by live patches from newest to oldest. If the update fails, you can still use the last saved live list. With Web 1.2.0, enter IDs or choose files directly.
@@ -29,11 +29,15 @@ You can download sounds on demand without installing League. GAME provides in-ga
 
 The CDN picker lists up to 18 supported voice locales, depending on the packages in the GAME manifest. It omits `zh_TW`, `th_TH` and `vi_VN` as separate voice options. This limit applies only to CDN audio. Game data languages and local game folders are unaffected.
 
-The CDN list shows regular champions with matching game and language packages. Use a local game folder for Classic mode, which requires checking each champion’s details. Browsing or processing more targets downloads more data.
+The CDN list shows regular champions with matching game and language packages. Use a local game folder for Classic mode, which requires checking each champion’s details.
 
-**Where do downloads go?** LAU keeps the version list, manifests downloaded by ID and the game data you use in `cache/riot-cdn/` beside the program. When you switch patches or audio languages, LAU downloads only missing chunks. Check the manifests again after a restart. Keep any manifest files you selected yourself. Offline access depends on which chunks are still cached. Archive or export sounds you want to keep.
+**Can LAU use my installed game?** Choose a listed version or enter only manifest IDs and keep the default download URL. LAU checks your current library and download cache for matching data, then looks for missing chunks in game folders you’ve used. Even after a game update, LAU can use chunks that match the selected manifest. The patch and audio language you chose still apply. Choosing a manifest file or a custom URL skips the search for matching originals from other sources and installed game files.
 
-The manifest and game data stores can grow to 512 MiB and 4 GiB respectively. As each store fills up, LAU removes the oldest entries in batches. Changing your library or configuration folder leaves the cache in place. To free space, quit all workbench instances and delete `manifest-versions.json`, `manifests.sqlite3` and `chunks.sqlite3` from `cache/riot-cdn/`. Your favorites, library originals and exports stay in place.
+LAU remembers the game folders you confirm in settings, including previous choices. If you specify a folder at launch or in the workbench without saving it, LAU can use it from the time you open it successfully until the service stops. Folders you only saw in the list, checked or failed to open are excluded. This feature adds no startup scan.
+
+**Where do downloads go?** LAU keeps the version list, manifests downloaded by ID (up to 512 MiB), game chunks (4 GiB) and an index for finding library originals (64 MiB) in `cache/riot-cdn/` beside the program. Once saved originals cover a whole chunk, LAU can release it, giving priority to keeping directories and other shared data. The files may stay the same size as LAU reuses the space.
+
+Changing your library or configuration folder leaves the cache in place. Check the manifests again after a restart. Keep any manifest files you selected yourself. Archive or export sounds for lasting offline access. To clear the cache, quit all workbench instances and delete `manifest-versions.json`, `manifests.sqlite3`, `chunks.sqlite3`, `index.sqlite3` and `readers.lock` from `cache/riot-cdn/`. Your favorites, library originals and exports stay in place.
 
 Use the source menu to change audio languages. Manifests leave your default game folder unchanged. After a restart or expiry, choose a recent entry to fill in its IDs and check again. Re-enter any custom bundle URL. Originals saved by favorites, automatic saving or export remain available offline in the library. To repeat an export, keep the corresponding archive and originals.
 

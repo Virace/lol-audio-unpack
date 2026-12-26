@@ -25,6 +25,18 @@ class PlannedMedia:
     parts: tuple
     key: bytes
 
+    def resident(self):
+        """单条只读命中内存中的目录片时，无需再开分片库。可回收的正文仍需读者锁。"""
+        if len(self.parts) != 1:
+            return None
+        part = self.parts[0]
+        key = _key(self.file.hash_type, part.chunk)
+        cache = self.file.manifest.range_source.cache
+        piece = cache.recent.get(key) or cache.local.resident(self.file, key)
+        if piece and not piece.generation:
+            return piece.body[part.offset : part.offset + part.length]
+        return None
+
     def original(self, data):
         """BNK 中可能只有预加载前缀，不能把短片段登记成完整原件。"""
         return (
@@ -43,13 +55,16 @@ class MediaRead:
     data: bytes | None = None
     digest: str | None = None
     generations: dict = field(default_factory=dict)
+    single_read: bool = False
 
     def read(self, client):
         check_cancelled()
         if self.data is not None:
             return self.data
-        with open_file(self.plan.file) as source:
-            data = source.media([self.plan], generations=self.generations)
+        data = self.plan.resident() if self.single_read else None
+        if data is None:
+            with open_file(self.plan.file) as source:
+                data = source.media([self.plan], generations=self.generations)
         client.media_bytes += len(data)
         return data
 
@@ -142,15 +157,19 @@ class MediaRanges:
 
     def prepare(self, clips, *, root=None, submit=partial, buffered=None):
         """预读与实际读取共享本批区间。先扣除同一次试听的字节和已核验的原件。"""
+        plans = self.plan(clips)
+        single_read = root is None and len(plans) == 1
         reads = {
-            i: MediaRead(plan, buffered.get(i) if buffered else None)
-            for i, plan in self.plan(clips).items()
+            i: MediaRead(
+                plan, buffered.get(i) if buffered else None, single_read=single_read
+            )
+            for i, plan in plans.items()
         }
         self._reuse([r for r in reads.values() if r.data is None], root, submit)
         _prefetch(reads.values())
         return reads
 
-    def _matches(self, plan, data, absent):
+    def _matches(self, plan, data, absent, reader):
         """旧登记须逐段对照已有的可信完整片，不为补索引调用远程读取器。"""
         if not plan.original(data):
             return False
@@ -160,7 +179,7 @@ class MediaRanges:
             if piece is None:
                 if key in absent:
                     return False
-                piece = self.cache.chunks.get([key]).get(key)
+                piece = self.cache.chunks.get([key], reader=reader).get(key)
                 if piece is None or len(piece.body) != part.chunk.size:
                     absent.add(key)
                     return False
@@ -181,9 +200,13 @@ class MediaRanges:
         ]
         if missing:
             absent = set()
-            with reading_chunks(self.cache):
+            with reading_chunks(self.cache) as reader:
                 self.publish(
-                    [(p, d) for p, d, data in missing if self._matches(p, data, absent)]
+                    [
+                        (p, d)
+                        for p, d, data in missing
+                        if self._matches(p, data, absent, reader)
+                    ]
                 )
 
     def publish(self, records):

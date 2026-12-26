@@ -104,12 +104,13 @@ class Installations:
         self.lock = Lock()
         self.opened = {}
         self.positions = Positions()
+        self.recent = Recent(4096)
 
     def remember(self, path):
         with self.lock:
             self.opened[paths.local_path(path)] = None
 
-    def candidates(self):
+    def _roots(self):
         roots = {}
         with suppress(OSError, ValueError, RecursionError):
             config = paths.settings()
@@ -123,7 +124,28 @@ class Installations:
                         roots[paths.local_path(path)] = None
         with self.lock:
             roots.update(self.opened)
-        return [_install(root) for root in roots]
+        return roots
+
+    def candidates(self):
+        return [_install(root) for root in self._roots()]
+
+    def resident(self, file, key):
+        """只读试听可能恰好落在刚核实的目录片内。再次确认路径、版本和文件身份。"""
+        source = file.manifest.range_source
+        hint = self.recent.get((file.name, key))
+        if not hint or file.name not in source.archives:
+            return None
+        install, relative, stamp = hint
+        _, _, file_identity = stamp
+        piece = source.cache.recent.get((stamp, key))
+        if piece and install.root in self._roots():
+            with suppress(OSError, ValueError):
+                if (
+                    _install(install.root) == install
+                    and _stamp(install.root, relative) == file_identity
+                ):
+                    return piece
+        return None
 
 
 def _names(source, file):
@@ -200,6 +222,7 @@ class LocalReader:
                 self.cache.local.positions.verified.put(ref, offset)
                 self.cache.recent.put(ref, piece)
             self.hits.put(key, ref)
+            self.cache.local.recent.put((file.name, key), (install, relative, stamp))
             result[key] = piece
         return result
 

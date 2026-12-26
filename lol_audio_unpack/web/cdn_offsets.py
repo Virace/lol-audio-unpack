@@ -41,6 +41,7 @@ class Positions:
         self.known.put(key, tuple(dict.fromkeys((part.manifest_id, *prior)))[:2])
         source.patch = patch
         source.archives = frozenset(f.name for f in part.archives)
+        return source.role, patch, part.manifest_id
 
 
 class Previous:
@@ -57,15 +58,18 @@ class Previous:
             self.current.close()
             self.current = None
 
-    def _candidate(self, role, patch, target):
-        for name in self.cache.local.positions.known.get((role, patch)) or ():
-            if int(name, 16) != target:
-                return name
+    def _candidates(self, role, patch):
+        key = role, patch
+        yield from self.cache.local.positions.known.get(key) or ()
         if self.pairs is None:
             from .manifest_versions import cached_live
 
-            self.pairs = cached_live(self.cache)
-        return self.pairs.get((role, patch))
+            self.pairs = {}
+            for kind, version, name in self.cache.manifests.hints():
+                self.pairs.setdefault((kind, version), []).append(name)
+            for pair, name in cached_live(self.cache).items():
+                self.pairs.setdefault(pair, []).append(name)
+        yield from self.pairs.get(key, ())
 
     def _open(self, name):
         if self.current and self.current.manifest_id == int(name, 16):
@@ -82,28 +86,32 @@ class Previous:
     def offsets(self, patch, file, size):
         """只索引本次确有缺口的同名 WAD。旧清单不提供路径，也不提供校验上下文。"""
         source = file.manifest.range_source
-        name = self._candidate(source.role, patch, file.manifest.manifest_id)
-        if (
-            not name
-            or name in self.missing
-            or int(name, 16) == file.manifest.manifest_id
-        ):
-            return {}
+        for name in self._candidates(source.role, patch):
+            if name in self.missing or int(name, 16) == file.manifest.manifest_id:
+                continue
+            result = self._index(name, file, size)
+            if result is not None:
+                return result
+        return {}
+
+    def _index(self, name, file, size):
         key = name, file.name, file.hash_type, size
         index = self.cache.local.positions.offsets
         cached = index.get(key)
         if cached is not None:
             return cached
+        manifest = self._open(name)
+        if manifest is None:
+            return None
         offsets = {}
         with suppress(ManifestError, KeyError):
-            if manifest := self._open(name):
-                other = manifest.files[file.name]
-                if (
-                    not other.link
-                    and other.size == size
-                    and other.hash_type == file.hash_type
-                    and other.chunk_count <= index.bytes_limit
-                ):
-                    offsets = _locations(other)
+            other = manifest.files[file.name]
+            if (
+                not other.link
+                and other.size == size
+                and other.hash_type == file.hash_type
+                and other.chunk_count <= index.bytes_limit
+            ):
+                offsets = _locations(other)
         index.put(key, offsets)
         return offsets

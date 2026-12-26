@@ -87,12 +87,15 @@ def _check_move(config, folder):
                 raise error("config_inside_migration")
 
 
-def settings():
-    folder = config_dir()
+def _settings(folder):
     path = folder / "v4-output.json"
     config = read_json(path) if path.exists() else {}
     _check_move(config, folder)
     return config
+
+
+def settings():
+    return _settings(config_dir())
 
 
 def save(config):
@@ -125,10 +128,15 @@ def cache_dir(*, development=False, create=False):
     check_destination(target)
     resolved = root.resolve()
     # 用户可直接打开库根。只在不与受保护的目录重叠时启用可回收存储。
+    # 这一次打开缓存只解析一次配置目录，下一次打开仍重新核对设置。
     settings_path = config_dir()
-    storage = layout()
-    for other in (settings_path, Path(storage["library"]), Path(storage["output"])):
-        path = other.resolve()
+    configured = _configured_root(_settings(settings_path))
+    storage = _layout(configured, settings_path)
+    for path in (
+        settings_path,
+        Path(storage["library"]).resolve(),
+        Path(storage["output"]).resolve(),
+    ):
         if path.is_relative_to(resolved) or resolved.is_relative_to(path):
             raise error("local_folder_invalid", path=str(target))
     for folder in folders:
@@ -138,8 +146,7 @@ def cache_dir(*, development=False, create=False):
     return target
 
 
-def _configured_root():
-    config = settings()
+def _configured_root(config):
     if config.get("moving"):
         raise error("library_migration_incomplete")
     return config.get("root", "")
@@ -147,7 +154,11 @@ def _configured_root():
 
 def layout(root=None):
     if root is None:
-        root = _configured_root()
+        root = _configured_root(settings())
+    return _layout(root)
+
+
+def _layout(root, folder=None):
     value = str(root).strip().strip('"')
     root = local_path(value or default_root())
     check_destination(root)
@@ -155,7 +166,7 @@ def layout(root=None):
     if library != root:
         check_destination(library)
     check_destination(root / "exports")
-    if config_dir().is_relative_to(library.resolve()):
+    if (folder or config_dir()).is_relative_to(library.resolve()):
         raise error("storage_contains_config")
     return {"root": str(root), "library": str(library), "output": str(root / "exports")}
 
@@ -186,7 +197,7 @@ def ensure_root(paths):
 def prepare_output(path, *, needs_library=False):
     """离线另存只需目标目录。需登记原件时，在创建任何导出目录前校验存储位置。"""
     check_destination(path)
-    root = _configured_root()
+    root = _configured_root(settings())
     if not needs_library:
         configured = Path(root) if root else default_root()
         if path != configured / "exports":
