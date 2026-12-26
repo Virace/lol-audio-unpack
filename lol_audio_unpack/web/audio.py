@@ -3,6 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
 from dataclasses import replace
+from importlib import import_module
 from struct import Struct
 from threading import Lock
 from uuid import uuid4
@@ -41,10 +42,23 @@ class Previews:
             32, bytes_limit=128 * 1024 * 1024, weight=lambda v: len(v[0])
         )
         self.worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="preview")
+        self.decoder_requested = False
         self.saving = set()
         self.queued_bytes = 0
         self.completed = Recent(128)
         self.closed = False
+
+    def prepare_decoder(self):
+        """打开来源时并行加载解码库。实际试听仍按原入口导入并报告加载失败。"""
+        with self.lock:
+            if self.closed or self.decoder_requested:
+                return
+            try:
+                self.worker.submit(import_module, "pyvgmstream")
+            except RuntimeError:
+                # 后台线程不可用时仍允许浏览和同步试听。
+                return
+            self.decoder_requested = True
 
     def register(self, item):
         request = preview_request(item)
