@@ -81,8 +81,8 @@ def _add_sources(parser, text):
         "--all-skins",
         action="store_true",
         help=text(
-            "处理该英雄全部皮肤和炫彩",
-            "Include all skins and chromas for this champion",
+            "处理该英雄全部皮肤，包括各阶段和炫彩",
+            "Include all skins, stages and chromas for this champion",
         ),
     )
     parser.add_argument(
@@ -138,7 +138,9 @@ def _add_queries(parser, text):
     mode.add_argument(
         "--skins",
         action="store_true",
-        help=text("列出英雄皮肤与炫彩", "List champion skins and chromas"),
+        help=text(
+            "列出英雄皮肤、各阶段和炫彩", "List champion skins, stages and chromas"
+        ),
     )
     mode.add_argument(
         "--search",

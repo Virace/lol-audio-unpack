@@ -26,7 +26,7 @@ Windows 按用户显示语言顺序选择，macOS 按系统偏好语言顺序选
 | `英雄` | 英雄内部名、数字编号，或不含空格与标点的本地名称（如 `Yasuo`、`157`、`亚索`；带空格或符号的英文名如 `Miss Fortune` 请先用 `--champions` 查内部名）。经典模式英雄用独立编号或内部名，如 `Jade_Wukong` |
 | `--map N` | 地图编号，`0` 为 Common。与英雄和皮肤互斥 |
 | `--locale zh_CN` | 音频语言。只有一个语言包时自动选择，多个时显式指定。资料包可回退到 `default`，不会因此换音频语言 |
-| `--skin N`、`--all-skins` | 传 `--skins` 结果里的 `skin` 序号，默认 0。媒体查询可重复指定或选全部皮肤与炫彩 |
+| `--skin N`、`--all-skins` | 传 `--skins` 结果里的 `skin` 序号，默认 0。媒体查询可重复指定。全选包括资料列出的各个阶段和炫彩 |
 | `--ownership` | 查看英雄所有皮肤共用哪些音频包。容器的 `declared_by` 列出完整皮肤 ID，`owner` 表示整理归属，不扩大输出范围 |
 | `--category 名称` | 限定原始分类，按返回的 `categories` 填写，如 `Yasuo_Base_VO` |
 | `--lobby` | 英雄媒体查询附加大厅选用、禁用语音和音效。加 `--category Lobby` 只查大厅 |
@@ -36,7 +36,7 @@ Windows 按用户显示语言顺序选择，macOS 按系统偏好语言顺序选
 | 参数 | 返回内容 |
 | --- | --- |
 | `--champions [关键词]` | 查本地名单，省略关键词列出可用英雄。此时不传英雄位置参数 |
-| `--skins` | 列出指定英雄的皮肤、炫彩和父级 |
+| `--skins` | 列出皮肤、各阶段和炫彩的序号、名称与父级。首阶段与主款同号时只列一次 |
 | `--search 技能` | 按 Q、W、E、R、P、被动、passive、大招、终极技能、ult、ultimate 或本地技能名查找事件。多词名称如 `"Last Breath"` 需加引号且依赖本地资料。返回 `search` 和 `events` |
 | `--events [子串]` | 按原名做忽略大小写的子串匹配，省略子串列出全部事件名 |
 | `--event 原名` | 精确匹配事件名，按播放关系查 `candidates`。同名事件可用 `--category` 限定 |
@@ -48,6 +48,7 @@ Windows 按用户显示语言顺序选择，macOS 按系统偏好语言顺序选
 $client = 'D:\Games\League of Legends'
 uv run --locked lau $client Yasuo --locale zh_CN --events YasuoR
 uv run --locked lau $client Kayle --locale zh_CN --skin 67 --ownership --media
+uv run --locked lau $client Seraphine --locale zh_CN --skin 2 --skin 3 --media
 uv run --locked lau $client Yasuo --locale zh_CN --lobby --category Lobby
 ~~~
 

@@ -285,13 +285,14 @@ class Catalog(NameTable):
         return self.skin_details(hero)[0]
 
     def skin_details(self, hero):
-        """同一次解析返回已核实的序号映射和原始款式，供工作台读取图片声明。"""
+        """返回已核实的序号映射，以及带原画声明的主款和阶段资料。"""
         return self._skin_details(self.details(hero))
 
     @staticmethod
     def _skin_details(data, *, translation=False):
         base = data["id"] * 1000
         skins = {}
+        rows = []
 
         def add(row, parent, depth):
             item = Skin(
@@ -310,17 +311,23 @@ class Catalog(NameTable):
             if item.number in skins:
                 raise error("skin_id_duplicate", skin_id=item.id)
             skins[item.number] = item
+            return item
 
-        for skin in data["skins"]:
-            if skin["id"] == base:
-                add(skin, None, 0)
-            else:
-                add(skin, base, 1)
-            for chroma in skin.get("chromas") or ():
-                add(chroma, skin["id"], skins[skin["id"] % 1000].depth + 1)
+        for row in data["skins"]:
+            skin = add(row, None, 0) if row["id"] == base else add(row, base, 1)
+            rows.append(row)
+            for chroma in row.get("chromas") or ():
+                add(chroma, skin.id, skin.depth + 1)
+            quest = row.get("questSkinInfo") or {}
+            for index, tier in enumerate(quest.get("tiers") or ()):
+                # 首阶段可能复用主款的完整 ID。保留主款的内容 ID 和关联资料。
+                if index == 0 and matches(row, tier):
+                    continue
+                add(tier, skin.id, skin.depth + 1)
+                rows.append(tier)
         if 0 not in skins:
             raise error("base_skin_missing", champion=data["alias"])
-        return dict(sorted(skins.items())), data["skins"]
+        return dict(sorted(skins.items())), rows
 
     def _other_details(self, hero):
         row = self.by_id.get(hero["id"])
