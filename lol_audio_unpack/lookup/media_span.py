@@ -12,6 +12,8 @@ _HEADER = Struct("<4sI")
 class MediaSpan:
     start: int
     length: int
+    container: int
+    padding: int = 0
 
 
 def _data_section(stream, size, count):
@@ -48,10 +50,47 @@ def payload_start(stream, index, entry):
     return _data_section(stream, entry.size, len(index.files))
 
 
-def media_span(index, entry, base, item):
+def alignment_gaps(index, entry, base):
+    """仅相邻且不重叠的目录项可以证明其间没有别的载荷。实际零字节另行核对。"""
+    files = index.files
+    if not files:
+        return {}
+    limit = entry.size - base
+    alignment = 16
+    boundary = 0
+    if isinstance(index, WPK):
+        if (
+            index.version != 1
+            or index.file_count != len(files)
+            or len(index.offsets) != len(files)
+        ):
+            return {}
+        # WPK v1 的偏移表指向各自的描述符。所有描述符必须位于第一份原件之前。
+        boundary = 12 + len(files) * 4
+        for offset, item in zip(index.offsets, files, strict=True):
+            if offset < boundary:
+                return {}
+            boundary = offset + 12 + len(item.filename.encode("utf-16-le"))
+        alignment = 8
+    gaps = {}
+    previous = None
+    for item in sorted(files, key=lambda item: item.offset):
+        end = item.offset + item.length
+        if not boundary <= item.offset < end <= limit:
+            return {}
+        if previous is not None and item.offset == boundary + (-boundary % alignment):
+            gaps[previous.offset] = item.offset - boundary
+        previous = item
+        boundary = end
+    return gaps
+
+
+def media_span(index, entry, base, item, gaps):
     if len(index.find_media(item.id)) != 1:
         return None
     start = base + item.offset
     if base <= start < start + item.length <= entry.size:
-        return MediaSpan(entry.offset + start, item.length)
+        return MediaSpan(
+            entry.offset + start, item.length, entry.offset, gaps.get(item.offset, 0)
+        )
     return None

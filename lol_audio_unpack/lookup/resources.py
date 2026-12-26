@@ -10,7 +10,7 @@ from league_tools import BNK, WAD, WPK
 
 from ..messages import describe_error, error, error_fields, message
 from .game_files import GamePath
-from .media_span import MediaSpan, media_span, payload_start
+from .media_span import MediaSpan, alignment_gaps, media_span, payload_start
 
 # 变体可能在角色名后带后缀，例如分别声明的 eventsOLD 和 audioOLD。
 EVENT_BANK = re.compile(r"(.+)_events([a-z0-9]*)\.bnk", re.IGNORECASE)
@@ -177,6 +177,7 @@ def media(stream, origin, stack, wanted=None, *, uncompressed=False, entry=None)
             origin["restored_crlf"] = index.restored_crlf
 
     base = payload_start(stream, index, entry)
+    gaps = alignment_gaps(index, entry, base) if base is not None else {}
     source = f"{Path(origin['wad']).name}/{path}" if origin.get("wad") else path
     # 精确事件只展开候选记录。保留同号记录在各自目录中的原序。
     records = (
@@ -192,7 +193,7 @@ def media(stream, origin, stack, wanted=None, *, uncompressed=False, entry=None)
             location["recovery_issue"] = asdict(blocked[item.offset])
         load = partial(index.read_wem, item)
         prefix = load if is_wpk and uncompressed else None
-        span = media_span(index, entry, base, item) if base is not None else None
+        span = media_span(index, entry, base, item, gaps) if base is not None else None
         yield item.id, Clip(location, load, item.offset, read_prefix=prefix, span=span)
 
 

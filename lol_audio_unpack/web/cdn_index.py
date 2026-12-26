@@ -30,6 +30,16 @@ def locator(algorithm, parts, length):
     return bytes(value)
 
 
+def read_object(objects, digest, size):
+    """候选只用于加速。当前归档已有登记时由 Originals 独立处理损坏和缺件。"""
+    try:
+        if objects.path(digest).stat().st_size == size:
+            return objects.read({"sha256": digest, "bytes": size})
+    except OSError, ValueError:
+        pass
+    return None
+
+
 def _seal(key, size, digest):
     return sha256(b"LAU/WEM/1\0" + size.to_bytes(8) + key + digest).digest()
 

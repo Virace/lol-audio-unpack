@@ -1,8 +1,10 @@
 """本机 Riot CDN 可重建数据。清单和分片各有容量预算，均不持有媒体库连接。"""
 
 import sqlite3
-from contextlib import closing, contextmanager, suppress
+from contextlib import closing, contextmanager, nullcontext, suppress
+from dataclasses import dataclass
 from hashlib import sha256
+from secrets import token_bytes
 from threading import Condition, Lock
 
 from ..app import paths
@@ -30,37 +32,55 @@ def _regular(path):
     return not path.exists() or path.is_file() and path.stat().st_nlink == 1
 
 
-def _verified(db, key):
+@dataclass(frozen=True, slots=True)
+class Piece:
+    body: bytes
+    generation: bytes | None = None
+
+
+def _verified(db, key, *, chunk=False):
+    column = "media" if chunk else "NULL"
     row = db.execute(
-        "SELECT digest, body FROM entries WHERE key=? AND "
+        f"SELECT digest, body, {column} FROM entries WHERE key=? AND "
         "length(digest)=32 AND length(body) BETWEEN 1 AND ?",
         (key, MAX_MANIFEST),
     ).fetchone()
     if row and isinstance(row[1], bytes) and row[0] == _digest(key, row[1]):
-        return row[1]
+        return Piece(row[1], row[2])
     return None
 
 
-def _room(db, limit, incoming):
-    """按实际页数预留空间。先回收最早写入的记录，空闲页由 SQLite 直接复用。"""
+def _room(db, limit, incoming, *, chunks=False, reader=None):
+    """按实际页数预留空间。分片先淘汰普通正文，目录和混合片最后按写入顺序淘汰。"""
     page = db.execute("PRAGMA page_size").fetchone()[0]
     db.execute(f"PRAGMA max_page_count={limit // page}")
     allocated = db.execute("PRAGMA page_count").fetchone()[0]
     free = db.execute("PRAGMA freelist_count").fetchone()[0]
     need = (allocated - free) * page + incoming - limit
     if need <= 0:
-        return
+        return True
     # 留出下一批写入空间，避免到达上限后每写一片就回收一次。
     need += limit // 32
-    last = None
-    for last, size in db.execute(
-        "SELECT rowid, length(body) FROM entries ORDER BY rowid"
-    ):
-        need -= size
-        if need <= 0:
-            break
-    if last is not None:
-        db.execute("DELETE FROM entries WHERE rowid <= ?", (last,))
+    order = "media IS NULL, rowid" if chunks else "rowid"
+    with reader.exclusive() if reader else nullcontext(True) as available:
+        if not available:
+            return False
+        # 当前请求也可能刚刚预读。不要在本批消费之前淘汰它正在使用的热片。
+        keep = reader.cache.recent.keys() if reader else set()
+        rows = []
+        for row, key, size in db.execute(
+            f"SELECT rowid, key, length(body) FROM entries ORDER BY {order}"
+        ):
+            if key in keep:
+                continue
+            rows.append((row,))
+            need -= size
+            if need <= 0:
+                break
+        if need > 0:
+            return False
+        db.executemany("DELETE FROM entries WHERE rowid=?", rows)
+        return True
 
 
 class CacheDatabase:
@@ -78,8 +98,7 @@ class CacheDatabase:
         self.limit = limit
         self.lock = Lock()
 
-    @contextmanager
-    def _database(self, write):
+    def _file(self, write):
         file = self.cache.folder(create=write) / self.name
         if not all(
             _regular(file.with_name(file.name + suffix))
@@ -88,6 +107,15 @@ class CacheDatabase:
             raise ValueError
         if not write and not file.is_file():
             raise FileNotFoundError
+        return file
+
+    def _check(self, db, write):
+        if db.execute("PRAGMA user_version").fetchone()[0] != self.version:
+            raise ValueError
+
+    @contextmanager
+    def _database(self, write):
+        file = self._file(write)
         uri = file.as_uri() + ("?mode=rwc" if write else "?mode=ro")
         with closing(connect(uri, uri=True, timeout=0.2)) as db, db:
             db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, MAX_MANIFEST + 4096)
@@ -101,41 +129,153 @@ class CacheDatabase:
                     db.execute(f"PRAGMA user_version={self.version}")
                     for statement in self.schema:
                         db.execute(statement)
-            if (
-                db.execute("PRAGMA application_id").fetchone()[0] != self.application_id
-                or db.execute("PRAGMA user_version").fetchone()[0] != self.version
-            ):
+            if db.execute("PRAGMA application_id").fetchone()[0] != self.application_id:
                 raise ValueError
+            self._check(db, write)
             yield db
 
 
 class _Store(CacheDatabase):
     """短事务同时发布正文和校验信息。异常只影响缓存，不改动已经验证的读取结果。"""
 
+    chunks = False
+
     def get(self, keys):
         """只返回完整、长度受限且与本次查找键匹配的内容。"""
         result = {}
         with suppress(*_CACHE_ERRORS), self.lock, self._database(False) as db:
+            db.execute("BEGIN")
+            chunk = self.chunks and db.execute("PRAGMA user_version").fetchone()[0]
             for key in keys:
-                if (body := _verified(db, key)) is not None:
-                    result[key] = body
+                if piece := _verified(db, key, chunk=chunk):
+                    result[key] = piece if self.chunks else piece.body
         return result
 
-    def put(self, records):
+    def put(self, records, *, media=False, reader=None):
         """仅接受调用方已按当前 RMAN 核验的完整记录。保留并发发布的有效副本。"""
-        if not records:
+        if records:
+            with suppress(*_CACHE_ERRORS), self.lock, self._database(True) as db:
+                return self._insert(db, records, media, reader)
+        return {}
+
+    def _insert(self, db, records, media, reader):
+        pending = []
+        generations = {}
+        for key, body in records.items():
+            if not 0 < len(body) <= MAX_MANIFEST:
+                continue
+            if _verified(db, key) is not None:
+                if self.chunks and not media:
+                    db.execute("UPDATE entries SET media=NULL WHERE key=?", (key,))
+                continue
+            row = key, _digest(key, body), body
+            if self.chunks:
+                # 仅明确用于媒体正文的新片可以提前回收。每次重写都使用新世代。
+                generation = token_bytes(16) if media else None
+                generations[key] = generation
+                row += (generation,)
+            pending.append(row)
+        if pending:
+            size = sum(len(row[2]) + 4096 for row in pending)
+            if not _room(db, self.limit, size, chunks=self.chunks, reader=reader):
+                return {}
+            values = "?,?,?,?" if self.chunks else "?,?,?"
+            db.executemany(f"INSERT OR REPLACE INTO entries VALUES({values})", pending)
+        return generations
+
+
+class _Chunks(_Store):
+    chunks = True
+    version = 1
+    schema = (
+        "CREATE TABLE entries(key TEXT NOT NULL UNIQUE, digest BLOB NOT NULL, body BLOB NOT NULL, media BLOB)",
+    )
+
+    def _check(self, db, write):
+        if db.execute("PRAGMA user_version").fetchone()[0] == 0:
+            # LAU-07 尚无用途和世代。保留这些片，首次写入时才为已知布局增列。
+            row = db.execute(
+                "SELECT sql FROM sqlite_schema WHERE name='entries'"
+            ).fetchone()
+            if row != _Store.schema:
+                raise ValueError
+            if write:
+                db.execute("ALTER TABLE entries ADD COLUMN media BLOB")
+                db.execute(f"PRAGMA user_version={self.version}")
             return
+        super()._check(db, write)
+
+    def protect(self, keys):
+        """任一目录读取都把同一键降为仅按普通容量上限淘汰，已排队的旧世代随之失效。"""
+        if keys:
+            with suppress(*_CACHE_ERRORS), self.lock, self._database(True) as db:
+                db.executemany(
+                    "UPDATE entries SET media=NULL WHERE key=? AND media IS NOT NULL",
+                    ((k,) for k in keys),
+                )
+
+    def release(self, generations):
         with suppress(*_CACHE_ERRORS), self.lock, self._database(True) as db:
-            pending = []
-            for key, body in records.items():
-                if not 0 < len(body) <= MAX_MANIFEST:
-                    continue
-                if _verified(db, key) is not None:
-                    continue
-                pending.append((key, _digest(key, body), body))
-            if pending:
-                _room(db, self.limit, sum(len(row[2]) + 4096 for row in pending))
-                db.executemany("INSERT OR REPLACE INTO entries VALUES(?,?,?)", pending)
+            db.executemany(
+                "DELETE FROM entries WHERE key=? AND media=?", generations.items()
+            )
+
+
+class ChunkReader:
+    """对空锁文件持有 SQLite 共享锁，覆盖同批预读至消费，不占用缓存库写锁。"""
+
+    def __init__(self, cache):
+        self.cache = cache
+        self.db = None
+        with suppress(*_CACHE_ERRORS):
+            file = CacheDatabase(cache, "readers.lock", 0)._file(True)
+            if file.exists() and file.stat().st_size:
+                return
+            self.db = connect(file.as_uri() + "?mode=rwc", uri=True, timeout=0.1)
+            self._share()
+
+    def close(self):
+        if self.db is not None:
+            self.db.close()
+            self.db = None
+
+    def _share(self):
+        try:
+            self.db.execute("BEGIN")
+            if (
+                self.db.execute("PRAGMA journal_mode").fetchone()[0] != "delete"
+                or self.db.execute("PRAGMA page_count").fetchone()[0] != 0
+            ):
+                self.close()
+        except sqlite3.Error:
+            self.close()
+
+    @contextmanager
+    def exclusive(self):
+        """其他线程或进程仍在读取时不等待，不淘汰任何分片。"""
+        db = self.db
+        if db is None:
+            yield False
+            return
+        try:
+            try:
+                db.rollback()
+                db.execute("PRAGMA busy_timeout=0")
+                db.execute("BEGIN EXCLUSIVE")
+            except sqlite3.Error:
+                yield False
+            else:
+                yield True
+        finally:
+            with suppress(sqlite3.Error):
+                db.rollback()
+                db.execute("PRAGMA busy_timeout=100")
+                self._share()
+
+    def release(self, generations):
+        with self.exclusive() as available:
+            if available:
+                self.cache.chunks.release(generations)
 
 
 class CdnCache:
@@ -146,10 +286,10 @@ class CdnCache:
 
         self.development = development
         self.manifests = _Store(self, "manifests.sqlite3", _MANIFEST_BYTES)
-        self.chunks = _Store(self, "chunks.sqlite3", _CHUNK_BYTES)
+        self.chunks = _Chunks(self, "chunks.sqlite3", _CHUNK_BYTES)
         self.index = MediaIndex(self)
         self.library_generation = object()
-        self.recent = Recent(4096, bytes_limit=48 << 20)
+        self.recent = Recent(4096, bytes_limit=48 << 20, weight=lambda p: len(p.body))
         self._condition = Condition()
         self._inspecting = set()
 

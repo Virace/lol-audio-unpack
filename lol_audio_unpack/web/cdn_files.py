@@ -4,8 +4,9 @@ from contextlib import contextmanager
 
 from riotmanifest import ManifestError
 
+from .cdn_cache import Piece
 from .manifest_input import unavailable
-from .manifest_sessions import check_cancelled
+from .manifest_sessions import check_cancelled, reading_chunks
 
 _BATCH = 8 << 20
 
@@ -57,20 +58,23 @@ class _Window:
         self.size = file.size
         self.bundles = file.manifest.range_source
 
-    def _fill(self, locations):
+    def _fill(self, locations, media, reader):
         cache = self.bundles.cache
         found = {}
         for key in locations:
-            if (data := cache.recent.get(key)) is not None:
-                found[key] = data
-        if len(found) == len(locations):
-            return found
-
+            if piece := cache.recent.get(key):
+                found[key] = piece
         candidates = [k for k in locations if k not in found]
-        for key, data in cache.chunks.get(candidates).items():
-            if len(data) == locations[key][1].size:
-                cache.recent.put(key, data)
-                found[key] = data
+        if candidates:
+            for key, piece in cache.chunks.get(candidates).items():
+                if len(piece.body) == locations[key][1].size:
+                    cache.recent.put(key, piece)
+                    found[key] = piece
+        if not media:
+            mixed = [key for key, piece in found.items() if piece.generation]
+            cache.chunks.protect(mixed)
+            for key in mixed:
+                cache.recent.put(key, Piece(found[key].body))
         missing = {k: span for k, span in locations.items() if k not in found}
         if missing:
             check_cancelled()
@@ -80,13 +84,13 @@ class _Window:
                 bodies = self.source.read_many(ranges)
             check_cancelled()
             records = dict(zip(missing, bodies, strict=True))
+            generations = cache.chunks.put(records, media=media, reader=reader)
             for key, data in records.items():
-                cache.recent.put(key, data)
-            cache.chunks.put(records)
-            found.update(records)
+                found[key] = Piece(data, generations.get(key))
+                cache.recent.put(key, found[key])
         return found
 
-    def _read(self, ranges, *, prefetch=False, prepared=None):
+    def _read(self, ranges, *, prefetch=False, prepared=None, generations=None):
         check_cancelled()
         try:
             if self.source.closed:
@@ -95,9 +99,13 @@ class _Window:
             result = []
             for locations, parts in _batches(self.file.hash_type, segments, prefetch):
                 check_cancelled()
-                pieces = self._fill(locations)
+                with reading_chunks(self.bundles.cache) as reader:
+                    pieces = self._fill(locations, prepared is not None, reader)
                 for key, part in parts:
-                    result.append(pieces[key][part.offset : part.offset + part.length])
+                    piece = pieces[key]
+                    if generations is not None and reader.db and piece.generation:
+                        generations[key] = piece.generation
+                    result.append(piece.body[part.offset : part.offset + part.length])
             if not prefetch:
                 data = b"".join(result)
                 if self.source.closed or len(data) != ranges[0][1]:
@@ -114,12 +122,14 @@ class _Window:
     def read(self):
         return self.read_at(0, self.size)
 
-    def media(self, plans, *, prefetch=False):
+    def media(self, plans, *, prefetch=False, generations=None):
         """只消费目标文件已经规划的原件。预读不改变后续各位置的错误边界。"""
         ranges = [(p.span.start, p.span.length) for p in plans]
         if prefetch and sum(length for _, length in ranges) > _BATCH:
             return None
-        return self._read(ranges, prefetch=prefetch, prepared=plans)
+        return self._read(
+            ranges, prefetch=prefetch, prepared=plans, generations=generations
+        )
 
     def prefetch(self, ranges):
         if sum(length for _, length in ranges) <= _BATCH:

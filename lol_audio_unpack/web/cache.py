@@ -40,6 +40,10 @@ class Recent:
             if key in self.values:
                 self.size -= self.weight(self.values.pop(key))
 
+    def keys(self):
+        with self.lock:
+            return set(self.values)
+
 
 @dataclass(frozen=True, slots=True)
 class EventLinks:

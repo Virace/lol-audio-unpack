@@ -1,5 +1,6 @@
 """服务内的清单引用。检测不会切换来源，打开成功后才允许该配音参与查询。"""
 
+from contextlib import closing, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from secrets import token_urlsafe
@@ -12,7 +13,7 @@ from league_tools import EntryWindow
 
 from ..lookup.game_files import GameFiles
 from ..messages import error
-from .cdn_cache import CdnCache
+from .cdn_cache import CdnCache, ChunkReader
 from .manifest_input import ManifestInput, invalid, unavailable
 
 _current = ContextVar("manifest_request", default=None)
@@ -22,6 +23,26 @@ def failed_ranges():
     """重复读取的失败预算仅在当前请求或后台任务中共享。"""
     owner = _current.get()
     return owner.failed if owner else {}
+
+
+@contextmanager
+def reading_chunks(cache):
+    """读锁随本次请求或任务持有，独立使用的文件窗口只保护当前调用。"""
+    owner = _current.get()
+    if owner is None:
+        with closing(ChunkReader(cache)) as reader:
+            yield reader
+        return
+    if owner.chunks is None:
+        owner.chunks = ChunkReader(cache)
+    yield owner.chunks
+
+
+def release_chunks(cache, generations):
+    owner = _current.get()
+    if owner and owner.chunks and owner.chunks.cache is cache:
+        check_cancelled()
+        owner.chunks.release(generations)
 
 
 def check_cancelled():
@@ -111,6 +132,7 @@ class _Readers:
         self.cancelled = None
         self.failed = {}
         self.held = {}
+        self.chunks = None
 
     def __enter__(self):
         self.token = _current.set(self)
@@ -121,6 +143,9 @@ class _Readers:
         self.close()
 
     def close(self):
+        if self.chunks is not None:
+            self.chunks.close()
+            self.chunks = None
         if self.held:
             self.store.release(self.held)
 

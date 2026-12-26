@@ -296,6 +296,7 @@ class Originals:
         if not self.remote:
             client.stack.callback(portraits.cache, root, options.client.resolve())
         self.objects = Objects(root / "objects", write=True)
+        self.coverage = self.media.coverage(self.objects) if self.media else None
         info, identity, names = _version(options, client, result)
         for version in names:
             folder = directory(base / version, create=True)
@@ -333,6 +334,8 @@ class Originals:
         self.inputs = {
             p.name.casefold(): fingerprint(encode(s)) for p, s in client.stamps.items()
         }
+        if self.coverage:
+            client.stack.callback(self.coverage.finish_group)
         client.stack.callback(self.flush)
 
     def read(self, number, clip):
@@ -340,6 +343,8 @@ class Originals:
 
     def prepare_group(self, pairs, submit, *, buffered=None):
         """先查库，再为本批未登记的 CDN 位置准备分片。已入库的原件仍按摘要复核。"""
+        if self.coverage:
+            self.coverage.finish_group()
         schedule = file_jobs.object_jobs(submit)
         reads = {}
         jobs = []
@@ -414,6 +419,8 @@ class Originals:
             # 已有登记缺失文件时仍从同一位置补齐，WAD 游标只能由调用线程访问。
             return self._publish(key, item, origin, clip, file_jobs.object_jobs())()
         item["sha256"] = digest
+        if self.coverage and clip.span and indexed:
+            self.coverage.confirmed.append((clip, digest, data))
         return self._register(key, item, origin, data, None, indexed)
 
     def _publish(self, key, item, origin, clip, schedule, prepared=None):
@@ -427,7 +434,7 @@ class Originals:
         if path.is_symlink():
             raise error("library_original_link", path=str(path))
         written = schedule(item["sha256"], store, path, data, self.client.check)
-        proof = prepared.plan if prepared and prepared.plan.original(data) else None
+        proof = prepared if prepared and prepared.plan.original(data) else None
         return partial(self._register, key, item, origin, data, written, False, proof)
 
     def _register(self, key, item, origin, data, written, indexed, proof=None):
@@ -498,7 +505,9 @@ class Originals:
                 )
         # 只有退出上面的事务后才有已提交的原件与关系。发布中断也不能重复登记。
         committed, self.pending = self.pending, []
-        if self.media:
-            self.media.publish(
-                [(proof, item["sha256"]) for _, item, _, _, proof in committed if proof]
-            )
+        if self.coverage:
+            records = [
+                (proof, item["sha256"]) for _, item, _, _, proof in committed if proof
+            ]
+            self.media.publish([(read.plan, digest) for read, digest in records])
+            self.coverage.committed(records)

@@ -1,7 +1,7 @@
 """由本次打开的官方 GAME 清单确定原件位置，不跨会话保存文件或访问凭据。"""
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 from struct import error as StructError
@@ -12,9 +12,10 @@ from ..app import paths
 from ..app.library import Objects, versions
 from ..lookup.media_span import MediaSpan
 from ..messages import known_error_code
-from .cdn_files import open_file
-from .cdn_index import locator
-from .manifest_sessions import check_cancelled
+from .cdn_files import _key, open_file
+from .cdn_index import locator, read_object
+from .cdn_reclaim import Coverage
+from .manifest_sessions import check_cancelled, reading_chunks
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,25 +42,16 @@ class MediaRead:
     plan: PlannedMedia
     data: bytes | None = None
     digest: str | None = None
+    generations: dict = field(default_factory=dict)
 
     def read(self, client):
         check_cancelled()
         if self.data is not None:
             return self.data
         with open_file(self.plan.file) as source:
-            data = source.media([self.plan])
+            data = source.media([self.plan], generations=self.generations)
         client.media_bytes += len(data)
         return data
-
-
-def _read_object(objects, digest, size):
-    # 跨版本的候选只用于加速。当前归档已有登记时由 Originals 独立处理损坏和缺件。
-    try:
-        if objects.path(digest).stat().st_size == size:
-            return objects.read({"sha256": digest, "bytes": size})
-    except OSError, ValueError:
-        pass
-    return None
 
 
 def _prefetch(reads):
@@ -99,6 +91,9 @@ class MediaRanges:
         root = choice.identity
         self.files = {f"{root}/Game/{file.name}": file for file in choice.game.archives}
 
+    def coverage(self, objects):
+        return Coverage(self, objects)
+
     def plan(self, clips):
         groups = defaultdict(list)
         for index, clip in clips:
@@ -136,7 +131,7 @@ class MediaRanges:
             if digest := matches.get(read.plan.key):
                 key = digest, read.plan.span.length
                 if key not in jobs:
-                    jobs[key] = submit(_read_object, objects, *key)
+                    jobs[key] = submit(read_object, objects, *key)
         verified = {key: job() for key, job in jobs.items()}
         check_cancelled()
         for read in reads:
@@ -154,6 +149,42 @@ class MediaRanges:
         self._reuse([r for r in reads.values() if r.data is None], root, submit)
         _prefetch(reads.values())
         return reads
+
+    def _matches(self, plan, data, absent):
+        """旧登记须逐段对照已有的可信完整片，不为补索引调用远程读取器。"""
+        if not plan.original(data):
+            return False
+        for part in plan.parts:
+            key = _key(plan.file.hash_type, part.chunk)
+            piece = self.cache.recent.get(key)
+            if piece is None:
+                if key in absent:
+                    return False
+                piece = self.cache.chunks.get([key]).get(key)
+                if piece is None or len(piece.body) != part.chunk.size:
+                    absent.add(key)
+                    return False
+                self.cache.recent.put(key, piece)
+            chunk = memoryview(piece.body)[part.offset : part.offset + part.length]
+            if chunk != memoryview(data)[part.output : part.output + part.length]:
+                return False
+        return True
+
+    def backfill(self, confirmed):
+        """仅复核本次已成功读出的已登记原件。不能单凭编号或摘要推断区间。"""
+        plans = self.plan((i, row[0]) for i, row in enumerate(confirmed))
+        matches = self.cache.index.lookup(
+            {(p.key, p.span.length) for p in plans.values()}
+        )
+        missing = [
+            (p, *confirmed[i][1:]) for i, p in plans.items() if p.key not in matches
+        ]
+        if missing:
+            absent = set()
+            with reading_chunks(self.cache):
+                self.publish(
+                    [(p, d) for p, d, data in missing if self._matches(p, data, absent)]
+                )
 
     def publish(self, records):
         """此时媒体库写事务已结束。缓存发布失败只损失后续复用机会。"""
