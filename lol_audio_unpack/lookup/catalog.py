@@ -9,6 +9,7 @@ from .game_files import GamePath
 from .labels import label
 from .name_tables import (
     NameTable,
+    data_path,
     matches,
     name_stamps,
     spell_names,
@@ -111,6 +112,7 @@ class Catalog(NameTable):
         self._supplements = {}
         self.heroes = []
         self._classic = []
+        self._links = {}
         self._ordinary = {}
         game = root / "Game/DATA/FINAL/Champions"
         for row in self.rows:
@@ -139,8 +141,23 @@ class Catalog(NameTable):
             summary["description"] = row["description"]
         return summary
 
+    def prefetch_classic(self, aliases):
+        """只预读本次要核实的经典详情。缺件、歧义及身份校验仍由逐项读取处理。"""
+        if not isinstance(self.root, GamePath) or not self._classic:
+            return
+        selected = {alias.casefold() for alias in aliases if is_special_alias(alias)}
+        if len(selected) < 2:
+            return
+        self.archives.prefetch(
+            data_path(self.language, f"champions/{row['id']}")
+            for row in self._classic
+            if row["alias"].casefold() in selected and row["id"] not in self._links
+        )
+
     def _linked(self, row):
         # Jade_Wukong 实际使用 MonkeyKing.wad.client，不能用去前缀或 ID 偏移推断。
+        if cached := self._links.get(row["id"]):
+            return cached.copy()
         detail = self.details(row)
         prime = self._ordinary.get(detail.get("relatedPrimeItemId"))
         if (
@@ -151,12 +168,16 @@ class Catalog(NameTable):
             or detail.get("contentId") != row["contentId"]
         ):
             raise error("prime_champion_unverified", champion=row["alias"])
-        return dict(
+        linked = dict(
             self._summary(row),
             special=CLASSIC,
             prime_id=prime["id"],
             prime_alias=prime["alias"],
         )
+        # 批量排序、命名与交付共用这份名单，只保存本次已核实的关联。
+        if self.by_id.get(row["id"]) is row:
+            self._links[row["id"]] = linked.copy()
+        return linked
 
     @cached_property
     def name_stamps(self):

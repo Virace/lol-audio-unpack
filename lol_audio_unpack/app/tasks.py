@@ -31,6 +31,8 @@ def targets(options, catalog):
     selections = {}
     if options.all_champions:
         selections.update({h["alias"]: None for h in catalog.search("")})
+    elif options.target and isinstance(catalog, Catalog):
+        catalog.prefetch_classic(text.partition(":")[0] for text in options.target)
     if options.all_maps:
         selections.update({f"map-{n}": [] for n in _map_numbers(options.client)})
     for text in options.target or ():

@@ -28,9 +28,12 @@ def name_stamps(root, locale):
     return tuple(stamps)
 
 
+def data_path(language, name):
+    return f"plugins/rcp-be-lol-game-data/global/{language}/v1/{name}.json"
+
+
 def read_json(archives, language, name):
-    path = f"plugins/rcp-be-lol-game-data/global/{language}/v1/{name}.json"
-    return json.loads(archives.unique(path).read())
+    return json.loads(archives.unique(data_path(language, name)).read())
 
 
 def map_modes(catalog):
