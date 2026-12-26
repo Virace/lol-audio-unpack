@@ -121,6 +121,29 @@ Put the workflow on the default branch and set a 120-minute wait timer on the Gi
 
 The Mac build restores the original workbench record and checks its public asset against the pinned hash. A Web-only update also checks the previous full archive against its recorded digest. Codemagic needs that archive to be public and available. It cannot read a draft.
 
+### Sign and verify update manifests offline
+
+The [signing tool](../../tools/sign_update.py) uses a [separate uv script lock](../../tools/sign_update.py.lock). It does not publish files or change normal builds or client behavior. Run the [synthetic example](../../tools/examples/update-example.json) from the repository root. The sample includes only a test public key. Its files are fictional and the manifest expires on January 1, 2030 UTC.
+
+```sh
+uv run --locked --script tools/sign_update.py verify tools/examples/update-example.json --channel stable --public-key tools/examples/update-example.pem --first
+```
+
+This checks the signature, repository, channel, dates and all six package descriptions. Add `--packages DIRECTORY` to check each local file's size and SHA-256. After uv has cached Python and the dependencies, add `--offline` after `--locked`. The tool reads only local inputs. Errors exit nonzero. A missing or invalid manifest cannot establish that an installation is current.
+
+**Prepare the inputs.** Use the source and dependency lock for the release tag. Verify the public release and the commit behind the tag. Save the full GitHub REST response from `repos/Virace/lol-audio-unpack/releases/tags/{tag}` as `release.json`. Put all six original archives and the matching `lol-audio-unpack-<Server>-workbench.json` in `packages/` under their published names. The signer checks the release digests, the three full BUILD.json records, the workbench lock and local build inputs. Early releases without these records cannot be signed. CLI packages are matched by digest against the same release. Later Web-only additions never replace the original full archives.
+
+The following POSIX shell example assumes a first stable release. Set `TAG` to the verified tag, `SUMMARY` to a summary of up to 500 characters, `EXPIRES` to a future UTC timestamp with whole seconds and a trailing Z, and `PUBLIC_KEY` to the trusted Ed25519 public PEM path. Pipe the corresponding unencrypted PKCS#8 PEM from a controlled key provider into the sign command's standard input. Keep private keys out of arguments, logs, repositories and mirrors. The signer refuses to overwrite a file.
+
+```sh
+uv run --locked --script tools/sign_update.py sign --channel stable --first --revision 1 --release release.json --commit "$(git rev-parse "$TAG^{commit}")" --packages packages --summary "$SUMMARY" --expires-at "$EXPIRES" --public-key "$PUBLIC_KEY" --output lau-update.json
+uv run --locked --script tools/sign_update.py verify lau-update.json --channel stable --first --public-key "$PUBLIC_KEY" --packages packages
+```
+
+**Baseline and rotation.** Use `--first` only without prior state. Then replace it in both commands with `--previous PREVIOUS_MANIFEST` and increment the revision for changes. Keep separate stable and preview baselines across all mirrors. An expired baseline still guards against rollback. Equal revisions require identical payloads. Downgrades and replacement builds for the same version fail. For rotation, distribute both trusted public keys first, pass `--public-key` twice during transition and retire the old key after migrating the baseline. Recover from compromise through an independently trusted key and baseline update. Never trust the sample key for releases.
+
+The [verifier](../../tools/update_manifest.py) serializes payload as compact, sorted-key UTF-8 JSON without escaping non-ASCII characters. Ed25519 signs the ASCII prefix `lol-audio-unpack/update/v1`, a zero byte and these JSON bytes. The signature uses standard Base64. The key ID is the lowercase SHA-256 hex digest of the raw public key. The full document is limited to 256 KiB. Render notes as plain text. Derive URLs from the fixed repository, tag and filename. Proxies change only the transport path. A mirror must verify all six downloaded archives against the same signed manifest before advertising the release.
+
 ### Pin one input for all platforms
 
 The [release workflow](../../.github/workflows/release-build.yml) selects the Web package once for Windows x64, Linux x86_64 and macOS arm64. All three platforms use the same `uv.lock`. A normal release has six portable archives.
