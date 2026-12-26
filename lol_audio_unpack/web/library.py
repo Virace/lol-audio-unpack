@@ -11,7 +11,6 @@ from ..app import automatic
 from ..app.layout import media_kind
 from ..app.library import versions
 from ..app.paths import layout
-from ..lookup.labels import label_id
 from ..messages import error
 from .library_index import BATCH_SIZE, INDEX_ERRORS, MEDIA_TYPES, Edition
 from .library_search import Search, parse_search
@@ -126,7 +125,7 @@ class _Query:
             locale=locale,
             mode=mode,
             kind=kind,
-            tag=label_id(tag),
+            tag=tag,
             skins=tuple(skins),
             grouped=data.get("group_modes") is True,
             recent=data.get("recent") is True,
@@ -303,7 +302,7 @@ def _page_rows(groups, recent, offset, stack, warnings):
                 stream(edition, members, 0, offset + PAGE)
                 for edition, _, members in groups
             ),
-            key=lambda row: row[1].item.get("saved_at", 0),
+            key=lambda row: row[1].item["saved_at"],
             reverse=True,
         )
     else:

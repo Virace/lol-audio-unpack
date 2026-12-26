@@ -8,7 +8,7 @@ from threading import BoundedSemaphore, Event
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from lol_audio_unpack.app import Request, paths
+from lol_audio_unpack.app import Request, paths, portable
 from lol_audio_unpack.app.collection import compare
 from lol_audio_unpack.web import audio
 from lol_audio_unpack.web.routes import dispatch
@@ -37,17 +37,25 @@ class DeliveryTests(unittest.TestCase):
                 self.assertEqual(result["event_counts"], {"unverified": 1})
                 self.assertEqual(result["status"], "partial")
 
-    @unittest.skipUnless(sys.platform == "win32", "Windows 本机存储盘符规则")
     def test_explicit_offline_output_needs_no_default_store(self):
         target = Path.cwd() / "explicit-output"
+        home = Path.cwd() / "personal"
         with (
-            patch.object(paths, "default_root", return_value=Path("C:/app/output")),
+            patch.object(sys, "frozen", True, create=True),
+            patch.object(
+                portable, "_protected", return_value=(set(), {home})
+            ) as protected,
+            patch.object(paths, "default_root", return_value=home / "app/output"),
             patch.object(paths, "settings", return_value={}) as settings,
         ):
             self.assertEqual(paths.prepare_output(target), target)
             with self.assertRaises(ValueError):
                 paths.prepare_output(target, needs_library=True)
             settings.return_value = {"moving": {"source": "unused"}}
+            with self.assertRaises(ValueError):
+                paths.prepare_output(target)
+            settings.return_value = {}
+            protected.return_value = ({Path.cwd().stat().st_dev}, set())
             with self.assertRaises(ValueError):
                 paths.prepare_output(target)
 

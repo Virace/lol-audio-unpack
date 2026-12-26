@@ -22,10 +22,11 @@ def _storage_issue(exc):
 
 
 def _prepare_default(config):
-    """接续已确认的默认位置。旧配置只记住了客户端，新解压目录可能还没有 output。"""
+    """已确认的默认位置随程序移动，首次设置及暂停迁移时不创建。"""
     if config.get("moving") or config.get("root"):
         return None
-    if not config.get("client") and "root" not in config:
+    # 默认库已有内容时直接切换客户端，配置可以只有 client。
+    if "root" not in config and not config.get("client"):
         return None
     try:
         if not paths.default_root().exists():
@@ -68,7 +69,7 @@ def _needs_move(config, target):
 
 
 def _with_client(config, source):
-    """当前客户端沿用旧字段。切换时保留此前已确认的路径和语言，版本始终重新读取。"""
+    """切换时保留此前已确认的路径和语言，版本始终重新读取。"""
     current = source["scope"]["client"]
     previous = dict(config.get("previous_clients", {}))
     if saved := config.get("client"):
@@ -87,7 +88,7 @@ class Setup:
         self.lock = Lock()
         # 全库检索和统计单独串行，避免连续搜索占满播放通道。
         self.library_read = Lock()
-        config = paths.settings(adopt=True)
+        config = paths.settings()
         self._default_issue = _prepare_default(config)
         self.state = {"status": "paused"} if config.get("moving") else {}
 

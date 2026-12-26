@@ -6,8 +6,8 @@ import sqlite3
 from contextlib import closing, contextmanager
 
 from ..app import paths
-from ..app.layout import media_kind
 from ..app.library import encode, fingerprint
+from ..app.portable import connect
 from ..formats import EXPORT_FORMATS, SAMPLE_FORMATS
 from ..messages import error
 from .browse import retain
@@ -179,12 +179,9 @@ def _profile_file():
 
 
 def _appearance(settings):
-    # 旧版将海克斯记作 dark。旧 auto 跟随系统，但始终留在清爽主题内。
-    theme = settings.get("theme", "hextech")
-    mode = settings.get("color_mode", "auto" if theme == "auto" else "light")
     return {
-        "theme": "hextech" if theme in ("dark", "hextech") else "clean",
-        "color_mode": mode if mode in _OPTIONS["color_mode"] else "light",
+        key: settings[key] if _valid_setting(key, settings.get(key)) else default
+        for key, default in (("theme", "hextech"), ("color_mode", "light"))
     }
 
 
@@ -194,7 +191,7 @@ def startup_settings(*names):
         file = _profile_file()
         if file.is_file():
             with closing(
-                sqlite3.connect(file.as_uri() + "?mode=ro", uri=True, timeout=0.1)
+                connect(file.as_uri() + "?mode=ro", uri=True, timeout=0.1)
             ) as db:
                 rows = db.execute(
                     f"SELECT name, value FROM settings WHERE name IN ({','.join('?' for _ in names)})",
@@ -219,7 +216,7 @@ def startup_preferences() -> tuple[str, str]:
 def database():
     file = _profile_file()
     paths.ensure_config(file.parent)
-    with closing(sqlite3.connect(file, timeout=15, autocommit=True)) as db:
+    with closing(connect(file, timeout=15, autocommit=True)) as db:
         db.execute(
             "CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL)"
         )
@@ -252,15 +249,6 @@ def read():
     settings.setdefault("skin_preview_art", "loading")
     settings.setdefault("display_names", "ui")
     settings.setdefault("export_names", "ui")
-    # 旧收藏可能把英雄的 MUS 容器记成音效。按原始来源修正展示，不改收藏身份和记录。
-    for track in favorites:
-        if (
-            track.get("type") == "SFX"
-            and media_kind({"path": track["source"]}) == "MUS"
-        ):
-            track["type"] = "MUS"
-            if track.get("title") == "音效":
-                track["title"] = "音乐"
     return {"settings": settings, "favorites": favorites}
 
 
@@ -277,21 +265,13 @@ def _keep(track):
 
 
 def archive(key):
-    """补存旧收藏。读原件时不占用配置事务，不恢复期间已删除或变更的记录。"""
+    """保留工作台的查询入口，只返回收藏时已入库的位置。"""
     with database() as db:
         row = db.execute("SELECT track FROM favorites WHERE key=?", (key,)).fetchone()
     if not row:
         return None
     track = json.loads(row[0])
-    if "library" in track["scope"]:
-        return track
-    saved = _keep(track)
-    with database() as db:
-        changed = db.execute(
-            "UPDATE favorites SET track=? WHERE key=? AND track=?",
-            (json.dumps(saved, ensure_ascii=False), key, row[0]),
-        ).rowcount
-    return saved if changed else None
+    return track if "library" in track["scope"] else None
 
 
 def update(data):

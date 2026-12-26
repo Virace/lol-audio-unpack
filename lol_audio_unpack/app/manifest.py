@@ -4,7 +4,7 @@ from pathlib import Path
 
 
 def target_name(scope):
-    return scope["champion"] or ("bank" if "bank" in scope else f"map-{scope['map']}")
+    return scope["champion"] or f"map-{scope['map']}"
 
 
 def scope_of(options, result):
@@ -20,8 +20,6 @@ def scope_of(options, result):
     }
     if options.lobby:
         scope["lobby"] = True
-    if options.champion is None and options.map is None:
-        scope["bank"] = options.client.name
     if "skin_ids" in result:
         scope.update(skin=None, skins=result["skin_ids"])
         if options.all_skins:

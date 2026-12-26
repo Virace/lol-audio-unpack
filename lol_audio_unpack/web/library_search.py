@@ -142,7 +142,7 @@ class Event(NamedTuple):
         )
 
     def caption(self, category, ability=None):
-        # 保留旧收藏的标题格式。页面能按 group、tag 和 detail 重新显示另一种语言。
+        # 页面能按 group、tag 和 detail 重新显示另一种语言。
         title = {"P": "被动技能", "R": "R 技能 · 大招", "other": category}.get(
             self.tag,
             self.tag + " 技能" if self.tag in ("Q", "W", "E") else label(self.tag),

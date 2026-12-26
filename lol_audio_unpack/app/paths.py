@@ -6,8 +6,8 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from ..messages import error
-from .delivery import output
 from .library import directory, encode, read_json, versions
+from .portable import check_destination
 
 
 def local_path(value: str | Path) -> Path:
@@ -48,10 +48,11 @@ def same_directory(left: Path, right: Path) -> bool:
 
 
 def config_dir():
-    """配置随程序保存。显式指定目录时，与旧用户配置完全隔离。"""
+    """配置随程序保存。只接受显式指定的其他本机目录。"""
     path = Path(os.environ.get("LAU_CONFIG_DIR", default_root().parent / "config"))
     if not path.is_absolute() or ".." in path.parts or path.drive.startswith("\\\\"):
         raise error("config_path_invalid")
+    check_destination(path)
     resolved = directory(path).resolve()
     if resolved.drive.startswith("\\\\"):
         raise error("config_network_path")
@@ -86,24 +87,9 @@ def _check_move(config, folder):
                 raise error("config_inside_migration")
 
 
-def settings(*, adopt=False):
+def settings():
     folder = config_dir()
     path = folder / "v4-output.json"
-    if "LAU_CONFIG_DIR" not in os.environ and not path.exists():
-        base = os.environ.get("LOCALAPPDATA") or Path.home() / ".config"
-        legacy = Path(base) / "LolAudioUnpack" / path.name
-        if legacy.exists():
-            config = read_json(legacy)
-            _check_move(config, folder)
-            if not adopt:
-                return config
-            # 首次启动工作台时接续旧目录偏好，保留原文件，不覆盖另一个窗口的新设置。
-            ensure_config(folder)
-            try:
-                with output(path, lambda: None) as file:
-                    file.write(encode(config))
-            except FileExistsError:
-                pass
     config = read_json(path) if path.exists() else {}
     _check_move(config, folder)
     return config
@@ -122,10 +108,7 @@ def save(config):
 
 
 def default_root():
-    compiled = globals().get("__compiled__")
-    if folder := getattr(compiled, "containing_dir", None):
-        base = Path(folder).resolve()
-    elif getattr(sys, "frozen", False):
+    if getattr(sys, "frozen", False):
         base = Path(sys.executable).resolve().parent
     else:
         base = Path(__file__).resolve().parents[2]
@@ -146,9 +129,11 @@ def layout(root=None):
         root = _configured_root()
     value = str(root).strip().strip('"')
     root = local_path(value or default_root())
-    if not value and root.drive.upper() == "C:":
-        raise error("storage_location_required")
+    check_destination(root)
     library = root if (root / "library.json").is_file() else root / "library"
+    if library != root:
+        check_destination(library)
+    check_destination(root / "exports")
     if config_dir().is_relative_to(library.resolve()):
         raise error("storage_contains_config")
     return {"root": str(root), "library": str(library), "output": str(root / "exports")}
@@ -179,9 +164,12 @@ def ensure_root(paths):
 
 def prepare_output(path, *, needs_library=False):
     """离线另存只需目标目录。需登记原件时，在创建任何导出目录前校验存储位置。"""
+    check_destination(path)
     root = _configured_root()
-    if not needs_library and not root and path != default_root() / "exports":
-        return directory(path)
+    if not needs_library:
+        configured = Path(root) if root else default_root()
+        if path != configured / "exports":
+            return directory(path)
     paths = layout(root)
     if path == Path(paths["output"]):
         ensure_root(paths)

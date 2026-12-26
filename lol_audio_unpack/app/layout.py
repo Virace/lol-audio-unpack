@@ -151,11 +151,8 @@ def _folder(options, result, names, location):
 
 
 def _description(location, events, preferred, champion, language):
-    # 旧媒体库可能保留了中文标题。大厅类别是稳定的来源事实，不能按标题猜类别。
     if location.get("lobby") in ("choose", "ban", "sfx"):
         return label(location["lobby"], language)
-    if location.get("title"):
-        return location["title"]
     pair = next((p for p in events if p[0] == preferred), None) or next(
         iter(events), None
     )
@@ -198,7 +195,7 @@ def _stem(options, result, names, number, location, events, *, multiple):
     title = _description(
         location, events.values(), preferred, champion, options.naming_language
     )
-    if location.get("lobby") and location.get("title"):
+    if location.get("lobby"):
         if options.prefix_lobby and not options.organized:
             title = f"{names.hero()} · {title}"
         return _part(title)

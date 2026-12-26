@@ -29,9 +29,12 @@ from .positions import (
 
 
 def _label(scope):
-    name = scope.get("champion") or ("lobby" if scope.get("lobby") else "bank")
     if scope.get("map") is not None:
         name = f"map-{scope['map']}"
+    else:
+        name = scope.get("champion") or scope.get("library")
+        if not name:
+            raise error("target_required")
     if scope.get("skin_ids"):
         name += "-" + "-".join(map(str, scope["skin_ids"]))
     if scope.get("locale"):

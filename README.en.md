@@ -53,7 +53,7 @@ One Server release can offer several full builds. When only the workbench change
 
 The local Windows x64 test build of Server `4.0.0-pre.2` with Web `1.2.0` produced a full archive of about 16.4 MiB. The earlier Linux x86_64 full archive with Web `1.0.0` was about 14.8 MiB. In an earlier Windows test, the time from launching the server to receiving the first audio chunk for a Yasuo voice line from CN client `16.24.8476386` was 0.50 seconds for the full build and 0.79 seconds from source. Both figures are medians of six runs and exclude page rendering and audio device latency.
 
-Extract the portable build to a writable folder outside the system drive and your user profile. Configuration and storage default to `config/` and `output/` beside the executable. Check these locations yourself because current builds do not enforce every path restriction. Works with any regional League of Legends client (`en_US`, `ko_KR`, `ja_JP`, `zh_CN`, etc.) or an existing V4 offline library.
+Extract the portable build to a writable folder outside the system drive and your user profile. Configuration and storage default to `config/` and `output/` beside the executable. Check these locations yourself in pre.1. Portable builds from current source also check custom write locations. Works with any regional League of Legends client (`en_US`, `ko_KR`, `ja_JP`, `zh_CN`, etc.) or an existing V4 offline library.
 
 ## Quick Start
 

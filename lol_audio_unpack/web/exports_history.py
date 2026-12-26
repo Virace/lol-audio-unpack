@@ -2,9 +2,7 @@
 
 import json
 import zlib
-from datetime import datetime
 from pathlib import Path
-from uuid import uuid4
 
 from ..app import paths
 from ..app.library import encode
@@ -185,8 +183,6 @@ def _objects(targets, items):
 
 def _options(payload, rows, items):
     options = _fields(payload, _OPTIONS)
-    if payload["action"] == "export":
-        options.setdefault("naming_language", current_language())
     if (
         options.get("filename")
         and Path(options["filename"]).name != options["filename"]
@@ -253,9 +249,6 @@ def _lobby_kind(item):
 
 
 def _sources(summary):
-    """最近任务只读摘要。旧记录仅有拼好的文字时原样保留，避免误译游戏专名。"""
-    if "source_names" not in summary:
-        return summary
     names = summary["source_names"]
     language = current_language()
     title = ("、" if language == "zh" else ", ").join(names)
@@ -351,13 +344,8 @@ def _record(payload, task, *, finished):
     return summary, record
 
 
-def remember(payload, result, *, task=None):
+def remember(payload, result, *, task):
     """同一任务只写一次。批量原件定位按容器压缩保存，不在任务列表中展开。"""
-    if task is None:
-        task = {
-            "id": uuid4().hex,
-            "at": datetime.now().astimezone().isoformat(timespec="seconds"),
-        }
     try:
         summary, record = _record(
             payload, dict(task, status=result["status"], result=result), finished=True
@@ -387,26 +375,25 @@ def remember(payload, result, *, task=None):
 
 def _read(seq, raw):
     summary = json.loads(raw)
-    if "task_id" not in summary:
-        # 旧版只会写入可重新执行的导出，类型和范围需从原选择中取得。
-        summary.update(
-            task_id=f"legacy-{seq}",
-            action="export",
-            repeatable=True,
-            retry_of=None,
-            retry_failed=False,
-            elapsed=None,
-        )
+    # 无法定位的行不对外提供重跑入口，也不改写或迁移数据库。
+    task_id = summary.get("task_id")
+    if (
+        not isinstance(task_id, str)
+        or not task_id
+        or not isinstance(summary.get("source_names"), list)
+    ):
+        return None
     return dict(_sources(summary), id=seq)
 
 
 def recent():
     with profile.database() as db:
         return [
-            _read(seq, summary)
+            task
             for seq, summary in db.execute(
                 "SELECT seq,summary FROM exports ORDER BY seq DESC LIMIT ?", (_LIMIT,)
             )
+            if (task := _read(seq, summary))
         ]
 
 
@@ -420,21 +407,11 @@ def _load(record_id):
     if not row:
         raise error("task_record_missing")
     summary = _read(record_id, row[0])
+    if not summary:
+        raise error("task_record_id_invalid")
     record = json.loads(zlib.decompress(row[1]))
-    if "options" not in record:
-        batch = "targets" in record
-        record = {
-            "options": _fields(record, _OPTIONS),
-            "targets": record.get("targets", []),
-            "items": [] if batch else record["items"],
-            "picked": record["items"] if batch else [],
-            "totals": {},
-            "overall": {},
-        }
-        summary.update(
-            kind="batch" if batch else "selection",
-            object_count=len(_objects(record["targets"], record["items"])),
-        )
+    if not isinstance(record.get("options"), dict):
+        raise error("task_record_not_repeatable")
     return summary, record
 
 
@@ -452,7 +429,7 @@ def _detail(summary, record):
     return {
         **summary,
         **_fields(record, ("options", "targets", "totals")),
-        "overall": display_overall(record.get("overall", {})),
+        "overall": display_overall(record["overall"]),
         "items": items,
     }
 
@@ -474,8 +451,10 @@ def restore(record_id, output=None):
     if not summary["repeatable"]:
         raise error("task_record_not_repeatable")
     request = _fields(record["options"], _OPTIONS)
-    # 只在重新执行时补齐旧规则，详情里保留字段缺失的事实，供确认页说明。
-    request.setdefault("naming_language", "zh")
+    if "naming_language" not in request or not isinstance(
+        record.get("multiple_ids"), dict
+    ):
+        raise error("task_record_not_repeatable")
     if request.get("save_as"):
         if not isinstance(output, str) or not Path(output).is_absolute():
             raise error("task_repeat_output_required")
@@ -487,14 +466,14 @@ def restore(record_id, output=None):
     if record["picked"]:
         verify_archives(scope for scope, _ in record["picked"])
         request["items"] = SavedSelection(
-            record["picked"], record.get("multiple_ids"), record.get("layout_names")
+            record["picked"], record["multiple_ids"], record.get("layout_names")
         )
         request["targets"] = record["targets"]
     else:
         verify_archives(item["scope"] for item in record["items"])
         request["items"] = RestoredSelection(
             (i for i in record["items"] if i["scope"].get("library")),
-            record.get("multiple_ids"),
+            record["multiple_ids"],
             record.get("layout_names"),
         )
     if not request["items"]:

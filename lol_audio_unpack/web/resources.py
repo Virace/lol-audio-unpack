@@ -135,12 +135,15 @@ def startup(route: str, data: dict) -> dict:
 
 
 def main() -> None:
+    from ..app.portable import check_destination
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--output", type=Path, required=True, help="新建的资源 JSON 文件"
     )
     args = parser.parse_args()
     resources = bundle()
+    check_destination(args.output)
     with args.output.open("xb") as target:
         target.write(_encode(resources))
     print(resources["revision"], args.output)

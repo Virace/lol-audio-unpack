@@ -93,7 +93,7 @@ def _access(server, route, data):
         return server.setup.library_read
     if route == "portrait" and data.get("offline"):
         return server.setup.library_read
-    if route in {"parameters", "archive-favorite"} or (
+    if route == "parameters" or (
         route == "profile-update" and data.get("active") is True
     ):
         return server.playback

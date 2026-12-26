@@ -212,7 +212,11 @@ def _play(audio, result, elapsed, check):
             raise error("playback_device_failed", RuntimeError) from exc
     elif sys.platform == "darwin":
         # afplay 需要文件名。临时 WAV 仅供本次播放，不依赖导出文件的生命周期。
-        with tempfile.NamedTemporaryFile(suffix=".wav") as file:
+        from .paths import config_dir, ensure_config
+
+        folder = config_dir()
+        ensure_config(folder)
+        with tempfile.NamedTemporaryFile(dir=folder, suffix=".wav") as file:
             file.write(audio)
             file.flush()
             check()

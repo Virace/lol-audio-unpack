@@ -66,13 +66,6 @@ def incomplete(event):
         return True
     if event.get("control_only") or event.get("play_status") in ("complete", "empty"):
         return False
-    # 早期清单尚未单列控制动作，保留纯 Stop 的已知含义。
-    if (
-        event["status"] == "unsupported"
-        and event.get("actions")
-        and "bank" not in event
-    ):
-        return not all(code >> 8 == 1 for code in event["actions"])
     return event["status"] not in ("complete", "empty")
 
 

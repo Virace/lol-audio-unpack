@@ -10,22 +10,11 @@ import lol_audio_event_semantics as semantics
 
 # 自动导出和历史重试也依赖这里的中英文命名。调整显示用词前应核对已有相对路径。
 LABELS = json.loads(Path(__file__).with_name("labels.json").read_bytes())
-# 旧版的“音乐”是事件标签，不能据此把音效当作 MUS 媒体；“地图”也不指编号前缀。
-_LEGACY = {
-    texts["zh"]: key
-    for key, texts in LABELS.items()
-    if key not in {"MUS", "map_number"}
-}
-
-
-def label_id(value: str) -> str:
-    """还原已知的旧中文标签，不改写其他值或游戏专名。"""
-    return _LEGACY.get(value, value)
 
 
 def label(value: str, language: str = "zh") -> str:
-    """按稳定标识或旧标签取显示名。没有词条时保留原值，例如 SET 编号。"""
-    texts = LABELS.get(label_id(value))
+    """按稳定标识取显示名。没有词条时保留原值，例如 SET 编号。"""
+    texts = LABELS.get(value)
     if not texts:
         return value
     return texts.get(language) or texts.get("zh") or texts.get("en") or value

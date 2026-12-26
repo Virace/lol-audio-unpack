@@ -267,7 +267,7 @@ class Edition:
             " WHERE name IN (" + ",".join("?" for _ in targets) + ")" if targets else ""
         )
         params = (*targets, -1 if limit is None else limit, offset)
-        # 新位置顺序追加，补充同一位置的归属不改变 rowid。旧记录只能还原各库内的顺序。
+        # 新位置顺序追加，补充同一位置的归属不改变 rowid。
         order = "rowid DESC" if recent else "name,number,source"
         yield from self.db.execute(
             f"{sql}{where} ORDER BY {order} LIMIT ? OFFSET ?", params
@@ -284,7 +284,7 @@ class Edition:
                     or name not in self.scopes
                 ):
                     raise error("library_position_mismatch")
-                if type(item.get("saved_at", 0)) is not int:
+                if type(item.get("saved_at")) is not int:
                     raise error("library_saved_at_invalid")
                 yield self, Record(rowid, name, item, asset)
         except INDEX_ERRORS as exc:
@@ -334,7 +334,7 @@ class Edition:
             "id": number,
             "source": source,
             "bytes": item["bytes"],
-            "saved_at": item.get("saved_at"),
+            "saved_at": item["saved_at"],
             "events": events,
             "type": kind,
             "title": item.get("title") or MEDIA_TYPES[kind],

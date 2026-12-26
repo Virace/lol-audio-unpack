@@ -26,6 +26,8 @@
 
 [路径规则](lol_audio_unpack/app/paths.py)由 CLI、API 和工作台共用。游戏入口只在给定目录、已知子目录的上一级或应用包内核实布局。工作台另要求完整本机路径。`setup.py` 从 `v4-output.json` 读取当前的 `client`、`locale` 和切换前保存的 `previous_clients`。打开选择列表时合并安装记录和已确认目录，重新读取版本与语言。检查路径和取消不写配置。`root` 留空时跟随当前程序位置。工作台在用户确认默认位置后创建 `output/`。仅对缺失的自选路径返回 `previous_storage_missing`，默认位置创建失败时返回实际错误。
 
+配置只从程序旁或显式指定的 `LAU_CONFIG_DIR` 读取。[便携包的写入检查](lol_audio_unpack/app/portable.py)按实际系统卷、用户目录和路径解析结果判断，尚未创建的目标取最近已有父目录的卷。迁移恢复重新核对来源、目标与断点位置。离线输入和客户端查询不要求来源可写。SQLite 临时表留在内存，macOS 试听用的临时 WAV 放在配置目录。
+
 [桌面操作](lol_audio_unpack/web/picker.py)由服务所在系统决定。Windows 在请求线程用 [IFileOpenDialog](lol_audio_unpack/web/windows_dialog.py)，macOS 通过系统 osascript 调用“选择文件夹”。同一服务一次只打开一个选择器，取消返回空路径。Linux 仅手填。前端分别核对选择、打开目录两项能力和初始化响应中的桌面状态与路径分隔符，[存储预览](lol_audio_unpack/web/setup.py)由服务只读计算，保存时复核目标和迁移条件。
 
 ### 文档网站

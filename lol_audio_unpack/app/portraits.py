@@ -12,6 +12,7 @@ from ..lookup.resources import Client, identity
 from ..messages import error
 from . import diagnostics
 from .library import encode, fingerprint, versions
+from .portable import connect
 
 _PREFIX = "lol-game-data/assets/"
 IMAGE_LIMIT = 4 * 1024 * 1024
@@ -128,7 +129,7 @@ def live(client, alias, number, state):
 def _connect(path, mode):
     if path.is_symlink() or path.is_junction():
         raise error("icon_cache_link")
-    return sqlite3.connect(f"{path.as_uri()}?mode={mode}", uri=True)
+    return connect(f"{path.as_uri()}?mode={mode}", uri=True)
 
 
 def _stamp(db):

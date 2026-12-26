@@ -157,23 +157,20 @@ def resolve_target(path, snapshot, name=None):
 class Objects:
     """只缓存本次操作用到的分目录，最多 256 个，不加载全库索引。"""
 
-    def __init__(self, root, *, write=False, flat=False):
+    def __init__(self, root, *, write=False):
         self.root = directory(root, create=write)
         self.shards = {}
         self.write = write
-        self.flat = flat
 
     def path(self, digest, *, lobby=False):
         if not re.fullmatch("[0-9a-f]{64}", digest):
             raise error("manifest_digest_invalid")
-        parent = self.root
-        if not self.flat:
-            prefix = digest[:2]
-            parent = self.shards.get(prefix)
-            if parent is None:
-                # 多个位置可能同时第一次核实同一分目录。只复用检查成功的路径。
-                checked = directory(self.root / prefix, create=self.write)
-                parent = self.shards.setdefault(prefix, checked)
+        prefix = digest[:2]
+        parent = self.shards.get(prefix)
+        if parent is None:
+            # 多个位置可能同时第一次核实同一分目录。只复用检查成功的路径。
+            checked = directory(self.root / prefix, create=self.write)
+            parent = self.shards.setdefault(prefix, checked)
         path = parent / (digest + (".ogg" if lobby else ".wem"))
         if not self.write and path.is_symlink():
             raise error("library_object_symlink", path=str(path))

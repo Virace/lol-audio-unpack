@@ -94,7 +94,6 @@ def _level(value):
 
 
 def configure(language="zh"):
-    """兼容旧开关，等用户下次保存时再按等级写入配置。"""
     global _terminal_language
     _terminal_language = language
     _logger.setLevel(logging.WARNING)
@@ -106,8 +105,7 @@ def configure(language="zh"):
             config = json.loads(file.read_bytes())
             if not isinstance(config, dict):
                 raise user_error("log_settings_invalid")
-            default = "debug" if config.get("detailed") is True else "warning"
-            _logger.setLevel(_level(config.get("level", default)))
+            _logger.setLevel(_level(config.get("level", "warning")))
     except (OSError, ValueError) as exc:
         _warning(exc)
 

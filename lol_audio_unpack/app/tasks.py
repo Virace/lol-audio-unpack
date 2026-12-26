@@ -1,6 +1,5 @@
 """把同一英雄的选择合并，每次只持有一个对象的游戏资源。"""
 
-import json
 import re
 from contextlib import ExitStack
 from copy import copy
@@ -123,17 +122,8 @@ def metadata_stamps(root, client):
 def _reference(options, groups, result):
     if not options.compare:
         return None
-    old = options.compare / "targets.json"
-    if (
-        old.is_file()
-        and not old.is_symlink()
-        and "targets" in (data := json.loads(old.read_bytes()))
-    ):
-        reference, previous = options.compare, data["targets"]
-    else:
-        reference, info = resolve_version(options.compare, options.snapshot)
-        previous = info["plan"]["targets"]
-    compare_targets(options, groups, result, previous)
+    reference, info = resolve_version(options.compare, options.snapshot)
+    compare_targets(options, groups, result, info["plan"]["targets"])
     return reference
 
 

@@ -31,20 +31,19 @@ from .report import (
 
 
 def read_manifest(root, snapshot=None, name=None, *, baseline=False):
-    # 早期 V4 目标目录只读，不能把旧文件混入新的共享内容池。
     root = root.absolute()
-    legacy = root / (f"collection.{snapshot}.json" if snapshot else "collection.json")
     if not baseline and not snapshot and (root / "library.json").is_file():
         folder = versions(root)
         choices = [
             p
             for p in folder.glob("auto-*")
-            if (p / "automatic.json").is_file() and automatic.summary(p)
+            if (p / "automatic.json").is_file() and automatic.has_media(p)
         ]
-        choices.extend(folder.glob("v*"))
-        if len(choices) == 1 and automatic.is_automatic(choices[0]):
+        if choices:
+            choices.extend(folder.glob("v*"))
+        if len(choices) == 1:
             root = choices[0]
-        elif len(choices) > 1 and any(automatic.is_automatic(p) for p in choices):
+        elif choices:
             raise error(
                 "library_version_required",
                 path=str(folder),
@@ -52,12 +51,7 @@ def read_manifest(root, snapshot=None, name=None, *, baseline=False):
             )
     if not baseline and not snapshot and automatic.is_automatic(root):
         data = automatic.manifest(root, name)
-        expected = 3
         objects = Objects(root.parents[1] / "objects")
-    elif legacy.is_file() and root.parent.parent.name != "versions":
-        data = read_json(legacy)
-        expected = 2 if "skins" in data["scope"] else 1
-        objects = Objects(root, flat=True)
     else:
         folder, info = resolve_target(root, snapshot, name)
         data = read_json(folder / "collection.json")
@@ -69,14 +63,13 @@ def read_manifest(root, snapshot=None, name=None, *, baseline=False):
             or target_name(data["scope"]).casefold() != folder.name.casefold()
         ):
             raise error("manifest_version_mismatch", path=str(folder))
-        expected = 3
         objects = Objects(folder.parents[2] / "objects")
-    _validate_manifest(data, expected, name)
+    _validate_manifest(data, name)
     return data, objects
 
 
-def _validate_manifest(data, expected, name):
-    if data["format"] != expected or not data["items"]:
+def _validate_manifest(data, name):
+    if data["format"] != 3 or not data["items"]:
         raise error("manifest_invalid")
     if name and target_name(data["scope"]).casefold() != name.casefold():
         raise error("manifest_target_mismatch", name=name)

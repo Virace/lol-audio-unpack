@@ -45,7 +45,7 @@ def _owned(base, rel):
 
 
 def _files(root):
-    # 旧版可直接以库根作为输出目录，只处理程序自己的原件和版本清单。
+    # 用户可选库根或存储目录，只迁移程序管理的文件。
     for area in ("objects", "versions"):
         folder = directory(root / area)
         if not folder.exists():
@@ -189,6 +189,10 @@ def move(config, next_settings, progress):
         job = _plan(source, Path(target["library"]), next_settings, progress)
         paths.save({**config, "moving": job})
     source, dest, plan = (Path(job[k]) for k in ("source", "destination", "plan"))
+    if config.get("moving"):
+        # 断点可能来自另一台机器，或原卷已被重新挂载。
+        for path in (source, dest, plan):
+            paths.check_destination(path)
     if plan.is_symlink() or _digest(plan) != job["checksum"]:
         raise error("migration_plan_changed")
     same = source.stat().st_dev == dest.stat().st_dev

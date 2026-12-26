@@ -2,7 +2,6 @@
 
 import json
 import re
-import sqlite3
 from collections import defaultdict
 from contextlib import closing, contextmanager
 from functools import partial
@@ -18,6 +17,7 @@ from .catalog_labels import labels_for
 from .library import Objects, directory, encode, fingerprint, read_json, store, versions
 from .manifest import link_events, record_of, scope_of, target_name
 from .paths import ensure_root, layout
+from .portable import connect
 
 _INDEX = "media.sqlite3"
 _NAME = re.compile(r"auto-[0-9a-f]{24}(?:-[0-9a-f]{24})?")
@@ -33,7 +33,7 @@ def _connect(folder, *, write=False):
     if path.is_symlink():
         raise error("library_index_link", path=str(path))
     mode = "rwc" if write else "ro"
-    return sqlite3.connect(f"{path.as_uri()}?mode={mode}", uri=True, timeout=15)
+    return connect(f"{path.as_uri()}?mode={mode}", uri=True, timeout=15)
 
 
 def _header(folder):
@@ -54,18 +54,15 @@ def open_index(folder):
         yield info, db
 
 
-def summary(folder):
-    info = _header(folder)
+def has_media(folder):
+    """选择版本时只检查是否已有提交，不展开其他目标的名称和皮肤。"""
     if not (folder / _INDEX).is_file():
-        return None
+        return False
     with closing(_connect(folder)) as db:
-        targets = {
-            n: json.loads(s)
-            for n, s in db.execute("SELECT name, scope FROM targets WHERE revision>0")
-        }
-    if not targets:
-        return None
-    return {**info, "targets": targets}
+        return (
+            db.execute("SELECT 1 FROM targets WHERE revision>0 LIMIT 1").fetchone()
+            is not None
+        )
 
 
 def _target(db, name):
@@ -109,10 +106,8 @@ def _events(rows):
 
 
 def manifest(folder, name):
-    info = _header(folder)
     items = []
-    with closing(_connect(folder)) as db:
-        db.execute("BEGIN")
+    with open_index(folder) as (info, db):
         name, scope, _, prime = _target(db, name)
         for raw in db.execute(
             "SELECT item FROM media WHERE name=? ORDER BY number, source", (name,)
@@ -265,9 +260,7 @@ def stored(options, pairs, *, client=None, result=None):
                     if not origin or origin != row[1]:
                         continue
                     members = set(options.skin_ids) or {-1}
-                    if not item.get("lobby") and not members.issubset(
-                        item.get("indexed", ())
-                    ):
+                    if not item.get("lobby") and not members.issubset(item["indexed"]):
                         continue
                 hits[number, source] = Clip(item, partial(objects.read, item))
             return folder, hits
@@ -315,9 +308,9 @@ class Originals:
                 db.execute(
                     "CREATE TABLE IF NOT EXISTS links(name TEXT, number INTEGER, source TEXT, event BLOB, PRIMARY KEY(name,number,source,event)) WITHOUT ROWID"
                 )
-                if not db.execute(
-                    "SELECT 1 FROM targets WHERE name=?", (self.name,)
-                ).fetchone():
+                lookup = "SELECT origin FROM targets WHERE name=?"
+                origin = db.execute(lookup, (self.name,)).fetchone()
+                if origin is None:
                     # 导出规划已经核实名单时复用同一快照，已有记录不替换。
                     if labels is None:
                         labels = labels_for(options, result["locale"], for_library=True)
@@ -326,10 +319,9 @@ class Originals:
                         "INSERT OR IGNORE INTO targets VALUES (?,?,?,0,?)",
                         (self.name, encode(scope), identity, self.prime),
                     )
-                origin = db.execute(
-                    "SELECT origin FROM targets WHERE name=?", (self.name,)
-                ).fetchone()[0]
-            if origin == identity:
+                    # 另一请求可能抢先登记同一目标，按实际写入者的来源核对。
+                    origin = db.execute(lookup, (self.name,)).fetchone()
+            if origin[0] == identity:
                 self.db = db
                 self.stats["version"] = str(folder)
                 break
@@ -366,7 +358,7 @@ class Originals:
             if origin != row[1] or item["bytes"] != old["bytes"]:
                 raise error("original_source_changed")
             read = schedule(old["sha256"], self.objects.read, old)
-            indexed = members.issubset(old.get("indexed", ()))
+            indexed = members.issubset(old["indexed"])
             return partial(
                 self._existing, read, key, item, origin, old["sha256"], indexed, clip
             )
@@ -435,19 +427,17 @@ class Originals:
                     if old["sha256"] != item["sha256"]:
                         raise error("original_content_conflict")
                     _union(item, old)
-                    item["indexed"] = sorted(
-                        set(item["indexed"]).union(old.get("indexed", ()))
-                    )
-                    if "saved_at" in old:
-                        item["saved_at"] = old["saved_at"]
+                    item["indexed"] = sorted(set(item["indexed"]).union(old["indexed"]))
+                    item["saved_at"] = old["saved_at"]
                 else:
-                    # 位置首次登记的 Unix 毫秒。补充事件或皮肤不改时间，旧记录不猜日期。
+                    # 位置首次登记的 Unix 毫秒。补充事件或皮肤不改时间。
                     item["saved_at"] = time_ns() // 1_000_000
-                if not row or row[0] != encode(item):
+                encoded = encode(item)
+                if not row or row[0] != encoded:
                     db.execute(
                         "INSERT INTO media VALUES (?,?,?,?,?) "
                         "ON CONFLICT(name,number,source) DO UPDATE SET item=excluded.item",
-                        (*key, encode(item), origin),
+                        (*key, encoded, origin),
                     )
                 db.executemany(
                     "INSERT OR IGNORE INTO links VALUES (?,?,?,?)",

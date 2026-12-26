@@ -51,16 +51,13 @@ def scope_stamp(args, evidence=None, *, hero=None):
     """按查询范围核对实际依赖的文件。凭据只供判断来源变化，不表示音频内容相同。"""
     with ExitStack() as stack:
         inputs = _Inputs(stack)
-        if args.champion or args.map is not None:
-            result = {"champion": hero} if hero else {}
-            discover(args, inputs, result)
-            if args.champion:
-                for path in asset_paths(args.client.resolve(), args.locale):
-                    inputs.track(path)
-            if evidence is not None:
-                evidence.update(client=inputs, result=result)
-        else:
-            inputs.track(args.client)
+        result = {"champion": hero} if hero else {}
+        discover(args, inputs, result)
+        if args.champion:
+            for path in asset_paths(args.client.resolve(), args.locale):
+                inputs.track(path)
+        if evidence is not None:
+            evidence.update(client=inputs, result=result)
         return input_stamp(inputs, args)
 
 

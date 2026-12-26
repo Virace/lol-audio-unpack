@@ -291,8 +291,8 @@ def display_location(location: dict) -> dict:
         details = error_fields(recovery_error(issue))
         details["reason"] = details.pop("error")
         return dict(location, recovery_issue={**issue, **details})
-    if location.get("lobby") and location.get("title"):
-        return dict(location, title=label(location["title"], current_language()))
+    if location.get("lobby"):
+        return dict(location, title=label(location["lobby"], current_language()))
     return location
 
 

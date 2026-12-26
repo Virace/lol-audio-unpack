@@ -395,7 +395,7 @@ def deliver(
             if remember:
                 row["_picked"] = pack_selection(pairs)
             if remember or keys:
-                # 可重跑的组即使没有同号来源，也要记下空列表，区别于未保存该信息的旧记录。
+                # 空列表锁定本次无需后缀的选择，避免后续入库同号来源改变重跑路径。
                 row["_multiple_ids"] = sorted(
                     {n for n, _ in pairs if needs_source_suffix(args, locations, n)}
                 )
