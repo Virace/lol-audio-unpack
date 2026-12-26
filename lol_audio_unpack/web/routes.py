@@ -44,7 +44,10 @@ def dispatch(server, route, data):
     if not setup.moving:
         with _access(server, route, data):
             if not setup.moving:
-                return _request(server, route, data)
+                result = _request(server, route, data)
+                if route in {"open", "open-manifest", "library"}:
+                    server.previews.prepare_decoder()
+                return result
     if route == "init":
         return {"moving": True}
     raise error("migration_running")
