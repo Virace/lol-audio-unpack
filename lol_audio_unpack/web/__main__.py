@@ -314,6 +314,7 @@ def run(
         from . import audio, profile
         from .jobs import Jobs
         from .manifest_sessions import ManifestStore
+        from .manifest_versions import ManifestVersions
         from .setup import PLAYBACK_SLOTS, Setup
 
     diagnostics.configure(language)
@@ -347,6 +348,7 @@ def run(
         server.jobs = Jobs(allow_processes=True)
         server.playback = BoundedSemaphore(PLAYBACK_SLOTS)
         server.manifests = ManifestStore()
+        server.manifest_versions = ManifestVersions()
         server.previews = audio.Previews(server)
         url = f"http://{server.address}/"
         print(

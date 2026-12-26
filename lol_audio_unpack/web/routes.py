@@ -102,6 +102,10 @@ def _access(server, route, data):
 
 def _request(server, route, data):
     match route:
+        case "manifest-versions":
+            if data:
+                raise error("invalid_workbench_request")
+            return server.manifest_versions.list_versions()
         case "inspect-manifest":
             return server.manifests.inspect(data)
         case "open-manifest":

@@ -82,6 +82,8 @@ $hello | ConvertTo-Json -Depth 6
 
 `capabilities.riotCdn.manifests` 保留 API 1.1 的单 GAME 列表，`pairs` 按顺序提供 GAME 和 LCU 组合。以目标工作台的 `contract/v1/riot-cdn.md` 为准。页面同源调用 `POST /api/inspect-manifest`，再用返回的 `source_ref` 和选定的 `locale` 调用 `POST /api/open-manifest`。两份 ID 用 JSON，两侧中有文件时用表单。后续查询同时带上打开结果的 `source_stamp`。重启服务后需重新检测。[输入约束与缓存](../PROJECT_DESIGN.md#riot-cdn-清单)
 
+当前本机握手中 `manifests` 和 `pairs` 都为空数组。配套源码构建按 `riotCdn.versions: true` 启用在线选版。进入新增清单表单时以握手请求头和空 JSON 对象调用 `POST /api/manifest-versions`。响应的 `pairs` 在每组 `game` 和 `lcu` 之外标明 `channel`（`live` 或 `pbe`），`version` 只含主次号。版本表保存在配置目录的 `manifest-versions.json`，1 小时内复用，之后按需用 ETag 检查更新。刷新失败沿用已缓存的正式服候选。没有候选时返回 `{"pairs":[]}`，页面直接提供手填和文件输入。公开 Web 1.2.0 不调用此接口。
+
 ### 检索词与错误说明
 
 工作台按启动时的资源修订号从本机 LAU 读取以下 UTF-8 JSON 数据。

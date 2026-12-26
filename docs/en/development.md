@@ -78,6 +78,8 @@ The [workbench repository](https://github.com/Virace/lol-audio-unpack-workbench)
 
 `capabilities.riotCdn.manifests` retains the API 1.1 list of GAME manifests. The optional `pairs` list supplies ordered GAME and LCU pairs. See `contract/v1/riot-cdn.md` in the target workbench. Send a same-origin `POST /api/inspect-manifest` using JSON for two IDs or multipart form data when either input is a file. Send the returned `source_ref` and selected `locale` to `POST /api/open-manifest`. Include the returned `source_stamp` alongside both fields in later queries. Check again after a service restart. [Input limits and caching](../../PROJECT_DESIGN.md#riot-cdn-清单) (Chinese)
 
+The local handshake returns empty `manifests` and `pairs` arrays. Matching source builds enable online versions when `riotCdn.versions` is `true`. When the user opens the form to add a manifest, send an empty JSON object to `POST /api/manifest-versions` with the handshake headers. Each item in `pairs` includes `game`, `lcu` and `channel` (`live` or `pbe`). Both versions contain only the major and minor numbers. LAU caches the list in `manifest-versions.json` in the configuration directory for one hour, then checks the ETag on the next request. If the update fails, LAU uses the last saved live candidates. With no candidates, it returns `{"pairs":[]}` and the form shows the ID and file inputs directly. The published Web 1.2.0 does not call this endpoint.
+
 LAU serves the current resource revision through `POST /api/resources` and supports HTTP Range requests for `GET /preview/{key}`. Exports read the full original independently of playback. After a disconnect, check job status and history before submitting again.
 
 ### Search terms and error messages

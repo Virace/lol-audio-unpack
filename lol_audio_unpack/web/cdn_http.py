@@ -25,8 +25,8 @@ _active = local()
 class _Transfer:
     """调用线程负责监听取消。只有持有连接的工作线程能绑定和归还套接字。"""
 
-    def __init__(self):
-        self.end = monotonic() + _DEADLINE
+    def __init__(self, timeout=_DEADLINE):
+        self.end = monotonic() + timeout
         self.stop = Event()
         self.lock = Lock()
         self.sock = None
@@ -131,10 +131,6 @@ def _request(transfer, pool, url, headers, consume):
         try:
             with response:
                 transfer.remaining()
-                if response.status in {301, 302, 303, 307, 308}:
-                    return response.headers.get("Location", "")
-                if response.status in _TRANSIENT:
-                    return _retry_after(response.headers.get("Retry-After"))
                 return consume(response, transfer.remaining)
         finally:
             response.release_conn()
@@ -165,15 +161,31 @@ def _backoff(transfer, delay, check):
         check()
 
 
+def fetch_once(url, headers, check, consume, *, timeout):
+    """固定地址的单次 GET。由调用方处理响应状态，不跟随跳转或自动重试。"""
+    check()
+    result = _run(_Transfer(timeout), check, HTTP, url, headers, consume)
+    check()
+    return result
+
+
 def fetch(pool, url, headers, check, consume, redirect):
     """由原调用线程核对读者和时限。取消时停止退避、打断套接字并丢弃迟到结果。"""
+
+    def read(response, remaining):
+        if response.status in {301, 302, 303, 307, 308}:
+            return response.headers.get("Location", "")
+        if response.status in _TRANSIENT:
+            return _retry_after(response.headers.get("Retry-After"))
+        return consume(response, remaining)
+
     transfer = _Transfer()
     seen = {url}
     for attempt in range(3):
         check()
         transfer.remaining()
         try:
-            result = _run(transfer, check, pool, url, headers, consume)
+            result = _run(transfer, check, pool, url, headers, read)
         except (OSError, http.HTTPError, ShortRead, IncompleteRead) as exc:
             if not _transient(exc) or attempt == 2:
                 raise

@@ -51,7 +51,13 @@
 
 ### Riot CDN 清单
 
-本机 API 1.3 沿用双清单协议，保留 `capabilities.riotCdn.manifests`，在 `pairs` 提供有序 GAME、LCU 组合，资源格式仍为 1。候选来自 [EUW1 Windows 快照](https://github.com/Morilli/riot-manifests/tree/6f3882ccb145a6ac5fafee2dd53d241276ff95e4/LoL/EUW1/windows)。两个 ID 分别保留 16 位十六进制，包括前导零。同版本可以有多组。握手和展示列表不联网。
+本机 API 1.3 握手声明 `capabilities.riotCdn.versions`，`manifests` 和 `pairs` 为空数组。启动不读版本表、不联网。旧页面可以手填清单或选文件。
+
+支持按需选版的页面进入新增 CDN 清单表单时向本机服务请求[版本列表](lol_audio_unpack/web/manifest_versions.py)。服务只读固定的 [v1 选版表](https://lauw.oogoo.top/audio-data/v1/versions.json)，不跟随跳转，单次最多 8 秒，正文上限 256 KiB。校验正式服补丁数值升序、两侧 16 位十六进制 ID 和可选的单条 PBE，保留前导零。PBE 在前，正式服从新到旧。列表只给主次号，选中不下载清单。
+
+服务首次选版时校验配置目录中的 `manifest-versions.json`，内存保留最近一份有效表及其候选。文件一并保存原表、ETag 和成功检查的时间。1 小时内复用，到期后下次选版用 `If-None-Match` 检查，304 只更新检查时间。无标签时重新获取。校验通过后在同目录原子替换，写入失败仍可用内存数据。使用本地来源时不后台轮询。
+
+更新失败时可继续用缓存的正式服候选，不展示过期 PBE。有效空表替换旧表。没有可用候选时返回空数组，页面直接显示手填和选文件，不提示列表错误。已写入的 ID、所选文件和使用中的来源不会随读表结果改变。
 
 [请求正文](lol_audio_unpack/web/upload.py)仅允许同源 `inspect-manifest` 接收文件。单 GAME 继续使用 `manifest_id` 或 `file`。双 ID 的 JSON 使用 `game.manifest_id` 和 `lcu.manifest_id`。含文件的表单按角色各选一个字段，GAME 用 `game_file` 或 `game_manifest_id`，LCU 用 `lcu_file` 或 `lcu_manifest_id`。每份文件限 64 MiB，表单另限 16 KiB 开销，JSON 限 16 MiB。[输入校验](lol_audio_unpack/web/manifest_input.py)拒绝缺件、重复、混用与相同身份。整组共用可选的 `bundle_url`，按 ID 下载清单仍走官方路径。
 
