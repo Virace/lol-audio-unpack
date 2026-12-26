@@ -1,6 +1,11 @@
-// 由 lau-dev 在指定的工作台目录中通过标准输入运行，使用该项目安装的 Vite。
-import { build } from 'vite';
+// 使用显式指定的工作台目录和该项目安装的 Vite。
+import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
+process.chdir(process.env.LAU_WORKBENCH);
+const require = createRequire(resolve('package.json'));
+const { build } = await import(pathToFileURL(require.resolve('vite')));
 const result = await build({
   configLoader: 'native',
   logLevel: 'warn',

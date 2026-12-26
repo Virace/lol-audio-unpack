@@ -44,15 +44,24 @@ def _build(project):
     version_order(version)
     contract = project / "contract" / "v1" / "compatibility.json"
     check_compatibility(parse_manifest(read_bytes(contract, MAX_MANIFEST)))
-    node = shutil.which("node")
+    use_aube = (
+        metadata.get("devEngines", {}).get("packageManager", {}).get("name") == "aube"
+    )
+    runner = shutil.which("aube" if use_aube else "node")
     require(
-        node and (project / "node_modules/vite").is_dir(),
-        "需要 Node.js 和工作台的 pnpm install --frozen-lockfile",
+        runner and (project / "node_modules/vite").is_dir(),
+        "需要 Node.js 和工作台指定的包管理器，请先按工作台说明安装锁定依赖",
+    )
+    # 新版工作台在 Vite 配置中通过 aube 读取依赖许可。联调不自动安装依赖。
+    command = (
+        [runner, "run", "--no-install", "workbench"]
+        if use_aube
+        else [runner, "build.mjs"]
     )
     built = subprocess.run(
-        [node, "--input-type=module"],
-        cwd=project,
-        input=(COMMANDS / "build.mjs").read_bytes(),
+        command,
+        cwd=COMMANDS,
+        env={**os.environ, "LAU_WORKBENCH": str(project)},
         stdout=subprocess.PIPE,
         check=True,
     )
@@ -87,7 +96,14 @@ def _stamp(project=None):
     if project:
         trees = [project / name for name in ("src", "public", "contract")]
         files = [
-            project / name for name in ("package.json", "index.html", "vite.config.js")
+            project / name
+            for name in (
+                "package.json",
+                "index.html",
+                "vite.config.js",
+                "aube-lock.yaml",
+                "tools/dependencies.mjs",
+            )
         ]
     else:
         trees, files = [WEB.parent], []

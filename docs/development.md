@@ -40,7 +40,7 @@ uv run --locked lau-dev --headless --port 0
 uv run --locked lau-dev --workbench "D:\Projects\lol-audio-unpack-workbench" --port 0
 ~~~
 
-使用 `--workbench` 前，在可信的工作台源码目录用 Node.js 24 运行一次 `pnpm install --frozen-lockfile`。该选项会执行这个项目的 Vite 配置，直接在内存中构建和校验页面，无需预装静态包。前端改动会触发重建，失败时保留上一份可用页面。它不会改写工作台的 `dist/`、`release/` 或 LAU 已安装的页面。
+使用 `--workbench` 前，在可信的 Web 1.2.0 源码目录用 Node.js 24 和工作台指定的 aube 2.13.0 运行一次 `aube install --frozen-lockfile`。该选项会执行这个项目的 Vite 配置，直接在内存中构建和校验页面，无需预装静态包。前端改动会触发重建，失败时保留上一份可用页面。它不会改写工作台的 `dist/`、`release/` 或 LAU 已安装的页面。
 
 修改 LAU 里的 Python 或 JSON 资源会重启服务。有任务、迁移或原件保存正在进行时会等它们结束。浏览器整页刷新，临时选择和播放进度可能丢失。开发配置默认在 `config/dev/`，初始存储位置为 `output/dev/`。若已设置 `LAU_CONFIG_DIR`，沿用该目录及其存储设置。
 
@@ -55,7 +55,7 @@ uv run --locked lau-dev --workbench "D:\Projects\lol-audio-unpack-workbench" --p
 先等任务和目录迁移结束，停止 `lau-web`。在 LAU 主仓根目录运行以下命令，把示例路径和版本改成实际值。
 
 ~~~powershell
-$web = 'D:\Builds\release\lol-audio-unpack-workbench-1.0.0-manifest.json'
+$web = 'D:\Builds\release\lol-audio-unpack-workbench-1.2.0-manifest.json'
 uv run --locked python -B tools/workbench.py install $web
 uv run --locked python -B tools/workbench.py verify
 uv run --locked lau-web
@@ -63,7 +63,7 @@ uv run --locked lau-web
 
 [安装工具](../tools/workbench.py)先在独立目录校验版本、文件清单、大小和摘要，再切换到 `lol_audio_unpack/web/dist`。重启服务并刷新页面，在顶栏核对 Server 和 Web 版本。许可、清单和上一版备份保存在 `.cache/workbench/`，不会通过页面服务公开。
 
-要恢复上一份已验证的页面，停止服务，执行 `uv run --locked python -B tools/workbench.py rollback` 后重启。第一次接管没有清单的旧页面时，按安装工具输出的路径保留备份。若接口也变了，请恢复整套配对的程序和页面。无需清空配置、收藏、历史或媒体库。
+要恢复上一份已验证的页面，停止服务，执行 `uv run --locked python -B tools/workbench.py rollback` 后重启。
 
 ### 仅运行本机接口
 
@@ -78,7 +78,7 @@ $hello | ConvertTo-Json -Depth 6
 
 服务只监听 `127.0.0.1`，仍校验 Host 与 Origin，无法直接从外部网站调用。接口版本和资源格式见 [protocol.py](../lol_audio_unpack/web/protocol.py)，各操作的输入输出见下方契约包。
 
-工作台源码和接口契约由[独立工作台仓库](https://github.com/Virace/lol-audio-unpack-workbench)维护。本机服务提供 API 1.2，兼容[工作台 v1.0.0 的 API 1.0](https://github.com/Virace/lol-audio-unpack-workbench/tree/v1.0.0/contract/v1)，资源格式为 1。升级时核对目标版本的 `contract/v1/compatibility.json` 和 `describe` 返回的能力。`gameNames` 支持分别选择游戏名称的显示语言和导出语言，`skinArt` 支持在选肤时查看原画。
+工作台源码和接口契约由[独立工作台仓库](https://github.com/Virace/lol-audio-unpack-workbench)维护。本机服务提供 API 1.3、资源格式 1，满足[工作台 v1.2.0 的最低要求](https://github.com/Virace/lol-audio-unpack-workbench/tree/v1.2.0/contract/v1)。联调时核对 `describe` 返回的能力。`gameNames` 支持分别选择游戏名称的显示语言和导出语言，`skinArt` 支持在选肤时查看原画。
 
 `capabilities.riotCdn.manifests` 保留 API 1.1 的单 GAME 列表，`pairs` 按顺序提供 GAME 和 LCU 组合。以目标工作台的 `contract/v1/riot-cdn.md` 为准。页面同源调用 `POST /api/inspect-manifest`，再用返回的 `source_ref` 和选定的 `locale` 调用 `POST /api/open-manifest`。两份 ID 用 JSON，两侧中有文件时用表单。后续查询同时带上打开结果的 `source_stamp`。重启服务后需重新检测。[输入约束与缓存](../PROJECT_DESIGN.md#riot-cdn-清单)
 
@@ -144,13 +144,13 @@ uv run --locked python -B tools/workbench.py pin --manifest $web --output $lock
 uv run --locked python -B tools/workbench.py verify $lock
 ~~~
 
-用 `--latest` 代替 `--manifest $web` 可选最新兼容正式版，指定版本则用 `--version 1.0.0`。正式 Server 只选正式 Web。预览 Server 若要选预览 Web，本地加 `--allow-prerelease`，手动工作流选 `allow_prerelease`，标签构建则读取仓库变量 `LAU_ALLOW_PRERELEASE_WEB=true`。
+用 `--latest` 代替 `--manifest $web` 可选满足 API 和资源格式要求的最新正式版，指定版本则用 `--version 1.2.0`。正式 Server 只选正式 Web。预览 Server 若要选预览 Web，本地加 `--allow-prerelease`，手动工作流选 `allow_prerelease`，标签构建则读取仓库变量 `LAU_ALLOW_PRERELEASE_WEB=true`。
 
 保留固定记录及其同目录附件。重跑或补平台时，在相同的 Server 提交上将 `$lock` 传给 `--workbench`。要用原记录补取同一份公开附件，可运行 `uv run --locked python -B tools/workbench.py pin --locked $lock --output $lock`，预览前端仍需加 `--allow-prerelease`。本地制包时需自行保留静态包。升级时另选新的记录路径。
 
 ### 仅更新完整版
 
-工作台发布不会触发 LAU 发版，也不会改动已下载的页面。只替换前端时，在原 Server 版本的源码上提供同一平台的旧完整版和新工作台清单。脚本核对旧包内的 `BUILD.json` 和文件内容，复用原程序及依赖。缺少构建记录的早期便携包不能用于这一步。把示例路径换为实际文件。
+工作台发布不会触发 LAU 发版，也不会改动已下载的页面。只替换前端时，在原 Server 版本的源码上提供同一平台的旧完整版和新工作台清单。脚本核对旧包内的 `BUILD.json` 和文件内容，复用原程序及依赖。把示例路径换为实际文件。
 
 ~~~powershell
 $previous = 'D:\Builds\previous\lol-audio-unpack-4.0.0-pre.2-win-amd64-full.zip'
