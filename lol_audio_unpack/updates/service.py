@@ -1,9 +1,10 @@
 """按安装保存本体更新偏好、已验签的历史下限和检查状态。网络操作不占用写事务。"""
 
+import atexit
 import json
 import sqlite3
 import sys
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 from http.client import HTTPException
 from threading import Thread
 from time import time
@@ -37,7 +38,7 @@ def _clear(state):
 
 
 @contextmanager
-def _transaction(install, *, timeout=1):
+def _transaction(install, *, timeout=1, owner=None):
     """只锁定本机状态变更，租约过期或换线后丢弃旧检查，进程意外退出不会永久占用。"""
     try:
         folder = paths.config_dir()
@@ -52,6 +53,12 @@ def _transaction(install, *, timeout=1):
             )
             row = db.execute("SELECT data FROM updates WHERE id=1").fetchone()
             state = json.loads(row[0]) if row else _fresh(install)
+            # 迟到的结果和退出清理都不能切换安装身份或撤销其他进程的检查。
+            if owner is not None and (
+                state["pending"] != owner or state["identity"] != install.identity
+            ):
+                yield None
+                return
             if state["identity"] != install.identity:
                 _clear(state)
                 state.update(identity=install.identity, revision=uuid4().hex)
@@ -136,6 +143,21 @@ class Updates:
     def __init__(self, install):
         self.install = install
         self.checker = Checker(install)
+        self._pending_token = None
+
+    def interrupt(self):
+        """正常退出时释放本进程未完成的检查。锁忙或异常退出仍由租约兜底。"""
+        token = self._pending_token
+        if token is None:
+            return
+        with (
+            suppress(OSError, ValueError),
+            _transaction(self.install, timeout=0, owner=token) as state,
+        ):
+            if state is not None:
+                state.update(
+                    pending=None, code="lau_update_failed", revision=uuid4().hex
+                )
 
     def _snapshot(self, state):
         checking = bool(state["pending"])
@@ -213,6 +235,7 @@ class Updates:
             token = uuid4().hex
             state.update(pending=token, started=int(time()), revision=token, code=None)
             status = self._snapshot(state)[0]
+            self._pending_token = token
         Thread(target=self._run, args=(state, token, language), daemon=True).start()
         return status
 
@@ -232,14 +255,15 @@ class Updates:
             # 网络、格式和验证器故障均不得改变业务操作或泄露服务器原文。
             code = failure(exc)
         try:
-            with _transaction(self.install) as state:
-                if state["pending"] != token:
+            with _transaction(self.install, owner=token) as state:
+                if state is None or state["pending"] != token:
                     return
                 state.update(pending=None, code=code, revision=uuid4().hex)
                 if not code:
                     for key in ("baselines", "checked", "success", "expires"):
                         state[key] = work[key]
                 status = self._snapshot(state)[0]
+                self._pending_token = None
             if language and status["auto_check"]:
                 self._notify(status, language)
         except OSError, ValueError:
@@ -275,6 +299,7 @@ def launch(language, *, cli=False):
     install = installed()
     if install:
         updates = Updates(install)
+        atexit.register(updates.interrupt)
         if updates.checker.keys:
             # 短命令也能读到已有结果。遇到写锁立即跳过，只有网络请求另起后台线程。
             if cli:
