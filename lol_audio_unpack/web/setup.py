@@ -21,8 +21,23 @@ def _storage_issue(exc):
     return issue
 
 
-def _output(config):
-    """只核对目录和库标记，首次引导完成前不创建目录。"""
+def _prepare_default(config):
+    """接续已确认的默认位置。旧配置只记住了客户端，新解压目录可能还没有 output。"""
+    if config.get("moving") or config.get("root"):
+        return None
+    if not config.get("client") and "root" not in config:
+        return None
+    try:
+        if not paths.default_root().exists():
+            paths.ensure_root(paths.validate("", writable=True))
+    except (OSError, ValueError) as exc:
+        # 允许用户从工作台改选位置，不能因默认位置不可用而退出服务。
+        return _storage_issue(exc)
+    return None
+
+
+def _output(config, default_issue=None):
+    """只核对目录和库标记。仅显式保存的路径才是固定的上次位置。"""
     root = config.get("root", "")
     try:
         layout = paths.validate(root)
@@ -33,8 +48,11 @@ def _output(config):
         except OSError, ValueError:
             layout = {"root": "", "output": "", "library": ""}
         return layout, _storage_issue(exc)
-    if (config.get("client") or root) and not Path(layout["root"]).is_dir():
-        return layout, error_fields(error("previous_storage_missing"))
+    if not Path(layout["root"]).is_dir():
+        if root:
+            return layout, error_fields(error("previous_storage_missing"))
+        if default_issue:
+            return layout, localized(default_issue)
     return layout, None
 
 
@@ -70,6 +88,7 @@ class Setup:
         # 全库检索和统计单独串行，避免连续搜索占满播放通道。
         self.library_read = Lock()
         config = paths.settings(adopt=True)
+        self._default_issue = _prepare_default(config)
         self.state = {"status": "paused"} if config.get("moving") else {}
 
     @property
@@ -111,7 +130,7 @@ class Setup:
         preferred = next(
             (c for c in clients if Path(c["path"]) == Path(current or "")), None
         )
-        layout, issue = _output(config)
+        layout, issue = _output(config, self._default_issue)
         try:
             stored = bool(
                 layout["library"] and migration.has_content(layout["library"])
@@ -222,7 +241,7 @@ class Setup:
         config = paths.settings()
         if config.get("moving"):
             raise error("migration_unfinished")
-        layout, issue = _output(config)
+        layout, issue = _output(config, self._default_issue)
         onboarding = not config.get("client")
         if action is None:
             action = "client" if config.get("client") else "onboard"
