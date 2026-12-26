@@ -79,9 +79,9 @@ $all = @($client, '--locale', 'en_US', '--all-champions', '--all-maps')
 .\lau.exe @all --collect .\FullLibrary --summary --progress
 ~~~
 
-`--all-champions --all-maps` covers all standard champions (all skins and chromas) present in both local metadata and WAD files, plus `Common` (`map:0`) and numbered local maps. For pick and ban lines and champion select sounds, add `--lobby` when archiving and comparing.
+In the current source build, `--all-champions` includes every entry listed by `--champions`, including Classic champions verified against this patch’s client data. Each mode keeps its own skins, stages and chromas. `--all-maps` adds Common (`map:0`) and numbered local maps. For pick and ban lines and champion select sounds, add `--lobby` when archiving and comparing.
 
-Run a separate command for Classic mode champions. This example saves all skins for `Jade_Wukong`.
+To save just one mode, specify the internal name or ID. This example saves all skins for Classic Wukong. Use `MonkeyKing:*` for standard Wukong.
 
 ~~~powershell
 .\lau.exe $client --locale en_US --target 'Jade_Wukong:*' --collect .\ClassicLibrary --summary

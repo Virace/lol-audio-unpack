@@ -30,7 +30,7 @@ def _map_numbers(root):
 def targets(options, catalog):
     selections = {}
     if options.all_champions:
-        selections.update({h["alias"]: None for h in catalog.heroes})
+        selections.update({h["alias"]: None for h in catalog.search("")})
     if options.all_maps:
         selections.update({f"map-{n}": [] for n in _map_numbers(options.client)})
     for text in options.target or ():

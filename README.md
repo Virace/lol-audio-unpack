@@ -119,7 +119,7 @@ $client = 'D:\Games\League of Legends'
 .\lau.exe $client 亚索 --locale zh_CN --event Play_vo_Yasuo_YasuoR_cast3D --export .\Yasuo-R --format wav
 .\lau.exe $client --locale zh_CN --target 'Annie:*' --target 'Teemo:*' --target map:11 --export .\Clips --format wav --group-type
 
-# ④ 保存常规英雄的全部皮肤和本地地图，游戏更新后按同一范围比较
+# ④ 保存全部英雄、皮肤和本地地图，游戏更新后按同一范围比较
 .\lau.exe $client --locale zh_CN --all-champions --all-maps --collect .\FullLibrary --summary --progress
 .\lau.exe $client --locale zh_CN --all-champions --all-maps --compare .\FullLibrary --changes-only
 
@@ -128,11 +128,11 @@ $client = 'D:\Games\League of Legends'
 .\lau.exe .\FullLibrary Yasuo --offline --skin 0 --export .\Offline-Yasuo --format wav
 ~~~
 
-第 ④ 步还包括 Common 公共资源。想保留大厅选用、禁用语音和选人音效，给入库和比较两条命令都加上 `--lobby`。经典模式英雄需[另选目标保存](docs/audio-and-output.md#保存当前版本的音频)。
+第 ④ 步在当前源码中包括普通英雄、能从本版资料核实的经典模式英雄和 Common 公共资源。只想保存其中一种模式时，[按内部名指定目标](docs/audio-and-output.md#保存当前版本的音频)。想保留大厅选用、禁用语音和选人音效，给入库和比较两条命令都加上 `--lobby`。
 
 英雄事件会同时查找英雄主包和当前配音包。比如厄加特初遇阿狸的语音事件还引用了音效，按类型导出时这些音效仍在 `SFX` 目录。
 
-整库命令返回 `3` 表示部分完成。用国服 16.24 与修复前保存的同版清单对比，256,431 个音频位置的内容全部一致，仍有 6,012 条事件因新旧任一侧的信息不全而无法核实。可在 `totals` 中分别查看 `content_counts` 和 `event_counts`。只看当前客户端的缺口请用 `--audit`。
+整库命令返回 `3` 表示部分完成。即使音频内容全部一致，仍可能有事件关系无法核实。比较时可在 `totals` 中分别查看 `content_counts` 和 `event_counts`。只看当前客户端的缺口请用 `--audit`。
 
 V4 的第一个参数是客户端或媒体库目录，第二个是英雄。`--champions` 用于查英雄名单。更多示例见 [V3 与 V4 命令对照](docs/v3-v4.md#命令对照)。
 

@@ -105,8 +105,8 @@ def _add_sources(parser, text):
         "--all-champions",
         action="store_true",
         help=text(
-            "本地名单和资源包共有的全部英雄及皮肤",
-            "All champions and skins present in both the local roster and game files",
+            "处理 --champions 列出的全部英雄及其皮肤，包括已核实的经典模式英雄",
+            "All champions listed by --champions and their skins, including verified Classic champions",
         ),
     )
     add_audio_locale(parser, text)

@@ -67,7 +67,7 @@ print(probe["pcm"])
 | 限定范围 | `category="Yasuo_Base_VO"`、`ownership=True`、`all_skins=True`、`lobby=True` 按需要使用 |
 | 指定单条 | `select_ids=[媒体编号]`，同 ID 多来源时加 `source=位置记录["source"]` |
 | 播放或保存单条 | `pcm=True` 探测，`play=True` 播放，`wem=Path(...)` 或 `wav=Path(...)` 保存；`sample_format="pcm16"` 为默认值 |
-| 批量选择 | `target=["Yasuo:0", "Kayle:*", "map:11"]`，或使用 `all_champions=True`、`all_maps=True` |
+| 批量选择 | `all_champions=True` 选取 `champions=""` 列出的全部英雄和皮肤，普通与已核实的经典模式分开处理。可加 `all_maps=True` 选全部地图。只选指定目标用 `target=["Yasuo:0", "Jade_Wukong:*", "map:11"]` |
 | 批量导出文件 | `export=Path("clips"), format="both", group_type=True`。Python 需显式传导出目录 `Path`（CLI 省略目录时的默认路径由命令行入口补全） |
 | 审计、入库或核对 | `audit=True`、`collect=Path("Library")` 或 `compare=旧版目录`。入库和核对支持 `jobs` 及 `snapshot` |
 | 控制明细 | `summary=True` 用于媒体目录或批量任务，`changes_only=True` 用于核对，两者互斥 |

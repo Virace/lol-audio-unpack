@@ -98,7 +98,7 @@ uv run --locked lau $client --locale zh_CN --all-champions --all-maps --media --
 | 参数 | 作用和限制 |
 | --- | --- |
 | `--target 英雄:序号`、`--target '英雄:*'`、`--target map:编号` | 可重复。同一英雄的选择会合并。不能再加单对象、单条选择或全量选项 |
-| `--all-champions`、`--all-maps` | 选本地名单和资源包共有的常规英雄及全部皮肤、Common 和本地编号地图。可以合用，经典英雄需单独指定 |
+| `--all-champions`、`--all-maps` | 前者选 `--champions` 列出的所有英雄及全部皮肤，普通与已核实的经典模式各算一个目标。后者只选 Common 和本地编号地图。两者可以合用 |
 | `--audit` | 检查事件、播放关系和音频目录，不能限定单个事件或 ID。不逐条解码 |
 | `--collect 库根` | 保存固定范围的原件和关系，返回 `version_dir` 和每个已完成目标的 `collection` |
 | `--compare 旧版目录` | 用相同选择对比新旧版本的音频和事件。`--changes-only` 只列变化及未核实项，不能与 `--summary` 合用 |

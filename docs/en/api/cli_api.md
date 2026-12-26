@@ -98,7 +98,7 @@ Playing or exporting from a live game client incrementally archives the selected
 | Flag | Behavior & Constraints |
 | --- | --- |
 | `--target <Champion:skin>`, `--target '<Champion>:*'`, `--target map:<id>` | Repeatable; multiple selections for the same champion are merged. Mutually exclusive with single-object arguments, single-track actions, and `--all-*` |
-| `--all-champions`, `--all-maps` | Select all standard champions (all skins/chromas) present in both local metadata and WADs, plus `Common` and numbered local maps. Combinable; Classic mode champions must be specified separately |
+| `--all-champions`, `--all-maps` | The first selects every champion listed by `--champions` and all their skins. Standard and verified Classic entries are separate targets. The second selects only Common and numbered local maps. You can combine both flags |
 | `--audit` | Verify declarations, event play graphs, and media directories without decoding audio or writing files. Cannot restrict to a single `--event` or `--select` |
 | `--collect <library_root>` | Archive raw originals and event manifests for the chosen scope; returns `version_dir` and per-target `collection` paths |
 | `--compare <previous_dir>` | Diff raw audio and events against a prior library/version directory using identical scope. `--changes-only` omits unchanged entries (mutually exclusive with `--summary`) |

@@ -78,9 +78,9 @@ uv run --locked lau @all --audit --summary
 uv run --locked lau @all --collect .\FullLibrary --summary --progress
 ~~~
 
-这两条命令覆盖本地名单和资源包里都有的常规英雄、全部皮肤和炫彩，以及 Common 和本地编号地图。需要大厅选用、禁用语音和选人音效时，加上 `--lobby`，以后比较也带上它。
+当前源码的 `--all-champions` 会保存 `--champions` 列出的全部英雄，包括本版资料能核实的经典模式英雄。每个模式按自己的名单保存全部皮肤、阶段和炫彩。`--all-maps` 另选 Common 和本地编号地图。需要大厅选用、禁用语音和选人音效时，加上 `--lobby`，以后比较也带上它。
 
-经典模式英雄要单独运行一次。下面以 `Jade_Wukong` 的全部皮肤为例。
+只想保存一种模式时，用内部名或编号指定目标。例如，下面只保存经典模式孙悟空的全部皮肤。普通模式用 `MonkeyKing:*`。
 
 ~~~powershell
 uv run --locked lau $client --locale zh_CN --target 'Jade_Wukong:*' --collect .\ClassicLibrary --summary
