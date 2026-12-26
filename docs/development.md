@@ -163,6 +163,18 @@ uv run --locked --script tools/sign_update.py verify lau-update.json --channel s
 
 [验签模块](../lol_audio_unpack/updates/manifest.py)对 payload 按键排序，使用 UTF-8 紧凑 JSON，保留非 ASCII 字符。Ed25519 签名输入为 ASCII `lol-audio-unpack/update/v1`、一个零字节及该 JSON。signature 用标准 Base64，key_id 是原始公钥的 SHA-256 小写十六进制。整份清单最多 256 KiB。将 notes 当作纯文本。只按固定仓库、版本标签和文件名构造地址，代理只改变传输路径。镜像用同一份签名清单，先回读并核对六件，再提供该版入口。
 
+### 向 CNB 补传已公开的便携包
+
+在 `v4-pre` 手动运行 [CNB mirror](../.github/workflows/cnb-mirror.yml)，填已发布的 GitHub 标签，先保持 `apply` 关闭。脚本需要 Git、能读取源仓的 GitHub CLI 和专用于 [CNB 目标仓](https://cnb.cool/Virace-OpenSource/lol-audio-unpack) 的 `LAU_CNB_MIRROR_TOKEN`。在 Actions 用同名 Secret。本地由凭据管理器注入当前进程。按 [CNB 令牌说明](https://docs.cnb.cool/zh/guide/access-token.html) 限定仓库与有效期，写入需要 `repo-code` 和 `repo-release` 的读写权限。即使只预览，查询发行详情也需要认证。脚本不读取个人 `CNB_TOKEN`。
+
+```sh
+uv run --no-project --python 3.15 python -B tools/cnb_mirror.py v4.0.0-pre.1
+```
+
+预览在 `.temp/cnb-mirror/` 下独立抓取标签，列出缺件并匿名回读已有包。核对标签、提交与差异后，开启 `apply` 或在同一命令末尾加 `--apply` 写入。普通发行只传标签、说明和六个原包。构建记录留在 GitHub，首个预发布版缺记录，只允许按原提交镜像。仅换工作台时先核对原版六件，再指定 `web_version` 或 `--web-version 版本号`，不带 v。只追加三个对应的 full，保留原包和已发布的说明。
+
+CNB 草稿附件也可能公开。工具跳过 GitHub 草稿和试包，逐件核对来源、大小和 SHA-256，匿名下载通过后才发布草稿。只有 GitHub 当前最新稳定版可设为最新。超时后先重查，再用相同输入补缺。同名异物、标签或草稿冲突时停止，人工核对。此流程独立于 GitHub 发版，不签名、不发布更新索引，也不自动启用客户端线路。
+
 ### 固定多平台构建输入
 
 LAU 发版时选一次工作台版本。`win-amd64`、`linux-x86_64`、`macos-arm64` 共用同一份固定记录和静态包，常规发版共六个便携包。各平台使用同一份 `uv.lock`。
