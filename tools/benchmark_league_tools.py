@@ -287,7 +287,7 @@ def main():
         "--rounds", type=int, default=3, help="每个包的计时轮数，另预热一次"
     )
     parser.add_argument(
-        "--full", action="store_true", help="同时审计全部常规英雄和地图"
+        "--full", action="store_true", help="同时审计全部可用英雄（含经典模式）和地图"
     )
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--verify", action="store_true", help=argparse.SUPPRESS)

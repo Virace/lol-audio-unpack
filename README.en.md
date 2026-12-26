@@ -110,7 +110,7 @@ $client = 'C:\Riot Games\League of Legends'
 .\lau.exe $client Yasuo --locale en_US --event Play_vo_Yasuo_YasuoR_cast3D --export .\Yasuo-R --format wav
 .\lau.exe $client --locale en_US --target 'Annie:*' --target 'Teemo:*' --target map:11 --export .\Clips --format wav --group-type
 
-# 4. Archive the standard roster (all skins) and local maps, then compare the same selection after a patch
+# 4. Archive all champions, skins and local maps, then compare the same selection after a patch
 .\lau.exe $client --locale en_US --all-champions --all-maps --collect .\FullLibrary --summary --progress
 .\lau.exe $client --locale en_US --all-champions --all-maps --compare .\FullLibrary --changes-only
 
@@ -119,11 +119,11 @@ $client = 'C:\Riot Games\League of Legends'
 .\lau.exe .\FullLibrary Yasuo --offline --skin 0 --export .\Offline-Yasuo --format wav
 ~~~
 
-Step 4 includes Common resources. For pick and ban lines and champion select sounds, add `--lobby` to both commands. [Archive Classic mode champions separately](docs/en/audio-and-output.md#saving-the-current-patch).
+In the current source build, step 4 includes standard champions, Classic champions verified against this patch’s client data, and Common resources. To archive just one mode, [select targets by internal name](docs/en/audio-and-output.md#saving-the-current-patch). For pick and ban lines and champion select sounds, add `--lobby` to both commands.
 
 Champion events can reference both the main archive and the selected language pack. For example, Urgot's first encounter with Ahri includes sound effects. Exporting by type keeps those clips in `SFX`.
 
-Exit code `3` means partial completion. Comparing CN 16.24 with an older snapshot of the same patch matched all 256,431 audio positions. Incomplete information on either side left 6,012 events unverified. See `content_counts` and `event_counts` under `totals`. Use `--audit` to check the current client alone.
+Exit code `3` means partial completion. In a same-patch comparison on CN 16.24 (`zh_CN`) with the current source build, audio matched at all 303,742 positions across 267 targets. The comparison still left 6,224 events unverified. See `content_counts` and `event_counts` under `totals`. Roster differences appear separately in `target_changes`. Use `--audit` to check the current client alone.
 
 In V4, pass the client or library folder first and the champion second. `--champions` searches the roster. See the [V3 and V4 command comparison (Chinese)](docs/v3-v4.md#命令对照).
 

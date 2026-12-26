@@ -60,7 +60,7 @@ Python 脚本 ─────────────┴─ Request → prepare 
 
 以国服 16.24、`zh_CN`、亚索 0 号皮肤为例。
 
-1. [英雄名单](../lol_audio_unpack/lookup/catalog.py)从本地 `rcp-be-lol-game-data` 读取英雄摘要，核对基础资源包，把“亚索”和编号 `157` 对应到 `Yasuo`。查皮肤和技能时再读英雄详情。若已知常规英雄内部名和准确事件，单皮肤查询可以跳过名单。
+1. [英雄名单](../lol_audio_unpack/lookup/catalog.py)从本地 `rcp-be-lol-game-data` 读取英雄摘要，核对基础资源包，把“亚索”和编号 `157` 对应到 `Yasuo`。查皮肤和技能时读取英雄详情。列出经典模式英雄时也会读详情，核对它与普通英雄共用的资源包。全选沿用这份名单，按各自的内部名处理。若已知常规英雄内部名和准确事件，单皮肤查询可以跳过名单。
 2. `discover` 定位 `Yasuo.wad.client` 和 `Yasuo.zh_CN.wad.client`。格式库在 WAD 目录中按路径哈希二分查找 `data/characters/yasuo/skins/skin0.bin`，无需先生成全客户端的持久索引。地图的查找范围还包含 Common。
 3. [读取 BIN](../lol_audio_unpack/lookup/ownership.py) 得到分类、事件原名和哈希、对应声音库路径。`--events` 在此处按原名筛选。[技能查找](../lol_audio_unpack/lookup/search.py)用[通用词表](../lol_audio_unpack/lookup/skill_terms.json)把“大招”和 `ultimate` 对应到 R，也会匹配当前资料中的“狂风绝息斩”，再检查原名中的动作、主体和技能段。
 

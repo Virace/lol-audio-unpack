@@ -202,7 +202,8 @@ def _cover(root, alias, number, stamps):
         hero = catalog.find(alias)
         skin_id = hero["id"] * 1000 + number
         # 炫彩通常没有独立原画，不能据皮肤编号拼路径或借用其他款式。
-        skins = [s for s in catalog.details(hero)["skins"] if s["id"] == skin_id]
+        _, rows = catalog.skin_details(hero)
+        skins = [s for s in rows if s["id"] == skin_id]
         if len(skins) != 1:
             raise error("skin_artwork_ambiguous", FileNotFoundError)
         for field in ("uncenteredSplashPath", "splashPath"):

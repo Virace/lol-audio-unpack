@@ -69,7 +69,7 @@ Media IDs may vary by patch or audio pack. Use the candidates returned for your 
 | Narrow scope | `category="Yasuo_Base_VO"`, `ownership=True`, `all_skins=True`, `lobby=True` |
 | Select single track | `select_ids=[media_id]`, plus `source=loc["source"]` when multiple container locations exist |
 | Play or save one track | `pcm=True` (probe), `play=True`, `wem=Path(...)`, or `wav=Path(...)`; `sample_format="pcm16"` by default |
-| Batch target selection | `target=["Yasuo:0", "Kayle:*", "map:11"]`, or `all_champions=True` / `all_maps=True` |
+| Batch target selection | `all_champions=True` selects every champion returned by `champions=""` with all skins. Standard and verified Classic entries are separate targets. Add `all_maps=True` for all maps. For a specific selection, use `target=["Yasuo:0", "Jade_Wukong:*", "map:11"]` |
 | Batch export files | `export=Path("clips"), format="both", group_type=True` (always pass an explicit `Path` in Python; CLI's bare `--export` default is filled in by `__main__.py`) |
 | Audit, archive, or diff | `audit=True`, `collect=Path("Library")`, or `compare=Path(...)` (`collect` and `compare` also accept `jobs` and `snapshot`) |
 | Control verbosity | `summary=True` for media listings and batch tasks; `changes_only=True` for `compare` (mutually exclusive) |
@@ -94,6 +94,7 @@ Validation errors raised by the application carry `exc.error_code` and `exc.erro
 | Missing files, lookup errors, or decode failures | Returns `"failed"` or `"partial"` in `result["status"]`; inspect `error` alongside any already-delivered items |
 | Ambiguous selection requiring disambiguation | Inspect `result.get("choice")` (`"champions"`, `"locale"`, `"category"`, `"source"`, or `"skin"`), which the CLI turns into actionable flag hints |
 | Partial completion in multi-target batch runs | Iterate over `result["targets"]` and inspect per-target `target`, `status`, `error`, and `batch` without discarding succeeded targets |
+| Roster changes when comparing all champions or maps | Check `previous_only` and `current_only` in `target_changes`. Current-only targets have status `skipped` and no `batch`. Content counts cover shared targets only |
 | Interrupted execution | Check `"cancelled"` status and completed items; already-published files remain intact on disk |
 
 ## Auditing With Progress Callbacks

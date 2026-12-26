@@ -9,7 +9,7 @@ from hashlib import sha256
 from pathlib import Path
 from time import perf_counter
 
-from evidence import dump
+from evidence import dump, require_same_targets
 from run import HERE, ROOT, Build
 from whole import verify_export
 
@@ -84,6 +84,8 @@ def measure(folder, client, locale, operation, build, targets, stages):
     if status.returncode not in (0, 3):
         raise RuntimeError(f"CLI 退出码 {status.returncode}，见 {output} 和 {progress}")
     result = json.loads(output.read_bytes())
+    if operation == "compare":
+        require_same_targets(result, output)
     totals = result["totals"]
     batch = totals["batch"]
     print(operation, meta["seconds"], totals, flush=True)

@@ -26,7 +26,7 @@ This language also controls automatic names in `lau`. A bare `--export` generate
 | `<champion>` | Internal alias, numeric champion ID, or single-token localized name without spaces or punctuation (e.g., `Yasuo`, `157`, `亚索`; for names containing spaces or punctuation such as `Miss Fortune` or `Kog'Maw`, look up the internal alias via `--champions` first). Classic mode champions use their dedicated ID or internal alias (e.g., `Jade_Wukong`) |
 | `--map N` | Map ID (`0` represents `Common`). Mutually exclusive with champion and skin arguments |
 | `--locale <code>` | Audio locale (e.g., `en_US`, `ko_KR`, `zh_CN`). Auto-selected when only one audio language pack is installed; required when multiple locales exist. Text metadata may fall back to `default` without changing the selected audio locale |
-| `--skin N`, `--all-skins` | Skin number from `--skins` output (defaults to `0`). Media queries (`--media`) accept repeated `--skin` flags or `--all-skins` (includes chromas) |
+| `--skin N`, `--all-skins` | Use a skin number from `--skins` (default `0`). Repeat `--skin` for media queries or select all skins, including every stage and chroma listed by the client |
 | `--ownership` | Inspect container sharing across all skins of a champion. `declared_by` lists full skin IDs referencing each container, while `owner` indicates deduplicated ownership without expanding your output scope |
 | `--category <name>` | Restrict to a raw BIN category name returned in `categories` (e.g., `Yasuo_Base_VO`) |
 | `--lobby` | Include champion select pick/ban voice lines and SFX in champion media queries. Combine with `--category Lobby` to query lobby audio exclusively |
@@ -36,7 +36,7 @@ This language also controls automatic names in `lau`. A bare `--export` generate
 | Flag | Returned Data |
 | --- | --- |
 | `--champions [keyword]` | Search the local champion roster (omit `keyword` to list all available champions). Cannot be combined with a positional `<champion>` |
-| `--skins` | List skins, chromas, and parent skin relationships for the specified champion |
+| `--skins` | List numbers, names and parents for skins, stages and chromas. A first stage that shares its number with the parent skin appears once |
 | `--search <ability>` | Search by slot (`Q`, `W`, `E`, `R`, `P`), alias (`ult`, `ultimate`, `大招`, `passive`, `被动`), or local ability name. Quote multiword names such as `"Last Breath"`. Returns `search` and `events` |
 | `--events [substring]` | Case-insensitive substring filter over raw event names (omit `substring` to list every declared event) |
 | `--event <exact_name>` | Exact raw event lookup; traverses Wwise play actions to return playable `candidates`. Disambiguate duplicate event names across banks with `--category` |
@@ -48,6 +48,7 @@ This language also controls automatic names in `lau`. A bare `--export` generate
 $client = 'C:\Riot Games\League of Legends'
 .\lau.exe $client Yasuo --locale en_US --events YasuoR
 .\lau.exe $client Kayle --locale en_US --skin 67 --ownership --media
+.\lau.exe $client Seraphine --locale en_US --skin 2 --skin 3 --media
 .\lau.exe $client Yasuo --locale en_US --lobby --category Lobby
 ~~~
 
@@ -97,7 +98,7 @@ Playing or exporting from a live game client incrementally archives the selected
 | Flag | Behavior & Constraints |
 | --- | --- |
 | `--target <Champion:skin>`, `--target '<Champion>:*'`, `--target map:<id>` | Repeatable; multiple selections for the same champion are merged. Mutually exclusive with single-object arguments, single-track actions, and `--all-*` |
-| `--all-champions`, `--all-maps` | Select all standard champions (all skins/chromas) present in both local metadata and WADs, plus `Common` and numbered local maps. Combinable; Classic mode champions must be specified separately |
+| `--all-champions`, `--all-maps` | The first selects every champion listed by `--champions` and all their skins. Standard and verified Classic entries are separate targets. The second selects only Common and numbered local maps. You can combine both flags |
 | `--audit` | Verify declarations, event play graphs, and media directories without decoding audio or writing files. Cannot restrict to a single `--event` or `--select` |
 | `--collect <library_root>` | Archive raw originals and event manifests for the chosen scope; returns `version_dir` and per-target `collection` paths |
 | `--compare <previous_dir>` | Diff raw audio and events against a prior library/version directory using identical scope. `--changes-only` omits unchanged entries (mutually exclusive with `--summary`) |
@@ -133,6 +134,7 @@ Once `lau` enters application execution, `stdout` always contains one JSON objec
 
 For single-target runs, inspect `request`, `versions`, and `locale` alongside the query/export payload. For multi-target runs, check `totals.statuses` and `totals.unstarted` first, then iterate over `targets[]`.
 
+- When comparing all champions or all maps, `target_changes` reports roster differences. Targets found only in the current client are marked `skipped`. Audio and event counts cover shared targets only. Explicit `--target` checks just the requested entries.
 - `positions` counts container audio references, whereas `multiple_sources` counts media IDs appearing in more than one container (`positions` can therefore exceed unique media IDs).
 - `batch.completed`, `written`, `reused`, and `unavailable` track delivery progress (`--export` counts output files; `--collect` counts audio references; `written_bytes` counts newly written audio bytes only).
 - `unresolved` flags incomplete resolution; `--audit` and `--collect` additionally report `relations`, `relation_issues`, and `missing_media`; per-file export failures appear in `export_errors`.

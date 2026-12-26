@@ -29,6 +29,10 @@ def _independent(client, skins, declarations, index=None):
             owner = int(match[1])
             if owner not in numbers:
                 continue
+            # 主款也声明的阶段音频归到主款。文件名中的编号可能是后续阶段。
+            parent = skins[owner].parent
+            if parent is not None and parent % 1000 in numbers:
+                owner = parent % 1000
         elif len(numbers) == 1:
             owner = next(iter(numbers))
         else:

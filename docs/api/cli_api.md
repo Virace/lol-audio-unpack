@@ -26,7 +26,7 @@ Windows 按用户显示语言顺序选择，macOS 按系统偏好语言顺序选
 | `英雄` | 英雄内部名、数字编号，或不含空格与标点的本地名称（如 `Yasuo`、`157`、`亚索`；带空格或符号的英文名如 `Miss Fortune` 请先用 `--champions` 查内部名）。经典模式英雄用独立编号或内部名，如 `Jade_Wukong` |
 | `--map N` | 地图编号，`0` 为 Common。与英雄和皮肤互斥 |
 | `--locale zh_CN` | 音频语言。只有一个语言包时自动选择，多个时显式指定。资料包可回退到 `default`，不会因此换音频语言 |
-| `--skin N`、`--all-skins` | 传 `--skins` 结果里的 `skin` 序号，默认 0。媒体查询可重复指定或选全部皮肤与炫彩 |
+| `--skin N`、`--all-skins` | 传 `--skins` 结果里的 `skin` 序号，默认 0。媒体查询可重复指定。全选包括资料列出的各个阶段和炫彩 |
 | `--ownership` | 查看英雄所有皮肤共用哪些音频包。容器的 `declared_by` 列出完整皮肤 ID，`owner` 表示整理归属，不扩大输出范围 |
 | `--category 名称` | 限定原始分类，按返回的 `categories` 填写，如 `Yasuo_Base_VO` |
 | `--lobby` | 英雄媒体查询附加大厅选用、禁用语音和音效。加 `--category Lobby` 只查大厅 |
@@ -36,7 +36,7 @@ Windows 按用户显示语言顺序选择，macOS 按系统偏好语言顺序选
 | 参数 | 返回内容 |
 | --- | --- |
 | `--champions [关键词]` | 查本地名单，省略关键词列出可用英雄。此时不传英雄位置参数 |
-| `--skins` | 列出指定英雄的皮肤、炫彩和父级 |
+| `--skins` | 列出皮肤、各阶段和炫彩的序号、名称与父级。首阶段与主款同号时只列一次 |
 | `--search 技能` | 按 Q、W、E、R、P、被动、passive、大招、终极技能、ult、ultimate 或本地技能名查找事件。多词名称如 `"Last Breath"` 需加引号且依赖本地资料。返回 `search` 和 `events` |
 | `--events [子串]` | 按原名做忽略大小写的子串匹配，省略子串列出全部事件名 |
 | `--event 原名` | 精确匹配事件名，按播放关系查 `candidates`。同名事件可用 `--category` 限定 |
@@ -48,6 +48,7 @@ Windows 按用户显示语言顺序选择，macOS 按系统偏好语言顺序选
 $client = 'D:\Games\League of Legends'
 uv run --locked lau $client Yasuo --locale zh_CN --events YasuoR
 uv run --locked lau $client Kayle --locale zh_CN --skin 67 --ownership --media
+uv run --locked lau $client Seraphine --locale zh_CN --skin 2 --skin 3 --media
 uv run --locked lau $client Yasuo --locale zh_CN --lobby --category Lobby
 ~~~
 
@@ -97,7 +98,7 @@ uv run --locked lau $client --locale zh_CN --all-champions --all-maps --media --
 | 参数 | 作用和限制 |
 | --- | --- |
 | `--target 英雄:序号`、`--target '英雄:*'`、`--target map:编号` | 可重复。同一英雄的选择会合并。不能再加单对象、单条选择或全量选项 |
-| `--all-champions`、`--all-maps` | 选本地名单和资源包共有的常规英雄及全部皮肤、Common 和本地编号地图。可以合用，经典英雄需单独指定 |
+| `--all-champions`、`--all-maps` | 前者选 `--champions` 列出的所有英雄及全部皮肤，普通与已核实的经典模式各算一个目标。后者只选 Common 和本地编号地图。两者可以合用 |
 | `--audit` | 检查事件、播放关系和音频目录，不能限定单个事件或 ID。不逐条解码 |
 | `--collect 库根` | 保存固定范围的原件和关系，返回 `version_dir` 和每个已完成目标的 `collection` |
 | `--compare 旧版目录` | 用相同选择对比新旧版本的音频和事件。`--changes-only` 只列变化及未核实项，不能与 `--summary` 合用 |
@@ -133,6 +134,7 @@ uv run --locked lau $client --locale zh_CN --all-champions --all-maps --media --
 
 单个目标先看 `request`、`versions`、`locale`，再看查询或导出结果。多目标先看 `totals.statuses` 和 `totals.unstarted`，再查 `targets[]`。每个对象单独报告状态。
 
+- 全选英雄或地图做 `--compare` 时，名单不同会返回 `target_changes`。仅当前有的目标标为 `skipped`，只为两边共有的目标统计音频和事件变化。显式 `--target` 只核对指定目标。
 - `positions` 统计音频引用条目数，`multiple_sources` 统计出现在多个容器来源中的媒体 ID 数（因此 `positions` 可能大于唯一 ID 数）。
 - `batch.completed`、`written`、`reused`、`unavailable` 分别记录完成、新写、复用和不可用数量。导出按输出文件计，入库按引用条目计，`written_bytes` 只计新写入的音频字节。
 - `unresolved` 表示查询仍有未决缺口。审计和入库还会报告 `relations`、`relation_issues` 和 `missing_media`；批量导出逐项失败见 `export_errors`。

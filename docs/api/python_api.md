@@ -67,7 +67,7 @@ print(probe["pcm"])
 | 限定范围 | `category="Yasuo_Base_VO"`、`ownership=True`、`all_skins=True`、`lobby=True` 按需要使用 |
 | 指定单条 | `select_ids=[媒体编号]`，同 ID 多来源时加 `source=位置记录["source"]` |
 | 播放或保存单条 | `pcm=True` 探测，`play=True` 播放，`wem=Path(...)` 或 `wav=Path(...)` 保存；`sample_format="pcm16"` 为默认值 |
-| 批量选择 | `target=["Yasuo:0", "Kayle:*", "map:11"]`，或使用 `all_champions=True`、`all_maps=True` |
+| 批量选择 | `all_champions=True` 选取 `champions=""` 列出的全部英雄和皮肤，普通与已核实的经典模式分开处理。可加 `all_maps=True` 选全部地图。只选指定目标用 `target=["Yasuo:0", "Jade_Wukong:*", "map:11"]` |
 | 批量导出文件 | `export=Path("clips"), format="both", group_type=True`。Python 需显式传导出目录 `Path`（CLI 省略目录时的默认路径由命令行入口补全） |
 | 审计、入库或核对 | `audit=True`、`collect=Path("Library")` 或 `compare=旧版目录`。入库和核对支持 `jobs` 及 `snapshot` |
 | 控制明细 | `summary=True` 用于媒体目录或批量任务，`changes_only=True` 用于核对，两者互斥 |
@@ -92,6 +92,7 @@ run(request, on_progress=None, *, wav_buffer=None, on_pcm=None)
 | 文件缺失、查询失败或解码异常 | 正常执行路径会返回 `failed` 或 `partial`，检查 `error` 和已交付项 |
 | 需要补选 | 检查 `choice`，可能是 `champions`、`locale`、`category`、`source` 或 `skin`。CLI 会把它转成参数提示 |
 | 多目标部分完成 | 逐项查看 `targets`，按 `target`、`status`、`error` 和 `batch` 处理。可用结果不必丢弃 |
+| 全选核对时名单变化 | 查看 `target_changes` 的 `previous_only` 和 `current_only`。后者标为 `skipped`，没有对应的 `batch`，内容统计只涵盖两侧共有的目标 |
 | 执行时收到中断 | 检查 `cancelled` 和已完成项。已发布的文件会保留 |
 
 ## 审计和进度通知

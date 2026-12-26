@@ -61,7 +61,7 @@ uv run --locked python -B "$bench/whole.py" "$run/full" "$run/whole" @v3
 uv run --locked python -B "$bench/full.py" "$client\Game" "$run/full" export
 ~~~
 
-`full.py` 用 `--all-champions --all-maps --summary --progress`，固定库摘要作业数为 1。可在另一新目录加 `--target map:22` 单测压力场景，或用 `--source`、`--package` 指定 V4 源码和独立依赖。首次后可在同一目录分别补跑一次 `repeat`、`compare` 和 `export`。每次保留命令、源码摘要、CLI 原始结果和逐目标进度。
+`full.py` 用 `--all-champions --all-maps --summary --progress`，固定库摘要作业数为 1。当前全选包括已核实的经典模式英雄和多阶段皮肤。复测旧数据时可重复传入 `--target` 固定英雄和地图名单，还要核对皮肤编号和音频位置。可在另一新目录加 `--target map:22` 单测压力场景，或用 `--source`、`--package` 指定 V4 源码和独立依赖。首次后可在同一目录分别补跑一次 `repeat`、`compare` 和 `export`。每次保留命令、源码摘要、CLI 原始结果和逐目标进度。
 
 `whole.py` 从本次完整 V4 清单取精确英雄和地图名单，用 V3 `update extract` 保留默认事件处理，禁用大厅，包含全部游戏内类型。运行后逐份回读两侧的原件，按目标、ID、长度、SHA-256 及各自出现次数逐项比对。V3 的导出目录与 V4 的 `--collect` 媒体库用途不同，音频引用条目数、去重后的原件数与实际不同台词数需要分开统计。
 
@@ -73,7 +73,7 @@ uv run --locked python -B "$bench/full.py" "$client\Game" "$run/full" export
 uv run --locked python -B "$bench/compare_full.py" "$run/checked" "$run/full" "$run/full-other"
 ~~~
 
-脚本核实每份版本库清单的完整摘要、实际执行顺序、每个目标的工作量与状态、整份 CLI 输出和导出核验结果，生成 `comparison.json` 和逐目标的 `targets.csv`。比较 CLI 输出时仅剔除两级计时字段，并将每轮的库路径与导出路径转为相对路径，保留来源、目标顺序、事件和全部诊断。插桩组标有 `instrumented`，仅用于定位阶段耗时。一次整库运行的总时长只代表单轮结果，不能把其中的 179 个目标拆开视作 179 轮独立重复测试。
+脚本核实每份版本库清单的完整摘要、实际执行顺序、每个目标的工作量与状态、整份 CLI 输出和导出核验结果，生成 `comparison.json` 和逐目标的 `targets.csv`。比较 CLI 输出时仅剔除两级计时字段，并将每轮的库路径与导出路径转为相对路径，保留来源、目标顺序、事件和全部诊断。插桩组标有 `instrumented`，仅用于定位阶段耗时。一次整库运行的总时长只代表单轮结果，不能把各个目标视作多轮独立重复测试。
 
 ## 对比 league-tools 性能
 
