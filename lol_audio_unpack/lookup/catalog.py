@@ -133,7 +133,11 @@ class Catalog(NameTable):
 
     @staticmethod
     def _summary(row):
-        return {k: row[k] for k in ("id", "alias", "name", "description")}
+        # 10.11 的名单只有 name，保留原文，不用其他版本补齐名称或称号。
+        summary = {k: row[k] for k in ("id", "alias", "name")}
+        if "description" in row:
+            summary["description"] = row["description"]
+        return summary
 
     def _linked(self, row):
         # Jade_Wukong 实际使用 MonkeyKing.wad.client，不能用去前缀或 ID 偏移推断。
