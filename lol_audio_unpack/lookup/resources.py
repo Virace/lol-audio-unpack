@@ -131,6 +131,27 @@ class Client:
             )
         return matches[0]
 
+    def prefetch(self, names):
+        """只合并已选 WAD 条目的区间。缺项或歧义仍由逐条读取处理。"""
+        if not self.windows:
+            return
+        names = tuple(names)
+        if len(names) < 2:
+            return
+        for path, wad in self.files.items():
+            if not isinstance(path, GamePath):
+                continue
+            ranges = []
+            for name in names:
+                matches = wad.find_entries(name)
+                if len(matches) != 1:
+                    continue
+                entry = matches[0]
+                if entry.offset >= wad.header_size and entry.compressed_size:
+                    ranges.append((entry.offset, entry.compressed_size))
+            if len(ranges) > 1:
+                path.prefetch(ranges)
+
 
 def recovery_error(issue: dict) -> Exception:
     """格式库的 reason 来自异常正文，只用已核实的结构化信息说明恢复失败。"""

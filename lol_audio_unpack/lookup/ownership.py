@@ -5,7 +5,6 @@ from collections import defaultdict
 from league_tools import BIN
 
 from ..messages import error
-from .game_files import GamePath
 from .resources import record_issue
 
 
@@ -29,21 +28,7 @@ def read_units(client, path):
 
 def prefetch_skins(client, alias, numbers):
     """只对已确定要读的清单条目合并区间。缺项或歧义由逐条读取按原规则处理。"""
-    if len(numbers) < 2:
-        return
-    for path, wad in client.files.items():
-        if not isinstance(path, GamePath):
-            continue
-        ranges = []
-        for number in numbers:
-            matches = wad.find_entries(skin_path(alias, number))
-            if len(matches) != 1:
-                continue
-            entry = matches[0]
-            if entry.offset >= wad.header_size and entry.compressed_size:
-                ranges.append((entry.offset, entry.compressed_size))
-        if len(ranges) > 1:
-            path.prefetch(ranges)
+    client.prefetch(skin_path(alias, number) for number in numbers)
 
 
 def parse_units(source, path):
