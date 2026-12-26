@@ -10,6 +10,7 @@ from threading import Lock
 from time import time_ns
 
 from ..lookup.game_files import GamePath
+from ..lookup.ranges import prefetch_media
 from ..lookup.resources import Clip
 from ..messages import error
 from . import file_jobs, portraits
@@ -290,7 +291,8 @@ class Originals:
         with _initialize:
             base = versions(root, create=True)
         # 首次保存的图标工作放在原件提交、试听或交付之后，随本次任务一起收尾。
-        if not isinstance(options.client, GamePath):
+        self.remote = isinstance(options.client, GamePath)
+        if not self.remote:
             client.stack.callback(portraits.cache, root, options.client.resolve())
         self.objects = Objects(root / "objects", write=True)
         info, identity, names = _version(options, client, result)
@@ -333,9 +335,29 @@ class Originals:
         client.stack.callback(self.flush)
 
     def read(self, number, clip):
-        return self.prepare(number, clip, file_jobs.object_jobs())()
+        return self._prepare(number, clip, file_jobs.object_jobs(), self._publish)()
 
-    def prepare(self, number, clip, schedule):
+    def prepare_group(self, pairs, submit):
+        """先查库，再为本批未登记的 CDN 位置准备分片。已入库的原件仍按摘要复核。"""
+        schedule = file_jobs.object_jobs(submit)
+        jobs = []
+        missing = {}
+
+        def defer(*args):
+            missing[len(jobs)] = partial(self._publish, *args)
+
+        publish = defer if self.remote and len(pairs) > 1 else self._publish
+        for number, clip in pairs:
+            jobs.append(
+                file_jobs.defer_errors(self._prepare, number, clip, schedule, publish)
+            )
+        if len(missing) > 1:
+            prefetch_media(self.client, (pairs[index] for index in missing))
+        for index, action in missing.items():
+            jobs[index] = file_jobs.defer_errors(action)
+        return jobs
+
+    def _prepare(self, number, clip, schedule, publish):
         """在请求线程读 WAD 和查索引，独立发布原件。调用返回的函数才登记成功。"""
         item = record_of(number, clip)
         if "recovery_issue" in item:
@@ -362,7 +384,7 @@ class Originals:
             return partial(
                 self._existing, read, key, item, origin, old["sha256"], indexed, clip
             )
-        return self._publish(key, item, origin, clip, schedule)
+        return publish(key, item, origin, clip, schedule)
 
     def _existing(self, read, key, item, origin, digest, indexed, clip):
         try:

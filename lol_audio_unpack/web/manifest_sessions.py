@@ -12,6 +12,7 @@ from league_tools import EntryWindow
 
 from ..lookup.game_files import GameFiles
 from ..messages import error
+from .cdn_cache import CdnCache
 from .manifest_input import ManifestInput, invalid, unavailable
 
 _current = ContextVar("manifest_request", default=None)
@@ -42,29 +43,22 @@ def check_cancelled():
 
 def game_root(choice):
     """稳定身份不含访问引用或下载地址。只向格式库提供当前文件的区间窗口。"""
-    from .riot_cdn import reading
+    from .cdn_files import open_file
 
     def open_window(stack, file):
-        source = stack.enter_context(file.open())
+        source = stack.enter_context(open_file(file))
 
         def read_at(offset, length):
             window.requested_bytes += length
-            with reading(file.manifest, file, [(offset, length)], source.close):
-                return source.read_at(offset, length)
+            return source.read_at(offset, length)
 
         window = stack.enter_context(EntryWindow(file.size, read_at))
         window.requested_bytes = 0
         return window
 
     def prefetch(file, ranges):
-        # 只合并本次确定要核对的 BIN，先由清单合并相邻分片，再由 WAD 按原顺序校验和解压。
-        # 请求和实际分片各有上限，超出时沿用逐条读取，避免挤掉会话中的热数据。
-        budget = 8 * 1024 * 1024
-        if sum(length for _, length in ranges) > budget:
-            return
-        with file.open() as source, reading(file.manifest, file, ranges, source.close):
-            if sum(p.chunk.size for p in file.plan(ranges).parts) <= budget:
-                source.read_many(ranges)
+        with open_file(file) as source:
+            source.prefetch(ranges)
 
     return GameFiles(
         choice.identity,
@@ -171,7 +165,8 @@ def manifest_root(scope):
 class ManifestStore:
     """空闲候选保留十分钟，已打开来源保留一小时。没有持有者时才回收。"""
 
-    def __init__(self):
+    def __init__(self, cache=None):
+        self.cache = cache or CdnCache()
         self.lock = Lock()
         self.slots = BoundedSemaphore(2)
         self.sources = {}
@@ -248,7 +243,7 @@ class ManifestStore:
             raise unavailable()
         choice = None
         try:
-            choice = inspect_manifest(request)
+            choice = inspect_manifest(request, cache=self.cache)
             root = game_root(choice)
             with self.lock:
                 check_cancelled()

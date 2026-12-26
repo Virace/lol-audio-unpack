@@ -214,7 +214,14 @@ def _run(args, port):
 
     if port.value:
         args.port = port.value
-    web.run(parser, args, assets=assets, server_type=create, open_browser=False)
+    web.run(
+        parser,
+        args,
+        assets=assets,
+        server_type=create,
+        open_browser=False,
+        development=True,
+    )
 
 
 def main():

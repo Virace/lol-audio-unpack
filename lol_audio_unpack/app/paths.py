@@ -117,6 +117,27 @@ def default_root():
     return base / "output"
 
 
+def cache_dir(*, development=False, create=False):
+    """缓存随程序定位，切换库、指定配置目录或尚未完成首次设置都不改变位置。"""
+    root = default_root().parent / "cache"
+    folders = [root, root / "dev"] if development else [root]
+    target = folders[-1]
+    check_destination(target)
+    resolved = root.resolve()
+    # 用户可直接打开库根。只在不与受保护的目录重叠时启用可回收存储。
+    settings_path = config_dir()
+    storage = layout()
+    for other in (settings_path, Path(storage["library"]), Path(storage["output"])):
+        path = other.resolve()
+        if path.is_relative_to(resolved) or resolved.is_relative_to(path):
+            raise error("local_folder_invalid", path=str(target))
+    for folder in folders:
+        directory(folder, create=create)
+        if (folder / "library.json").is_file():
+            raise error("local_folder_invalid", path=str(folder))
+    return target
+
+
 def _configured_root():
     config = settings()
     if config.get("moving"):

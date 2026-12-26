@@ -107,23 +107,26 @@ def download_manifest(manifest_id: str) -> bytes:
 class BundleSource:
     """每份清单共享读取器和等待者，RiotManifest 负责区间合并与分片校验。"""
 
-    def __init__(self, directory=_BUNDLES, *, role="GAME"):
+    def __init__(self, directory=None, *, role="GAME", cache):
+        if directory is None:
+            directory = _BUNDLES
         if not isinstance(directory, str) or not (
             match := _DIRECTORY.fullmatch(directory)
         ):
             raise invalid()
         self.base = f"https://{match[1].lower()}/channels/public/"
         self.role = role
+        self.cache = cache
         self._readers = RangeReaders()
 
     @contextmanager
-    def waiting(self, file=None, ranges=(), close=None):
+    def waiting(self, manifest, required, close):
         from .manifest_sessions import check_cancelled, failed_ranges
 
         context = copy_context()
         with self._readers.waiting(
-            file,
-            ranges,
+            manifest,
+            required,
             lambda: context.copy().run(check_cancelled),
             failed_ranges(),
             close,

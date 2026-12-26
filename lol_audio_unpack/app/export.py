@@ -155,17 +155,16 @@ class _Writer:
         """一个位置可连续导出多个格式或事件，原件只登记一次。"""
         if group[0][1][1] is not self.previous:
             self.previous = self.data = self.digest = None
-        loads = {}
-        schedule = file_jobs.object_jobs(submit)
+        distinct = {}
         for _, (number, clip, _) in group:
-            if id(clip) in loads or clip is self.previous:
-                continue
-            loads[id(clip)] = (
-                file_jobs.defer_errors(self.originals.prepare, number, clip, schedule)
-                if self.originals
-                # 离线位置各自打开原件，没有共用的 WAD 游标。
-                else submit(clip.read)
-            )
+            if clip is not self.previous:
+                distinct.setdefault(id(clip), (number, clip))
+        if self.originals:
+            jobs = self.originals.prepare_group(list(distinct.values()), submit)
+        else:
+            # 离线位置各自打开原件，没有共用的 WAD 游标。
+            jobs = [submit(clip.read) for _, clip in distinct.values()]
+        loads = dict(zip(distinct, jobs, strict=True))
         work = []
         scheduled = set()
         for relative, (number, clip, event) in group:

@@ -1,13 +1,14 @@
 """复用本次查询已验证的未压缩条目。只缓存位置，不跨请求借用文件或解析器。"""
 
 import os
+from collections import defaultdict
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 
 from league_tools import BNK, EntryWindow
 
-from ..messages import error
+from ..messages import error, known_error_code
 from .game_files import GamePath
 from .resources import Clip, identity
 
@@ -49,6 +50,37 @@ def positions(client, locations):
             # 同容器同号的位置无法凭请求中的二元组消歧，不能复用任一位置。
             result[key] = None if key in result else (region, loc, clip.offset)
     return result
+
+
+def prefetch_media(client, pairs):
+    """只合并本批确实缺失的原件。未压缩 WPK 的媒体偏移相对于整个条目。"""
+    locations = defaultdict(list)
+    for number, clip in pairs:
+        if clip.read_prefix is not None:
+            locations[number].append(clip)
+    if not locations:
+        return
+    files = {str(path): path for path in client.files if isinstance(path, GamePath)}
+    requests = defaultdict(list)
+    for address in positions(client, locations).values():
+        if not address:
+            continue
+        region, loc, offset = address
+        length = loc["bytes"]
+        if (
+            region.file in files
+            and not region.bank
+            and 0 <= offset < offset + length <= region.length
+        ):
+            requests[files[region.file]].append((region.start + offset, length))
+    for path, ranges in requests.items():
+        if len(ranges) > 1:
+            try:
+                path.prefetch(ranges)
+            except ValueError as exc:
+                # 传输层已记住本次失败的片。逐位置交付时只让需要这些片的项失败。
+                if known_error_code(exc) != "unavailable":
+                    raise
 
 
 class Reads:

@@ -24,6 +24,7 @@ node_modules/
 /.images/
 .temp/
 .cache/
+/cache/
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/

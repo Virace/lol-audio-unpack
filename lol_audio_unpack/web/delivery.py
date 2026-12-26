@@ -121,11 +121,7 @@ def _archive(args, client, row, pairs, relations, progress):
         for group in file_jobs.blocks(
             pairs, lambda pair: pair[1].location.get("bytes", 0)
         ):
-            schedule = file_jobs.object_jobs(submit)
-            jobs = [
-                file_jobs.defer_errors(originals.prepare, number, clip, schedule)
-                for number, clip in group
-            ]
+            jobs = originals.prepare_group(group, submit)
             for (number, clip), finish in zip(group, jobs, strict=True):
                 before = originals.stats["added"]
                 try:

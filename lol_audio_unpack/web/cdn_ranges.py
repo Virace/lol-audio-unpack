@@ -14,33 +14,21 @@ class RangeReaders:
         self.waiters = {}
 
     @contextmanager
-    def waiting(self, file, ranges, check, failures, close):
-        # 同一片在后续文件中可能与邻片拼成更长的 GET。先按分片筛掉已失败
-        # 的逻辑读取，不能等合并后再拒绝，否则会连带阻塞只依赖邻片的文件。
-        chunks = None
-
-        def required():
-            nonlocal chunks
-            if chunks is None:
-                chunks = {part.chunk.id for part in file.plan(ranges).parts}
-            return chunks
-
+    def waiting(self, manifest, required, check, failures, close):
         def matches(number, bundle, start, end):
             # 同一分片可能有多个物理副本。读取器按内容共享在途请求。
             return any(
                 chunk.bundle_id == bundle and start <= chunk.offset < end
-                for chunk in file.manifest.chunk_locations(number)
+                for chunk in manifest.chunk_locations(number)
             )
 
         def needs(bundle, start, end):
-            if file is None:
-                return True
-            return any(matches(number, bundle, start, end) for number in required())
+            return any(matches(number, bundle, start, end) for number in required)
 
         token = object()
-        # 失败集只在逻辑读者所在的请求线程访问，传输线程只查看等待者。
+        # 只在请求线程筛选尚未命中的片，避免合并 GET 后才拒绝而连带阻塞邻片。
         failed = failures.setdefault(self, set())
-        if file is not None and failed and not failed.isdisjoint(required()):
+        if not failed.isdisjoint(required):
             raise ManifestError("source_error", "fetch")
         with self.lock:
             self.waiters[token] = needs, check, close
@@ -50,12 +38,12 @@ class RangeReaders:
             if exc.chunk_id is not None:
                 failed.add(exc.chunk_id)
                 # 传输失败覆盖本次合并请求。解压或内容校验失败只影响坏片。
-                if file is not None and exc.stage == "fetch":
+                if exc.stage == "fetch":
                     start = exc.context["compressed_offset"]
                     end = start + exc.context["compressed_length"]
                     failed.update(
                         number
-                        for number in required()
+                        for number in required
                         if matches(number, exc.bundle_id, start, end)
                     )
             raise
@@ -81,8 +69,7 @@ class RangeReaders:
                 try:
                     check_reader()
                 except ValueError, KeyboardInterrupt:
-                    if close:
-                        close()
+                    close()
                 else:
                     live = True
             if not live:

@@ -2,7 +2,7 @@
 
 import json
 import re
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack
 from dataclasses import dataclass
 from hashlib import sha256
 
@@ -10,7 +10,10 @@ from riotmanifest import File, Manifest, ManifestError
 from riotmanifest.game import LeagueManifestError, LeagueManifestInspector
 
 from ..messages import known_error_code
+from .cdn_cache import CdnCache
+from .cdn_files import VersionFiles, open_file
 from .manifest_input import ManifestInput, invalid, unavailable
+from .manifest_sessions import check_cancelled
 from .riot_transport import BundleSource, download_manifest
 
 _METADATA = "content-metadata.json"
@@ -85,21 +88,6 @@ class GameManifest:
             self.game.manifest.close()
 
 
-@contextmanager
-def reading(manifest: Manifest, file: File | None = None, ranges=(), close=None):
-    """只在有实际读取时登记等待者。共享区间失败统一显示为暂时无法读取。"""
-    from .manifest_sessions import check_cancelled
-
-    check_cancelled()
-    try:
-        with manifest.range_source.waiting(file, ranges, close):
-            yield
-    except ManifestError as exc:
-        check_cancelled()
-        raise unavailable(manifest.range_source.role) from exc
-    check_cancelled()
-
-
 def _packages(manifest):
     if any(name in manifest.files for name in _LCU):
         raise invalid("GAME")
@@ -127,7 +115,7 @@ def _build(manifest):
         item = manifest.files[_METADATA]
         if item.link or not 0 < item.size <= 64 * 1024:
             raise invalid("GAME")
-        with reading(manifest), item.open() as source:
+        with open_file(item) as source:
             raw = source.read()
         try:
             data = json.loads(raw)
@@ -143,8 +131,7 @@ def _build(manifest):
     if _EXE not in manifest.files or manifest.files[_EXE].link:
         raise invalid("GAME")
     # 3.0.0 的公开 inspect_manifest 会重新打开清单。只借用其从 PE 尾部按需取版本的实现。
-    with reading(manifest):
-        info = LeagueManifestInspector()._resolve_game_version(manifest)
+    info = LeagueManifestInspector()._resolve_game_version(VersionFiles(manifest))
     return {"code": info.exe_version}, info.normalized_build
 
 
@@ -172,17 +159,22 @@ def _assets(manifest):
     return assets
 
 
-def _open(stack, part, url, role):
-    bundles = BundleSource(role=role) if url is None else BundleSource(url, role=role)
+def _open(stack, part, url, role, cache):
+    bundles = BundleSource(url, role=role, cache=cache)
     name = part if isinstance(part, str) else None
+    check_cancelled()
+    # 上传文件始终按本次提供的字节打开。只有官方 ID 的下载可进入清单缓存。
+    raw = cache.manifests.get([name]).get(name) if name else part
+    download = raw is None
     try:
-        raw = download_manifest(name) if name else part
+        if download:
+            raw = download_manifest(name)
         manifest = stack.enter_context(
             Manifest(
                 raw,
                 expected_id=int(name, 16) if name else None,
                 range_source=bundles,
-                cache_bytes=64 * 1024 * 1024,
+                cache_bytes=16 << 20,
                 concurrency=8,
                 max_retries=0,
             )
@@ -193,7 +185,14 @@ def _open(stack, part, url, role):
         if known_error_code(exc) == "unavailable":
             raise unavailable(role) from exc
         raise invalid(role) from exc
-    return manifest, sha256(raw).hexdigest()
+    if role == "GAME":
+        archives, locales = _packages(manifest)
+    else:
+        archives, locales = _assets(manifest), []
+    check_cancelled()
+    if download:
+        cache.manifests.put({name: raw})
+    return manifest, sha256(raw).hexdigest(), archives, locales
 
 
 def _patch(version):
@@ -201,34 +200,38 @@ def _patch(version):
     return tuple(part.lstrip("0") or "0" for part in version.split(".", 2)[:2])
 
 
-def _inspect_lcu(stack, request, game):
-    manifest, digest = _open(stack, request.lcu, request.bundle_url, "LCU")
+def _inspect_lcu(stack, request, game, cache):
+    manifest, digest, archives, _ = _open(
+        stack, request.lcu, request.bundle_url, "LCU", cache
+    )
     if manifest.manifest_id == game.manifest.manifest_id:
         raise invalid("GAME + LCU")
-    archives = _assets(manifest)
     # 3.0.0 的公开配对入口会重开清单并限制构建先后。沿用其 PE / plist 版本解析。
-    with reading(manifest):
-        resolver = LeagueManifestInspector()._lcu_version_resolver
-        version = resolver._resolve_from_manifest(manifest).exe_version
+    resolver = LeagueManifestInspector()._lcu_version_resolver
+    version = resolver._resolve_from_manifest(VersionFiles(manifest)).exe_version
     if _patch(version) != _patch(game.version):
         raise invalid("GAME + LCU")
     return _Part(manifest, version, digest, archives)
 
 
-def inspect_manifest(request: ManifestInput) -> GameManifest:
+def inspect_manifest(request: ManifestInput, *, cache=None) -> GameManifest:
     """仅在两侧都成功后移交所有权。取消、错版或缺件时关闭本次全部读取器。"""
+    cache = cache or CdnCache()
     with ExitStack() as stack:
-        manifest, digest = _open(stack, request.game, request.bundle_url, "GAME")
         try:
-            archives, locales = _packages(manifest)
-            builds, version = _build(manifest)
+            with cache.inspecting(request.game, check_cancelled):
+                manifest, digest, archives, locales = _open(
+                    stack, request.game, request.bundle_url, "GAME", cache
+                )
+                builds, version = _build(manifest)
         except (LeagueManifestError, ManifestError) as exc:
             raise invalid("GAME") from exc
         game = _Part(manifest, version, digest, archives)
         lcu = None
         if request.lcu is not None:
             try:
-                lcu = _inspect_lcu(stack, request, game)
+                with cache.inspecting(request.lcu, check_cancelled):
+                    lcu = _inspect_lcu(stack, request, game, cache)
             except (LeagueManifestError, ManifestError) as exc:
                 raise invalid("LCU") from exc
             builds["lcu"] = lcu.version

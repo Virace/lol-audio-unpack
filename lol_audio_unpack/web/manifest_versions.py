@@ -12,7 +12,9 @@ from time import time
 from urllib3.exceptions import HTTPError
 
 from ..app import paths
+from ..app.delivery import output
 from . import cdn_http
+from .cdn_cache import CdnCache
 from .manifest_sessions import check_cancelled
 
 _URL = "https://lauw.oogoo.top/audio-data/v1/versions.json"
@@ -93,34 +95,72 @@ class _Snapshot:
     checked_at: int
 
     @classmethod
-    def load(cls):
-        file = paths.config_dir() / _CACHE_NAME
-        if file.is_symlink() or not file.is_file():
+    def load(cls, file):
+        if file.is_symlink() or not file.is_file() or file.stat().st_nlink != 1:
             return None
         with file.open("rb") as stream:
             body = stream.read(_CACHE_LIMIT + 1)
         if len(body) > _CACHE_LIMIT:
             return None
         data = json.loads(body.decode("utf-8"), object_pairs_hook=_object)
-        if not isinstance(data, dict) or type(data.get("checked_at")) is not int:
+        if (
+            not isinstance(data, dict)
+            or data.keys() != {"versions", "etag", "checked_at"}
+            or type(data["checked_at"]) is not int
+        ):
             return None
         table = data.get("versions")
         return cls(table, _pairs(table), _etag(data.get("etag")), data["checked_at"])
 
-    def save(self):
-        file = paths.config_dir() / _CACHE_NAME
-        if file.is_symlink():
-            return
-        paths.ensure_config(file.parent)
+    def encode(self):
         data = {
             "versions": self.table,
             "etag": self.etag,
             "checked_at": self.checked_at,
         }
+        return json.dumps(data, separators=(",", ":")).encode()
+
+    def save(self, cache):
+        file = cache.folder(create=True) / _CACHE_NAME
+        if file.is_symlink() or file.exists() and file.stat().st_nlink != 1:
+            return
         with NamedTemporaryFile(dir=file.parent, delete_on_close=False) as temp:
-            temp.write(json.dumps(data, separators=(",", ":")).encode())
+            temp.write(self.encode())
             temp.close()
             Path(temp.name).replace(file)
+
+
+def _load_cache(cache):
+    file = cache.folder() / _CACHE_NAME
+    if file.is_symlink() or file.exists():
+        return _Snapshot.load(file)
+    # 只迁移旧版曾写入的这一份表。允许配置与缓存位于不同卷，发布失败时保留原件。
+    old = paths.config_dir() / _CACHE_NAME
+    if old.is_symlink() or not old.is_file():
+        return None
+    before = old.stat()
+    snapshot = _Snapshot.load(old)
+    if snapshot is not None:
+        with suppress(OSError, ValueError):
+            cache.folder(create=True)
+            with output(file, lambda: None) as stream:
+                stream.write(snapshot.encode())
+            # 不以访问时间判断是否变更，读取本身就可能更新它。
+            current = old.stat()
+            if (
+                not old.is_symlink()
+                and current.st_nlink == 1
+                and (
+                    current.st_dev,
+                    current.st_ino,
+                    current.st_size,
+                    current.st_mtime_ns,
+                )
+                == (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns)
+                and _Snapshot.load(file) == snapshot
+            ):
+                old.unlink()
+    return snapshot
 
 
 def _read(response, remaining):
@@ -157,7 +197,8 @@ def _refresh(previous):
 class ManifestVersions:
     """只在 CDN 选版时检查缓存。串行刷新，避免并发请求重复下载。"""
 
-    def __init__(self):
+    def __init__(self, cache=None):
+        self._cache = cache or CdnCache()
         self._lock = Lock()
         self._snapshot = None
 
@@ -167,7 +208,7 @@ class ManifestVersions:
             check_cancelled()
             if self._snapshot is None:
                 with suppress(OSError, ValueError, RecursionError):
-                    self._snapshot = _Snapshot.load()
+                    self._snapshot = _load_cache(self._cache)
             previous = self._snapshot
             if previous and 0 <= int(time()) - previous.checked_at < _INTERVAL:
                 return {"pairs": previous.pairs}
@@ -177,7 +218,7 @@ class ManifestVersions:
                 check_cancelled()
                 pairs = previous.pairs if previous else []
                 return {"pairs": [pair for pair in pairs if pair["channel"] == "live"]}
-            # 只读配置目录仍可在本次服务中使用已验证的列表。
+            # 缓存不可写时仍可在本次服务中使用已验证的列表。
             with suppress(OSError, ValueError):
-                self._snapshot.save()
+                self._snapshot.save(self._cache)
             return {"pairs": self._snapshot.pairs}

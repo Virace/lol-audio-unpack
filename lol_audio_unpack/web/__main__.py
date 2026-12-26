@@ -277,7 +277,13 @@ def main():
 
 
 def run(
-    parser, args, *, server_type=ThreadingHTTPServer, assets=None, open_browser=True
+    parser,
+    args,
+    *,
+    server_type=ThreadingHTTPServer,
+    assets=None,
+    open_browser=True,
+    development=False,
 ):
     language = cli_language()
     text = translator(language)
@@ -312,6 +318,7 @@ def run(
         from ..app import diagnostics, paths
         from ..messages import error_fields
         from . import audio, profile
+        from .cdn_cache import CdnCache
         from .jobs import Jobs
         from .manifest_sessions import ManifestStore
         from .manifest_versions import ManifestVersions
@@ -347,8 +354,9 @@ def run(
             parser.exit(1, error_fields(exc, language)["error"] + "\n")
         server.jobs = Jobs(allow_processes=True)
         server.playback = BoundedSemaphore(PLAYBACK_SLOTS)
-        server.manifests = ManifestStore()
-        server.manifest_versions = ManifestVersions()
+        cdn_cache = CdnCache(development=development)
+        server.manifests = ManifestStore(cdn_cache)
+        server.manifest_versions = ManifestVersions(cdn_cache)
         server.previews = audio.Previews(server)
         url = f"http://{server.address}/"
         print(
