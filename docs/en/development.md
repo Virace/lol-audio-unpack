@@ -146,6 +146,18 @@ uv run --locked --script tools/sign_update.py verify lau-update.json --channel s
 
 The [verifier](../../lol_audio_unpack/updates/manifest.py) serializes payload as compact, sorted-key UTF-8 JSON without escaping non-ASCII characters. Ed25519 signs the ASCII prefix `lol-audio-unpack/update/v1`, a zero byte and these JSON bytes. The signature uses standard Base64. The key ID is the lowercase SHA-256 hex digest of the raw public key. The full document is limited to 256 KiB. Render notes as plain text. Derive URLs from the fixed repository, tag and filename. Proxies change only the transport path. A mirror must verify all six downloaded archives against the same signed manifest before advertising the release.
 
+### Mirror public portable builds to CNB
+
+Run [CNB mirror](../../.github/workflows/cnb-mirror.yml) manually on `v4-pre`. Enter a published GitHub tag and leave `apply` off for a preview. The script needs Git, GitHub CLI with read access to the source, and a dedicated `LAU_CNB_MIRROR_TOKEN` for the [target repository](https://cnb.cool/Virace-OpenSource/lol-audio-unpack). Use an Actions secret of that name or inject it into the local process from a credential manager. Follow the [CNB token guide](https://docs.cnb.cool/zh/guide/access-token.html) to limit the repository and lifetime. Writes require read/write access to `repo-code` and `repo-release`. Even previewing the release details requires authentication. The tool ignores personal `CNB_TOKEN` credentials.
+
+```sh
+uv run --no-project --python 3.15 python -B tools/cnb_mirror.py v4.0.0-pre.1
+```
+
+Preview fetches the tag into an isolated repository under `.temp/cnb-mirror/`, lists missing files and verifies existing downloads anonymously. Check the tag, commit and differences before enabling `apply` or appending `--apply` to the command. A regular run mirrors the tag, notes and six original archives. Build records stay on GitHub. The first preview lacks a record and can only be mirrored at its original commit. For a Web-only refresh, mirror the base release first. Set `web_version` or pass `--web-version VERSION` without the v prefix to append only the three new full archives. Earlier files and published notes stay intact.
+
+CNB draft attachments may already be public. The tool rejects GitHub drafts and branch builds, checks source, size and SHA-256, then verifies anonymous downloads before publishing the draft. Only GitHub’s current latest stable release can become latest. After a timeout, preview again and rerun with the same inputs. Conflicting tags, drafts or files require manual review. This workflow runs independently of GitHub publishing. Signing, publishing an update index and enabling the client route are separate steps.
+
 ### Pin one input for all platforms
 
 The [release workflow](../../.github/workflows/release-build.yml) selects the Web package once for Windows x64, Linux x86_64 and macOS arm64. All three platforms use the same `uv.lock`. A normal release has six portable archives.
