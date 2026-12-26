@@ -308,6 +308,8 @@ def classic_champions(data):
             for row in rows
         ]
         client.check()
+    # 最后一条核实后仍可能因切换来源中断连接，不能复用迟到的结果。
+    check_cancelled()
     if not missing:
         cache.classic_champions.put(key, entries)
     return {"entries": entries, "missing": missing, "metadata": True}
