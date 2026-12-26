@@ -65,7 +65,12 @@ def failure(exc):
 def _candidate(install, root, release):
     if release is None:
         return "no_match", None, None
-    if version_order(install.version) >= version_order(release["version"]):
+    current = version_order(install.version)
+    candidate = version_order(release["version"])
+    # 首次检查也有本机版本作下限，镜像尚未同步时不能断言已是最新。
+    if root == network.CNB and candidate < current:
+        raise manifest.Rollback("镜像版本低于当前安装版本")
+    if current >= candidate:
         return "up_to_date", None, None
     item = next(
         a
