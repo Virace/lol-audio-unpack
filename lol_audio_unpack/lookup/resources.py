@@ -10,6 +10,7 @@ from league_tools import BNK, WAD, WPK
 
 from ..messages import describe_error, error, error_fields, message
 from .game_files import GamePath
+from .media_span import MediaSpan, media_span, payload_start
 
 # 变体可能在角色名后带后缀，例如分别声明的 eventsOLD 和 audioOLD。
 EVENT_BANK = re.compile(r"(.+)_events([a-z0-9]*)\.bnk", re.IGNORECASE)
@@ -144,6 +145,8 @@ class Clip:
     offset: int = 0
     # 仅未压缩 WPK 允许用 limit 按目录位置读取前缀，不触发整条解压。
     read_prefix: Callable[..., bytes] | None = None
+    # 位置身份仍用容器的原始 offset。span 只用于当前已核实的清单文件。
+    span: MediaSpan | None = None
 
     def read(self):
         if issue := self.location.get("recovery_issue"):
@@ -154,7 +157,7 @@ class Clip:
         return data
 
 
-def media(stream, origin, stack, wanted=None, *, uncompressed=False):
+def media(stream, origin, stack, wanted=None, *, uncompressed=False, entry=None):
     """只保存目录记录和读取回调。一个目录中的记录串行读取。"""
     path = origin["path"]
     blocked = {}
@@ -170,6 +173,7 @@ def media(stream, origin, stack, wanted=None, *, uncompressed=False):
         if index.restored_crlf:
             origin["restored_crlf"] = index.restored_crlf
 
+    base = payload_start(stream, index, entry)
     source = f"{Path(origin['wad']).name}/{path}" if origin.get("wad") else path
     # 精确事件只展开候选记录。保留同号记录在各自目录中的原序。
     records = (
@@ -185,10 +189,12 @@ def media(stream, origin, stack, wanted=None, *, uncompressed=False):
             location["recovery_issue"] = asdict(blocked[item.offset])
         load = partial(index.read_wem, item)
         prefix = load if is_wpk and uncompressed else None
-        yield item.id, Clip(location, load, item.offset, read_prefix=prefix)
+        span = media_span(index, entry, base, item) if base is not None else None
+        yield item.id, Clip(location, load, item.offset, read_prefix=prefix, span=span)
 
 
 def find_media(client, banks, locations, allowed, result):
+    mapped = {str(p) for p in client.files if isinstance(p, GamePath) and p.tree.media}
     for path in banks:
         if not path.lower().endswith((".bnk", ".wpk")) or EVENT_BANK.fullmatch(path):
             continue
@@ -206,6 +212,7 @@ def find_media(client, banks, locations, allowed, result):
                 client.stack,
                 allowed,
                 uncompressed=entry.record.type == 0,
+                entry=entry.record if entry.origin["wad"] in mapped else None,
             ):
                 if allowed is None or path in allowed[number]:
                     locations.setdefault(number, []).append(clip)

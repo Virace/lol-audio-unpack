@@ -48,7 +48,9 @@ def positions(client, locations):
                 continue
             key = number, loc["source"]
             # 同容器同号的位置无法凭请求中的二元组消歧，不能复用任一位置。
-            result[key] = None if key in result else (region, loc, clip.offset)
+            result[key] = (
+                None if key in result else (region, loc, clip.offset, clip.span)
+            )
     return result
 
 
@@ -65,7 +67,7 @@ def prefetch_media(client, pairs):
     for address in positions(client, locations).values():
         if not address:
             continue
-        region, loc, offset = address
+        region, loc, offset, _ = address
         length = loc["bytes"]
         if (
             region.file in files
@@ -95,9 +97,9 @@ class Reads:
         self.banks = {}
 
     def clip(self, address, number):
-        region, loc, offset = address
+        region, loc, offset, span = address
         load = partial(self._load, region, number, offset, loc["bytes"])
-        return Clip(loc, load, offset)
+        return Clip(loc, load, offset, span=span)
 
     def read_region(self, region: Region) -> bytes:
         """整条读取已核实位置的原始字节，按本次请求的文件身份重新打开。"""

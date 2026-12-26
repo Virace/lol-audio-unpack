@@ -292,6 +292,7 @@ class Originals:
             base = versions(root, create=True)
         # 首次保存的图标工作放在原件提交、试听或交付之后，随本次任务一起收尾。
         self.remote = isinstance(options.client, GamePath)
+        self.media = options.client.tree.media if self.remote else None
         if not self.remote:
             client.stack.callback(portraits.cache, root, options.client.resolve())
         self.objects = Objects(root / "objects", write=True)
@@ -335,7 +336,7 @@ class Originals:
         client.stack.callback(self.flush)
 
     def read(self, number, clip):
-        return self._prepare(number, clip, file_jobs.object_jobs(), self._publish)()
+        return self.prepare_group([(number, clip)], partial)[0]()
 
     def prepare_group(self, pairs, submit):
         """先查库，再为本批未登记的 CDN 位置准备分片。已入库的原件仍按摘要复核。"""
@@ -346,15 +347,16 @@ class Originals:
         def defer(*args):
             missing[len(jobs)] = partial(self._publish, *args)
 
-        publish = defer if self.remote and len(pairs) > 1 else self._publish
+        publish = defer if self.remote else self._publish
         for number, clip in pairs:
             jobs.append(
                 file_jobs.defer_errors(self._prepare, number, clip, schedule, publish)
             )
+        plans = self.media.plan((i, pairs[i][1]) for i in missing) if self.media else {}
         if len(missing) > 1:
             prefetch_media(self.client, (pairs[index] for index in missing))
         for index, action in missing.items():
-            jobs[index] = file_jobs.defer_errors(action)
+            jobs[index] = file_jobs.defer_errors(action, plans.get(index))
         return jobs
 
     def _prepare(self, number, clip, schedule, publish):
@@ -395,7 +397,7 @@ class Originals:
         item["sha256"] = digest
         return self._register(key, item, origin, data, None, indexed)
 
-    def _publish(self, key, item, origin, clip, schedule):
+    def _publish(self, key, item, origin, clip, schedule, plan=None):
         data = clip.read()
         item["sha256"] = fingerprint(data)
         self.client.check()
@@ -403,9 +405,10 @@ class Originals:
         if path.is_symlink():
             raise error("library_original_link", path=str(path))
         written = schedule(item["sha256"], store, path, data, self.client.check)
-        return partial(self._register, key, item, origin, data, written, False)
+        proof = plan if plan and plan.original(data) else None
+        return partial(self._register, key, item, origin, data, written, False, proof)
 
-    def _register(self, key, item, origin, data, written, indexed):
+    def _register(self, key, item, origin, data, written, indexed, proof=None):
         created = written is not None and written()
         self.stats["added" if created else "reused"] += 1
         if indexed:
@@ -422,7 +425,7 @@ class Originals:
                 for pair in targets:
                     links[pair].append(body)
             self.links = links
-        self.pending.append((key, item, origin, self.links[key[1:]]))
+        self.pending.append((key, item, origin, self.links[key[1:]], proof))
         if len(self.pending) >= 128 or len(self.pairs) == 1:
             self.flush()
         return data
@@ -440,7 +443,7 @@ class Originals:
                 ).fetchone()[0]
             )
             before = db.total_changes
-            for key, item, origin, events in self.pending:
+            for key, item, origin, events, _ in self.pending:
                 row = db.execute(
                     "SELECT item FROM media WHERE name=? AND number=? AND source=?", key
                 ).fetchone()
@@ -471,4 +474,9 @@ class Originals:
                     "UPDATE targets SET scope=?, revision=revision+1 WHERE name=?",
                     (encode(scope), self.name),
                 )
-        self.pending.clear()
+        # 只有退出上面的事务后才有已提交的原件与关系。发布中断也不能重复登记。
+        committed, self.pending = self.pending, []
+        if self.media:
+            self.media.publish(
+                [(proof, item["sha256"]) for _, item, _, _, proof in committed if proof]
+            )

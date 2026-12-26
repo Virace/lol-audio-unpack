@@ -63,8 +63,14 @@ def _room(db, limit, incoming):
         db.execute("DELETE FROM entries WHERE rowid <= ?", (last,))
 
 
-class _Store:
-    """短事务同时发布正文和校验信息。异常只影响缓存，不改动已经验证的读取结果。"""
+class CacheDatabase:
+    """只打开缓存目录内本程序已知的格式。不同实例由 SQLite 串行提交。"""
+
+    application_id = _APPLICATION_ID
+    version = 0
+    schema = (
+        "CREATE TABLE entries(key TEXT NOT NULL UNIQUE, digest BLOB NOT NULL, body BLOB NOT NULL)",
+    )
 
     def __init__(self, cache, name, limit):
         self.cache = cache
@@ -91,14 +97,20 @@ class _Store:
                 new = not db.execute("PRAGMA page_count").fetchone()[0]
                 db.execute("BEGIN IMMEDIATE")
                 if new and not db.execute("PRAGMA application_id").fetchone()[0]:
-                    db.execute(f"PRAGMA application_id={_APPLICATION_ID}")
-                    db.execute(
-                        "CREATE TABLE entries(key TEXT NOT NULL UNIQUE, "
-                        "digest BLOB NOT NULL, body BLOB NOT NULL)"
-                    )
-            if db.execute("PRAGMA application_id").fetchone()[0] != _APPLICATION_ID:
+                    db.execute(f"PRAGMA application_id={self.application_id}")
+                    db.execute(f"PRAGMA user_version={self.version}")
+                    for statement in self.schema:
+                        db.execute(statement)
+            if (
+                db.execute("PRAGMA application_id").fetchone()[0] != self.application_id
+                or db.execute("PRAGMA user_version").fetchone()[0] != self.version
+            ):
                 raise ValueError
             yield db
+
+
+class _Store(CacheDatabase):
+    """短事务同时发布正文和校验信息。异常只影响缓存，不改动已经验证的读取结果。"""
 
     def get(self, keys):
         """只返回完整、长度受限且与本次查找键匹配的内容。"""
@@ -130,9 +142,12 @@ class CdnCache:
     """服务启动时不访问磁盘。只有用户打开选版或实际使用清单时才读写。"""
 
     def __init__(self, *, development=False):
+        from .cdn_index import MediaIndex
+
         self.development = development
         self.manifests = _Store(self, "manifests.sqlite3", _MANIFEST_BYTES)
         self.chunks = _Store(self, "chunks.sqlite3", _CHUNK_BYTES)
+        self.index = MediaIndex(self)
         self.recent = Recent(4096, bytes_limit=48 << 20)
         self._condition = Condition()
         self._inspecting = set()

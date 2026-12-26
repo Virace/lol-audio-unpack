@@ -41,9 +41,10 @@ def check_cancelled():
         raise unavailable() from exc
 
 
-def game_root(choice):
+def game_root(choice, *, reuse=False):
     """稳定身份不含访问引用或下载地址。只向格式库提供当前文件的区间窗口。"""
     from .cdn_files import open_file
+    from .cdn_media import MediaRanges
 
     def open_window(stack, file):
         source = stack.enter_context(open_file(file))
@@ -67,6 +68,7 @@ def game_root(choice):
         open_window,
         prefetch=prefetch,
         assets=choice.lcu.archives if choice.lcu else (),
+        media=MediaRanges(choice) if reuse else None,
     ).root
 
 
@@ -244,7 +246,8 @@ class ManifestStore:
         choice = None
         try:
             choice = inspect_manifest(request, cache=self.cache)
-            root = game_root(choice)
+            # 只有整组来自默认官方地址的 ID 可以借用本地数据或登记定位证据。
+            root = game_root(choice, reuse=key is not None)
             with self.lock:
                 check_cancelled()
                 if existing := self._existing(key):
