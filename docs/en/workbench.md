@@ -4,6 +4,8 @@
 
 ## Open the workbench
 
+This preview has no active update feed yet. Get new versions manually from Releases. Portable builds with update checking share background results with the CLI. An offline connection, expired manifest or failed signature check leaves search, playback and export available. Downloads and installation remain manual.
+
 Extract the **full** portable archive into a writable folder. It includes the pages, search terms and decoders for offline use. Run `lau-web.exe` on Windows or `./lau-web` on Linux and macOS. For a source checkout, [install a matching workbench package](development.md#install-the-workbench) and run `uv run --locked lau-web` from the repository root.
 
 Open the URL printed in the terminal, normally `http://127.0.0.1:17632/`. Use `--port 0` to pick an available port. Keep the terminal open while you work. Press `Ctrl+C` there to stop the service. The workbench runs on this computer and can access local files. Keep the port local.

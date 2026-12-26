@@ -123,6 +123,8 @@ The Mac build restores the original workbench record and checks its public asset
 
 ### Sign and verify update manifests offline
 
+Portable full builds advertise `lauUpdate` in `capabilities.features`. The five same-origin JSON POST operations are `lau-update-status`, `check-lau-update`, `lau-update-notes`, `lau-update-settings` and `lau-update-reminder`. Source and development servers omit this feature. The CLI and workbench share preferences, reminders, recent results and rollback baselines in `v4-updates.sqlite3` in the configuration directory. Automatic attempts are spaced 24 hours apart. Manual requests share an active check. Preset and custom HTTPS proxies see the requests. Check again after switching sources. Pin trusted public keys at build time. No production key is bundled yet, so automatic requests are disabled and manual checks report a verification failure. CNB requires a verified public manifest and matching files before activation.
+
 The [signing tool](../../tools/sign_update.py) uses a [separate uv script lock](../../tools/sign_update.py.lock). It does not publish files or change normal builds or client behavior. Run the [synthetic example](../../tools/examples/update-example.json) from the repository root. The sample includes only a test public key. Its files are fictional and the manifest expires on January 1, 2030 UTC.
 
 ```sh
@@ -142,7 +144,7 @@ uv run --locked --script tools/sign_update.py verify lau-update.json --channel s
 
 **Baseline and rotation.** Use `--first` only without prior state. Then replace it in both commands with `--previous PREVIOUS_MANIFEST` and increment the revision for changes. Keep separate stable and preview baselines across all mirrors. An expired baseline still guards against rollback. Equal revisions require identical payloads. Downgrades and replacement builds for the same version fail. For rotation, distribute both trusted public keys first, pass `--public-key` twice during transition and retire the old key after migrating the baseline. Recover from compromise through an independently trusted key and baseline update. Never trust the sample key for releases.
 
-The [verifier](../../tools/update_manifest.py) serializes payload as compact, sorted-key UTF-8 JSON without escaping non-ASCII characters. Ed25519 signs the ASCII prefix `lol-audio-unpack/update/v1`, a zero byte and these JSON bytes. The signature uses standard Base64. The key ID is the lowercase SHA-256 hex digest of the raw public key. The full document is limited to 256 KiB. Render notes as plain text. Derive URLs from the fixed repository, tag and filename. Proxies change only the transport path. A mirror must verify all six downloaded archives against the same signed manifest before advertising the release.
+The [verifier](../../lol_audio_unpack/updates/manifest.py) serializes payload as compact, sorted-key UTF-8 JSON without escaping non-ASCII characters. Ed25519 signs the ASCII prefix `lol-audio-unpack/update/v1`, a zero byte and these JSON bytes. The signature uses standard Base64. The key ID is the lowercase SHA-256 hex digest of the raw public key. The full document is limited to 256 KiB. Render notes as plain text. Derive URLs from the fixed repository, tag and filename. Proxies change only the transport path. A mirror must verify all six downloaded archives against the same signed manifest before advertising the release.
 
 ### Pin one input for all platforms
 

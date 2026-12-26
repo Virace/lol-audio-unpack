@@ -4,6 +4,8 @@
 
 ## 准备运行入口
 
+配置了发行公钥的便携包会在后台检查本体版本。有新版时，交互终端以黄色显示版本和下载地址，需手动下载。短命令不等联网，可能来不及提示。`--progress` 和重定向的错误流不显示更新提示。当前预览包还没有正式更新源，请从 Releases 获取新版本。
+
 - **免安装便携包（推荐）**：从 Releases 下载对应系统的 `-cli` 或 `-full` 压缩包并解压。Windows 在解压目录直接运行 `.\lau.exe`，Linux / macOS 运行 `./lau`。
 - **克隆仓库从源码运行**：按 [开发环境与构建](development.md) 安装 Python 3.15 与配套依赖后，将下文示例中的 `.\lau.exe` 替换为 `uv run --locked lau`（仅使用 CLI 无需安装 Node.js 或构建前端；第三方 Python 包 `lol-audio-unpack` 仅提供 [Python API](api/python_api.md)，不含命令行）。
 
