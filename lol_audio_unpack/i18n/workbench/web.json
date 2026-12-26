@@ -1,4 +1,13 @@
 {
+  "lau_update_changed": {"zh": "更新状态已改变，请重新查看。", "en": "Update status changed. Refresh it before trying again."},
+  "lau_update_save_failed": {"zh": "无法读取或保存更新设置，请检查配置目录。", "en": "Cannot read or save update settings. Check the configuration folder."},
+  "lau_update_notes_failed": {"zh": "无法读取更新日志，仍可下载已核实的版本。", "en": "Release notes are unavailable. You can still download the verified release."},
+  "lau_update_offline": {"zh": "网络不可达。", "en": "The network is unreachable."},
+  "lau_update_failed": {"zh": "检查更新失败，请稍后重试。", "en": "The update check failed. Try again later."},
+  "lau_update_invalid": {"zh": "无法验证更新清单，请确认此版本已配置发行公钥。", "en": "Cannot verify the update manifest. Check that this build includes a release public key."},
+  "lau_update_expired": {"zh": "更新清单已过期，请稍后重试或换一条线路。", "en": "The update manifest has expired. Retry later or switch sources."},
+  "lau_update_rollback": {"zh": "更新版本或修订与已验证记录冲突，请更换线路。", "en": "The version or revision conflicts with a verified record. Switch sources."},
+  "lau_update_missing": {"zh": "这条线路的更新文件不完整，请更换线路。", "en": "Update files are incomplete on this source. Select another source."},
   "manifest_items_missing": {"zh": "GAME 清单不含装备名单，请按原始事件或媒体浏览。", "en": "GAME manifests have no item list. Browse by raw event or media instead."},
   "invalid": {"zh": "{role} 输入无效。请核对清单类型、版本、配音和分片地址。GAME 与 LCU 的主次版本须相同。", "en": "Invalid {role} input. Check the manifest type, version, audio language and bundle URL. GAME and LCU must have the same major and minor version."},
   "expired": {"zh": "清单来源已失效，请重新检测并打开。", "en": "This manifest session has expired. Check and open the manifest again."},

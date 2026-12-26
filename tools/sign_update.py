@@ -23,7 +23,16 @@ from cryptography.hazmat.primitives.serialization import (
     load_pem_public_key,
 )
 from release_packages import PLATFORMS, check_dependencies, filename, prefix, read_build
-from update_manifest import (
+from workbench_package import (
+    MAX_MANIFEST,
+    parse_manifest,
+    read_bytes,
+    require,
+    version_order,
+)
+from workbench_releases import server_digest, validate_lock
+
+from lol_audio_unpack.updates.manifest import (
     LIMIT,
     REPOSITORY,
     encode,
@@ -33,14 +42,6 @@ from update_manifest import (
     verify,
     verify_files,
 )
-from workbench_package import (
-    MAX_MANIFEST,
-    parse_manifest,
-    read_bytes,
-    require,
-    version_order,
-)
-from workbench_releases import server_digest, validate_lock
 
 
 def published_assets(release: dict, version: str) -> dict:
