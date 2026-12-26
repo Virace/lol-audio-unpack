@@ -34,8 +34,15 @@ def without_timing(result):
     return facts
 
 
+def require_same_targets(result, path):
+    """同版基准先确认目标范围一致，再核对共有目标的音频。"""
+    if changes := result.get("target_changes"):
+        raise ValueError(f"同版核对的目标范围有变化 {path} {changes}")
+
+
 def comparison(result, path):
     """同库同版核对只允许耗时变化，保留请求、逐目标顺序、关系及诊断。"""
+    require_same_targets(result, path)
     totals = result["totals"]
     batch = totals["batch"]
     if (

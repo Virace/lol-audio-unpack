@@ -6,7 +6,7 @@ import json
 from hashlib import sha256
 from pathlib import Path
 
-from evidence import digest, dump, without_timing
+from evidence import digest, dump, require_same_targets, without_timing
 from whole import load
 
 
@@ -57,6 +57,8 @@ def manifests(folder, result, normalized):
 def measure(folder, step, expected, details):
     meta = load(folder / f"{step}.json")
     data = load(folder / f"{step}.stdout")
+    if step == "compare":
+        require_same_targets(data, folder)
     totals = data["totals"]
     batch = totals["batch"]
     if (

@@ -119,7 +119,9 @@ $diff.event_changes
 | Did the raw audio bytes change? | `content_counts` and `changes[].content` compare raw originals by media ID and container source |
 | Did event or skin links for a track change? | `relation_counts`, `relations_changed`, and `skins_changed` (multi-skin scope; `null` when relation evidence is incomplete) |
 | Did an event's actions or targets change? | `event_counts` and `event_changes` compare actions and targets by raw event name |
-| Did the champion or map roster change? | `target_changes` in full-scope comparisons lists targets present on only one side (skipped for explicit `--target`) |
+| Did the champion or map roster change? | For the selected roster, `target_changes.previous_only` lists targets found only in the archive. `current_only` lists those found only in the current client. Explicit `--target` selections skip the roster check |
+
+Full comparisons treat standard and Classic champions separately. If the archive contains only `Annie` and the current client also has `Jade_Annie`, the latter appears in `current_only` with status `skipped` in `targets`. Only Annie’s standard audio and events are compared. The roster change makes the result partial and leaves the old snapshot untouched. Both `--summary` and `--changes-only` retain roster differences.
 
 Status labels mean:
 - `same` / `changed`: verified identical or modified content;

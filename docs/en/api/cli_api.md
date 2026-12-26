@@ -134,6 +134,7 @@ Once `lau` enters application execution, `stdout` always contains one JSON objec
 
 For single-target runs, inspect `request`, `versions`, and `locale` alongside the query/export payload. For multi-target runs, check `totals.statuses` and `totals.unstarted` first, then iterate over `targets[]`.
 
+- When comparing all champions or all maps, `target_changes` reports roster differences. Targets found only in the current client are marked `skipped`. Audio and event counts cover shared targets only. Explicit `--target` checks just the requested entries.
 - `positions` counts container audio references, whereas `multiple_sources` counts media IDs appearing in more than one container (`positions` can therefore exceed unique media IDs).
 - `batch.completed`, `written`, `reused`, and `unavailable` track delivery progress (`--export` counts output files; `--collect` counts audio references; `written_bytes` counts newly written audio bytes only).
 - `unresolved` flags incomplete resolution; `--audit` and `--collect` additionally report `relations`, `relation_issues`, and `missing_media`; per-file export failures appear in `export_errors`.

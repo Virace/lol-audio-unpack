@@ -92,6 +92,7 @@ run(request, on_progress=None, *, wav_buffer=None, on_pcm=None)
 | 文件缺失、查询失败或解码异常 | 正常执行路径会返回 `failed` 或 `partial`，检查 `error` 和已交付项 |
 | 需要补选 | 检查 `choice`，可能是 `champions`、`locale`、`category`、`source` 或 `skin`。CLI 会把它转成参数提示 |
 | 多目标部分完成 | 逐项查看 `targets`，按 `target`、`status`、`error` 和 `batch` 处理。可用结果不必丢弃 |
+| 全选核对时名单变化 | 查看 `target_changes` 的 `previous_only` 和 `current_only`。后者标为 `skipped`，没有对应的 `batch`，内容统计只涵盖两侧共有的目标 |
 | 执行时收到中断 | 检查 `cancelled` 和已完成项。已发布的文件会保留 |
 
 ## 审计和进度通知

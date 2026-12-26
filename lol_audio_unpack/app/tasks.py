@@ -76,19 +76,24 @@ def request(options, name, numbers, *, reference=None):
 
 
 def compare_targets(options, groups, result, previous):
-    """完整枚举时保留旧清单独有的对象，显式子集只核对用户点名的对象。"""
+    """全选时按原始目标核对两侧名单，显式点名不推断范围外的变化。"""
     if not options.compare or options.target:
         return
-    names = {
-        name
-        for name in previous
-        if (options.all_maps if name.startswith("map-") else options.all_champions)
-        and not is_special_alias(name)
-    }
-    if names != groups.keys():
+
+    def selected(names):
+        # 单英雄归档用小写，批量保留内部名。与 resolve_target 一样忽略大小写。
+        return {
+            name.casefold(): name
+            for name in names
+            if (options.all_maps if name.startswith("map-") else options.all_champions)
+        }
+
+    old = selected(previous)
+    current = selected(groups)
+    if old.keys() != current.keys():
         result["target_changes"] = {
-            "previous_only": sorted(names - groups.keys()),
-            "current_only": sorted(groups.keys() - names),
+            "previous_only": sorted(old[k] for k in old.keys() - current.keys()),
+            "current_only": sorted(current[k] for k in current.keys() - old.keys()),
         }
         result["status"] = "partial"
 
@@ -196,6 +201,7 @@ def run_targets(
         groups, catalog, reference, version = _open_targets(
             options, result, client, check_source
         )
+        current_only = set(result.get("target_changes", {}).get("current_only", ()))
         planned = len(groups)
         rows = result["targets"] = []
         for name, numbers in ordered_targets(groups, catalog, family_order):
@@ -205,6 +211,10 @@ def run_targets(
             try:
                 progress(on_progress, row, "start", index=len(rows), total=planned)
                 client.check()
+                # 旧计划没有此目标，只报告名单变化。已列入计划却缺清单时仍须报错。
+                if name in current_only:
+                    row["status"] = "skipped"
+                    continue
                 task = request(options, name, numbers, reference=reference)
                 execute(task, row, elapsed, on_progress, catalog, version)
                 client.check()
@@ -221,7 +231,7 @@ def run_targets(
             if row["status"] not in {"ok", "skipped"}:
                 result["status"] = "partial"
         processed = {row["status"] for row in rows} - {"skipped"}
-        if not processed:
+        if not processed and not current_only:
             result["status"] = "skipped"
         elif processed == {"failed"}:
             result["status"] = "failed"

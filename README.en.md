@@ -123,7 +123,7 @@ In the current source build, step 4 includes standard champions, Classic champio
 
 Champion events can reference both the main archive and the selected language pack. For example, Urgot's first encounter with Ahri includes sound effects. Exporting by type keeps those clips in `SFX`.
 
-Exit code `3` means partial completion. Some event links can remain unverified even when all audio files match. See `content_counts` and `event_counts` under `totals`. Use `--audit` to check the current client alone.
+Exit code `3` means partial completion. In a same-patch comparison on CN 16.24 (`zh_CN`) with the current source build, audio matched at all 303,742 positions across 267 targets. The comparison still left 6,224 events unverified. See `content_counts` and `event_counts` under `totals`. Roster differences appear separately in `target_changes`. Use `--audit` to check the current client alone.
 
 In V4, pass the client or library folder first and the champion second. `--champions` searches the roster. See the [V3 and V4 command comparison (Chinese)](docs/v3-v4.md#命令对照).
 

@@ -94,6 +94,7 @@ Validation errors raised by the application carry `exc.error_code` and `exc.erro
 | Missing files, lookup errors, or decode failures | Returns `"failed"` or `"partial"` in `result["status"]`; inspect `error` alongside any already-delivered items |
 | Ambiguous selection requiring disambiguation | Inspect `result.get("choice")` (`"champions"`, `"locale"`, `"category"`, `"source"`, or `"skin"`), which the CLI turns into actionable flag hints |
 | Partial completion in multi-target batch runs | Iterate over `result["targets"]` and inspect per-target `target`, `status`, `error`, and `batch` without discarding succeeded targets |
+| Roster changes when comparing all champions or maps | Check `previous_only` and `current_only` in `target_changes`. Current-only targets have status `skipped` and no `batch`. Content counts cover shared targets only |
 | Interrupted execution | Check `"cancelled"` status and completed items; already-published files remain intact on disk |
 
 ## Auditing With Progress Callbacks

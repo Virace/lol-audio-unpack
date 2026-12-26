@@ -134,6 +134,7 @@ uv run --locked lau $client --locale zh_CN --all-champions --all-maps --media --
 
 单个目标先看 `request`、`versions`、`locale`，再看查询或导出结果。多目标先看 `totals.statuses` 和 `totals.unstarted`，再查 `targets[]`。每个对象单独报告状态。
 
+- 全选英雄或地图做 `--compare` 时，名单不同会返回 `target_changes`。仅当前有的目标标为 `skipped`，只为两边共有的目标统计音频和事件变化。显式 `--target` 只核对指定目标。
 - `positions` 统计音频引用条目数，`multiple_sources` 统计出现在多个容器来源中的媒体 ID 数（因此 `positions` 可能大于唯一 ID 数）。
 - `batch.completed`、`written`、`reused`、`unavailable` 分别记录完成、新写、复用和不可用数量。导出按输出文件计，入库按引用条目计，`written_bytes` 只计新写入的音频字节。
 - `unresolved` 表示查询仍有未决缺口。审计和入库还会报告 `relations`、`relation_issues` 和 `missing_media`；批量导出逐项失败见 `export_errors`。

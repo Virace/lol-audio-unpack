@@ -118,7 +118,9 @@ $diff.event_changes
 | 原始音频变了吗 | `content_counts`、`changes[].content` 按 ID 和来源对照原件 |
 | 同一位置关联的事件或皮肤变了吗 | `relation_counts`、`relations_changed` 和多皮肤下的 `skins_changed`。关系依据不全时可能为 `null` |
 | 某个原始事件的动作和目标变了吗 | `event_counts`、`event_changes` 按事件名比较动作和目标 |
-| 英雄或地图名单变了吗 | 全量核对的 `target_changes` 列出仅一侧出现的目标，显式 `--target` 跳过名单比较 |
+| 英雄或地图名单变了吗 | 全选范围内，`target_changes.previous_only` 列出旧库独有的目标，`current_only` 列出当前独有的目标。用 `--target` 点名时只核对指定目标 |
+
+全选时，普通和经典模式分别核对。假如旧库只有 `Annie`，当前还多了 `Jade_Annie`，后者会列在 `current_only`，并在 `targets` 中标为 `skipped`。这次只比较 `Annie` 的音频和事件。名单变化会使核对结果为部分完成，旧快照保持原样。`--summary` 和 `--changes-only` 都会保留名单差异。
 
 `same` 和 `changed` 表示核实后内容相同或发生变化；`new` 和 `previous_only` 表示只在当前客户端或旧版记录其中一侧出现（内部容器路径改名也可能产生一对新增与旧版独有记录）；`unverified` 表示缺少足够依据完成核实。即使音频文件相同，关联的事件仍可能变动或待核实；若原本的事件名在新版本中已被移除，按该事件名精确查询会报错。需要长期追踪事件增删时，建议事先用 `--media` 配合 `--collect` 保存整款皮肤或整位英雄的音频。
 
