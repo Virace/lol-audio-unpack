@@ -3,18 +3,22 @@ set -euo pipefail
 shopt -s nullglob
 [[ "$(uname -m)" == arm64 && "$(git rev-parse HEAD)" == "$WORKFLOW_SHA" ]]
 [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+[[ "$(git rev-parse HEAD)" == "$RELEASE_SHA" ]]
 root="$PWD"
 export PATH="$HOME/.cargo/bin:$PATH"
 export UV_PYTHON_PREFERENCE=only-managed
+export RUNNER_TEMP="${RUNNER_TEMP:-$(mktemp -d)}"
 if ! command -v uv >/dev/null || [[ "$(uv --version)" != "uv 0.13.17"* ]]; then
-  python3 -m venv .ci-uv
-  .ci-uv/bin/python -m pip install --disable-pip-version-check uv==0.13.17
-  export PATH="$root/.ci-uv/bin:$PATH"
+  # GitHub 和备用 M2 使用同一份已核验的独立程序，无需预装 Python。
+  uv_dir="$(mktemp -d "$RUNNER_TEMP/uv.XXXXXXXX")"
+  curl -fsSL --retry 2 -o "$uv_dir/uv.tar.gz" \
+    https://github.com/astral-sh/uv/releases/download/0.13.17/uv-aarch64-apple-darwin.tar.gz
+  echo "12d7e5283a4107716389940d8b7b9eff3e5e8152edf3cf51b26d3a7b6736b4ab  $uv_dir/uv.tar.gz" | shasum -a 256 -c -
+  tar -xzf "$uv_dir/uv.tar.gz" -C "$uv_dir" uv-aarch64-apple-darwin/uv
+  export PATH="$uv_dir/uv-aarch64-apple-darwin:$PATH"
 fi
-[[ "$(git rev-parse HEAD)" == "$RELEASE_SHA" ]]
 
 export UV_LINK_MODE=copy
-export RUNNER_TEMP="${RUNNER_TEMP:-$(mktemp -d)}"
 plan="$(uv run --no-project --python 3.15 python -B tools/release_arm.py)"
 unset GH_TOKEN
 read -r tag setup <<< "$plan"
