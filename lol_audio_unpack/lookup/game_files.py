@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from secrets import token_hex
 
+from ..messages import known_error_code
+
 
 class GameFiles:
     """两个角色分目录挂载。每个文件通过所属清单的区间窗口读取。"""
@@ -32,6 +34,8 @@ class GameFiles:
         self.check_cancelled = check_cancelled
         # 仅在清单会话核实来源与英雄名单后绑定，随这棵树失效。
         self.supplement = None
+        self.supplement_stamp = None
+        self.supplement_retry = False
         self.files = {}
         self.children = {"": set()}
         self.has_metadata = bool(assets)
@@ -113,4 +117,11 @@ class GamePath:
 
     def prefetch(self, ranges):
         """批量准备同一文件中已选区间的分片，不替代 WAD 条目读取。"""
-        self.tree.prefetch(self.tree.files[self.path], ranges)
+        try:
+            self.tree.prefetch(self.tree.files[self.path], ranges)
+        except ValueError as exc:
+            if self.tree.check_cancelled:
+                self.tree.check_cancelled()
+            # 传输层记住本次失败的范围，由实际依赖这些片的条目各自报告。
+            if known_error_code(exc) != "unavailable":
+                raise

@@ -3,7 +3,7 @@
 from collections import defaultdict
 from functools import cached_property, partial
 
-from ..messages import error
+from ..messages import error, known_error_code
 from .events import EventIndex
 from .exclusive import MediaIndex
 from .game_files import GamePath
@@ -25,6 +25,7 @@ class HeroMedia:
         self.sources = {}
         self.locations = {}
         self.covered = None
+        self.scan_failure = None
 
     def _scan(self, paths, wanted=None):
         extra = sorted(set(paths) - self.scanned)
@@ -60,12 +61,26 @@ class HeroMedia:
                     self.media.digests.update(media.digests)
                     self.covered = proof.ids
         if not self.covered.issuperset(missing):
+            self._scan_others(wanted)
+
+    def _scan_others(self, wanted):
+        # 所有跨组候选都需要同一份完整目录。只在本次查询中记住不可用的目录，
+        # 当前组已找到的位置和新请求仍按原流程处理。
+        if self.scan_failure is not None:
+            self.client.check_active()
+            raise error("unavailable", **self.scan_failure)
+        try:
             extra = self._other_skins - self.scanned
             if self.client.windows and extra:
                 self.client.prefetch(
                     (p for p in extra if audio_container(p)), headers=True
                 )
             self._scan(extra, wanted)
+        except ValueError as exc:
+            self.client.check_active()
+            if known_error_code(exc) == "unavailable":
+                self.scan_failure = exc.error_params
+            raise
 
     @cached_property
     def _other_skins(self):

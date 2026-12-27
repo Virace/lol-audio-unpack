@@ -220,7 +220,7 @@ class Clip:
         data = self.load()
         if not data or len(data) != self.location["bytes"]:
             raise error("media_size_mismatch", EOFError, source=self.location["source"])
-        return self.span.checked(data) if self.span else data
+        return self.span.checked(data, current=True) if self.span else data
 
 
 def media(stream, origin, stack, wanted=None, *, uncompressed=False, entry=None):

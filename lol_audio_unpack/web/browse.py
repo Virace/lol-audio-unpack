@@ -25,6 +25,7 @@ from .interactions import annotate
 from .manifest_sessions import check_cancelled
 from .media_reads import listen, parameters, remember_links, retain, selected_media
 from .media_scope import (
+    active_supplement,
     checked_request,
     game_request,
     preview_request,
@@ -172,15 +173,18 @@ def directory_response(scope, *, relations=False):
     combined = scope.pop("with_events", False) is True and not relations
     request = prepare(game_request(scope))
     stamp = scope_stamp(request)
+    # 同一清单的目录凭据不会随坏片修复而改变，冲突后的刷新仍要核对真实候选。
+    proof = active_supplement(request)
+    retry = proof and request.client.tree.supplement_retry
     # 手动刷新只需核对文件身份，未变化时不再查询、传输整份目录。
-    if not relations and previous == stamp:
+    if not relations and previous == stamp and not retry:
         return encode({"stamp": stamp})
     names = (
         name_stamps(request.client, scope["locale"]) if relations or combined else None
     )
     key = (stamp, relations, combined, encode(scope), names)
     cached = cache.directories.get(key)
-    if cached is not None:
+    if cached is not None and not retry:
         return cached
     result = browse(scope, relations=relations, combined=combined, stamp=stamp)
     body = encode(result)
@@ -188,6 +192,7 @@ def directory_response(scope, *, relations=False):
     # 成功目录与页面语言无关。失败说明随请求变化，不能让其他标签页复用旧文案。
     if (
         result["stamp"] == stamp
+        and not (proof and request.client.tree.supplement_retry)
         and not result["warnings"]
         and not any("issue" in row for row in result.get("tracks", ()))
         and not any("error" in row for row in result.get("events", ()))

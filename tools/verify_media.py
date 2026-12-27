@@ -305,6 +305,8 @@ def worker(args, mode, table):
         {
             "seconds": time.perf_counter() - begin,
             "mode": mode,
+            "sample_revision": table["revision"],
+            "input_sha256": args.input_sha256,
             **{
                 key: sum(row[key] for row in run.stages.values())
                 for key in (
@@ -336,7 +338,10 @@ def main():
     args = parser.parse_args()
     args.output = args.output.resolve()
     require(args.capture.is_dir(), "缺回放目录", args.capture)
-    table = json.loads(args.cases.read_bytes())
+    raw = args.cases.read_bytes()
+    table = json.loads(raw)
+    # 子进程使用同一份已解析样本，文件身份与本次任务编号分开保存。
+    args.input_sha256 = hashlib.sha256(raw).hexdigest()
     inputs = table["input"]
     require(
         inputs["voice"] == "zh_CN"

@@ -4,15 +4,21 @@ import json
 import logging
 import os
 import sys
+from contextlib import ExitStack
+from copy import copy
 from dataclasses import replace
+from functools import partial
 from hashlib import sha256
 from pathlib import Path
+from secrets import token_hex
+from weakref import ref
 
 from riotmanifest import ManifestError
 
 from ..lookup.exclusive import MediaIndex
 from ..lookup.ownership import skin_entries
-from ..lookup.resources import find_media
+from ..lookup.resources import Client, find_media
+from ..messages import error
 from .manifest_sessions import check_cancelled
 
 # 固定的是本次完整枚举和独立复核共同确认的文件。运行时不接受外部传入的校验值。
@@ -58,6 +64,48 @@ def _file(file, role):
 def _require(valid):
     if not valid:
         raise ValueError
+
+
+def _recheck(tree_ref, stamp, number, source, span):
+    """交付时发现来源内容有变，独立全查同一选择。位置缓存不能持有已关闭的清单。"""
+    from ..app import Request
+    from ..lookup.query import query, select
+
+    check_cancelled()
+    tree = tree_ref()
+    if tree is None or tree.supplement_stamp != stamp:
+        raise error("source_changed")
+    scope = tree.supplement.scope
+    # 共享正在使用的只读清单和读取预算，不影响其他请求的补查方式。
+    plain = copy(tree)
+    plain.supplement = None
+    options = Request(
+        client=plain.root,
+        champion=scope["alias"],
+        locale=scope["locale"],
+        skin_ids=[scope["skin"]],
+        media=True,
+    )
+    try:
+        with ExitStack() as stack:
+            client = Client(stack)
+            result = {}
+            locations, rows = query(options, client, result)
+            _require(not result.get("unresolved"))
+            _require(all(row.get("status") != "failed" for row, _ in rows))
+            clip = select(locations, number, source)
+            _require(clip.span == replace(span, expected=None, recheck=None))
+            data = clip.read()
+            _require(sha256(data).hexdigest() == span.expected)
+            client.check()
+            check_cancelled()
+            _require(tree.supplement_stamp == stamp)
+            return data
+    except (OSError, EOFError, ValueError, ManifestError) as exc:
+        check_cancelled()
+        if tree.supplement_stamp == stamp:
+            tree.supplement_stamp = token_hex(16)
+        raise error("source_changed") from exc
 
 
 class Supplement:
@@ -192,11 +240,19 @@ class Supplement:
                 _require(key not in checks)
                 checks[key] = expected["sha256"]
         media.prefetch(checks)
+        tree = pool.options.client.tree
         for key, digest in checks.items():
             check_cancelled()
             _require(media.digest(key).hex() == digest)
             clip = media.clips[key]
-            clip.span = replace(clip.span, expected=digest)
+            recheck = partial(
+                _recheck,
+                ref(tree),
+                tree.supplement_stamp,
+                key[2],
+                clip.location["source"],
+            )
+            clip.span = replace(clip.span, expected=digest, recheck=recheck)
         return found, report["sources"], media
 
     def applies(self, options):
@@ -221,7 +277,9 @@ class Supplement:
             verified = self._verify(pool)
         except OSError, EOFError, ValueError, KeyError, ManifestError:
             check_cancelled()
+            pool.options.client.tree.supplement_retry = True
             _log.warning("补查候选与当前来源不符，重新全查")
             return None
         check_cancelled()
+        pool.options.client.tree.supplement_retry = False
         return verified

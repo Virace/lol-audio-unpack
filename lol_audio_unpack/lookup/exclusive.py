@@ -3,7 +3,7 @@
 from collections import defaultdict
 from hashlib import sha256
 
-from ..messages import error
+from ..messages import error, known_error_code
 from .catalog import Catalog
 from .game_files import GamePath
 from .ownership import read_units, skin_path
@@ -18,6 +18,7 @@ class MediaIndex:
         self.banks = {}
         self.clips = {}
         self.digests = {}
+        self.unavailable = {}
 
     def position(self, number, clip):
         loc = clip.location
@@ -64,14 +65,26 @@ class MediaIndex:
         return self.difference(selected, ordinary)
 
     def digest(self, key):
+        if key in self.unavailable:
+            self.client.check_active()
+            raise error("unavailable", **self.unavailable[key])
         if key not in self.digests:
-            self.digests[key] = sha256(self.clips[key].read()).digest()
+            try:
+                self.digests[key] = sha256(self.clips[key].read()).digest()
+            except ValueError as exc:
+                self.client.check_active()
+                if known_error_code(exc) == "unavailable":
+                    self.unavailable[key] = exc.error_params
+                raise
         return self.digests[key]
 
     def prefetch(self, keys):
         """合并本次必须比对的原件范围。逐件摘要仍用容器读取器核实。"""
         ranges = defaultdict(list)
         for key in keys:
+            # 该批包含已知失败项，交由逐件读取保留之前可用的位置及原诊断。
+            if key in self.unavailable:
+                return
             if key not in self.digests and (span := self.clips[key].span):
                 ranges[key[0]].append((span.start, span.length))
         if ranges:

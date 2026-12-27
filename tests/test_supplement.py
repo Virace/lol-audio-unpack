@@ -1,6 +1,7 @@
 """从跨组三处同号缩减。仅替换输入资源，验证生成与复核均能拒绝残缺证据。"""
 
 import io
+import json
 import os
 import unittest
 from contextlib import ExitStack
@@ -19,10 +20,11 @@ from lol_audio_unpack.lookup.hero_media import HeroMedia
 from lol_audio_unpack.lookup.media_span import MediaSpan
 from lol_audio_unpack.lookup.resources import Client, Clip
 from lol_audio_unpack.messages import known_error_code
-from lol_audio_unpack.web import cdn_supplement
+from lol_audio_unpack.web import browse, cache, cdn_supplement
 from lol_audio_unpack.web.cdn_media import MediaRead, PlannedMedia
-from lol_audio_unpack.web.manifest_input import ManifestInput
+from lol_audio_unpack.web.manifest_input import ManifestInput, unavailable
 from lol_audio_unpack.web.manifest_sessions import ManifestStore, check_cancelled
+from lol_audio_unpack.web.media_scope import input_stamp
 from tools.supplement_proof import build, encode, sha, verify_bytes
 from tools.supplement_scan import Inventory
 
@@ -338,6 +340,160 @@ class SupplementTest(unittest.TestCase):
         self.assertFalse(self.resolve(pool))
         self.assertEqual(len(self.reads), 6)
         self.assertEqual(len(self.prepared), 3)
+
+    def test_failed_prefetch_preserves_earlier_independent_position(self):
+        def unavailable_read():
+            raise unavailable()
+
+        pool = self.pool(enabled=False)
+        paths = {"a.wpk", "b.wpk", "c.wpk"}
+        pool._scan(paths)
+        first = pool.inventory[42][0]
+        pool.inventory[41] = [Clip(first.location.copy(), lambda: self.body)]
+        pool.inventory[42][-1].load = unavailable_read
+        allowed = {41: set(), 42: set()}
+        with (
+            patch.object(
+                pool.options.client.tree, "prefetch", side_effect=unavailable()
+            ),
+            self.assertRaises(ValueError) as caught,
+        ):
+            pool.supplement(SimpleNamespace(paths=paths), [1], [41, 42], allowed)
+        self.assertEqual(known_error_code(caught.exception), "unavailable")
+        self.assertEqual(allowed, {41: {"a.wpk"}, 42: set()})
+        self.assertEqual(pool.locations[41][0].read(), self.body)
+        self.assertNotIn(42, pool.locations)
+        self.assertEqual(self.reads, ["a.wpk", "b.wpk"])
+
+    def test_current_source_mismatch_invalidates_only_this_selection(self):
+        pool = self.pool()
+        self.assertFalse(self.resolve(pool))
+        client, request = pool.client, pool.options
+        previous = input_stamp(client, request)
+        other = Request(
+            client=request.client, champion="Example", locale="zh_CN", skin_ids=[2]
+        )
+        unaffected = input_stamp(client, other)
+        (clip,) = pool.locations[42]
+        read = MediaRead(PlannedMedia(None, clip.span, (), b""), single_read=True)
+        with (
+            patch.object(PlannedMedia, "resident", return_value=self.body[:-1] + b"!"),
+            patch("lol_audio_unpack.lookup.query.query", return_value=({}, ())) as full,
+            self.assertRaises(ValueError) as caught,
+        ):
+            read.read(client)
+        self.assertEqual(known_error_code(caught.exception), "source_changed")
+        full.assert_called_once()
+        self.assertIsNone(full.call_args.args[0].client.tree.supplement)
+        self.assertNotEqual(input_stamp(client, request), previous)
+        self.assertEqual(input_stamp(client, other), unaffected)
+
+    def test_failed_full_scan_is_not_replanned_for_every_event(self):
+        pool = self.pool(enabled=False)
+        with patch(
+            "lol_audio_unpack.lookup.hero_media.read_units",
+            side_effect=unavailable("GAME"),
+        ) as read:
+            for _ in range(3):
+                with self.assertRaises(ValueError) as caught:
+                    self.resolve(pool)
+                self.assertEqual(known_error_code(caught.exception), "unavailable")
+                self.assertEqual(caught.exception.error_params["role"], "GAME")
+            self.assertEqual(read.call_count, 1)
+            self.assertEqual(len(self.prepared), 1)
+        self.assertFalse(self.resolve(self.pool(enabled=False)))
+
+    def test_unavailable_candidate_is_not_prepared_again_in_same_query(self):
+        pool = self.pool(enabled=False)
+        pool._scan(["a.wpk", "b.wpk", "c.wpk"])
+        with patch.object(
+            pool.inventory[42][1], "load", side_effect=unavailable()
+        ) as broken:
+            for _ in range(3):
+                with self.assertRaises(ValueError) as caught:
+                    self.resolve(pool)
+                self.assertEqual(known_error_code(caught.exception), "unavailable")
+                self.assertNotIn(42, pool.locations)
+            self.assertEqual(broken.call_count, 1)
+            self.assertEqual(len(self.prepared), 2)
+        self.assertFalse(self.resolve(self.pool(enabled=False)))
+
+    def test_refresh_rechecks_conflict_after_original_is_restored(self):
+        changed = self.pool(media=True)
+
+        def conflict(clip):
+            return (
+                self.body[:-1] + b"!" if clip.location["path"] == "c.wpk" else self.body
+            )
+
+        # 只替换目录外层，保留补查、冲突判断和已知凭据的真实分支。
+        def directory(*args, **kwargs):
+            pool = HeroMedia(changed.options, changed.client, {"sources": []})
+            self.resolve(pool)
+            return {
+                "stamp": "same",
+                "warnings": [],
+                "tracks": [{"id": n} for n in pool.locations],
+            }
+
+        with (
+            patch.object(browse, "game_request", return_value=changed.options),
+            patch.object(browse, "scope_stamp", return_value="same"),
+            patch.object(browse, "browse", side_effect=directory) as lookup,
+            patch.object(cache, "directories", cache.Recent(4)),
+        ):
+            with patch.object(Clip, "read", conflict):
+                self.assertEqual(
+                    json.loads(browse.directory_response({}))["tracks"], []
+                )
+            self.assertFalse(cache.directories.keys())
+            refresh = {"known_stamp": "same"}
+            self.assertEqual(
+                json.loads(browse.directory_response(refresh))["tracks"], [{"id": 42}]
+            )
+            self.assertEqual(
+                json.loads(browse.directory_response(refresh)), {"stamp": "same"}
+            )
+            self.assertEqual(lookup.call_count, 2)
+
+    def test_full_recheck_must_return_original_position_and_content(self):
+        for change in ("none", "path", "bytes", "start"):
+            with self.subTest(change=change):
+                pool = self.pool()
+                self.assertFalse(self.resolve(pool))
+                (clip,) = pool.locations[42]
+                span = clip.span
+                loc = clip.location.copy()
+                if change == "path":
+                    loc["source"] = self.sources[1]
+                original = self.body if change != "bytes" else self.body[:-1] + b"!"
+                plain = Clip(
+                    loc,
+                    lambda body=original: body,
+                    clip.offset,
+                    span=MediaSpan(
+                        span.start + (change == "start"), span.length, span.container
+                    ),
+                )
+                read = MediaRead(PlannedMedia(None, span, (), b""), single_read=True)
+                with (
+                    patch.object(
+                        PlannedMedia, "resident", return_value=self.body[:-1] + b"!"
+                    ),
+                    patch(
+                        "lol_audio_unpack.lookup.query.query",
+                        return_value=({42: [plain]}, ()),
+                    ) as full,
+                ):
+                    if change == "none":
+                        self.assertEqual(read.read(pool.client), self.body)
+                    else:
+                        with self.assertRaises(ValueError) as caught:
+                            read.read(pool.client)
+                        self.assertEqual(
+                            known_error_code(caught.exception), "source_changed"
+                        )
+                    full.assert_called_once()
 
     def test_cancelled_or_closed_does_not_start_fallback(self):
         pool = self.pool()

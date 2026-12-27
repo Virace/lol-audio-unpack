@@ -40,10 +40,22 @@ def game_request(scope):
     )
 
 
+def active_supplement(args):
+    if isinstance(args.client, GamePath):
+        proof = args.client.tree.supplement
+        if proof and proof.applies(args):
+            return proof
+    return None
+
+
 def input_stamp(client, args):
     files = {str(k): v for k, v in client.stamps.items()}
     if isinstance(args.client, GamePath):
-        return fingerprint(encode(scope_key(args, (args.client.tree.session, files))))
+        tree = args.client.tree
+        session = tree.session
+        if tree.supplement_stamp and active_supplement(args):
+            session = session, tree.supplement_stamp
+        return fingerprint(encode(scope_key(args, (session, files))))
     return fingerprint(encode(files))
 
 

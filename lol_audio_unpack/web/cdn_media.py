@@ -66,7 +66,7 @@ class MediaRead:
             with open_file(self.plan.file) as source:
                 data = source.media([self.plan], generations=self.generations)
         client.media_bytes += len(data)
-        return self.plan.span.checked(data)
+        return self.plan.span.checked(data, current=True)
 
 
 def _prefetch(reads):
@@ -81,6 +81,7 @@ def _prefetch(reads):
             with open_file(file) as source:
                 source.media(plans, prefetch=True)
         except ValueError as exc:
+            check_cancelled()
             # 已失败的分片由传输层按任务记住。允许不依赖它们的位置继续交付。
             if known_error_code(exc) != "unavailable":
                 raise

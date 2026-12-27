@@ -1,6 +1,7 @@
 """只给未压缩、未改写、可唯一定位的媒体记录提供 WAD 内的直接读取范围。"""
 
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from hashlib import sha256
 from struct import Struct
 
@@ -19,9 +20,13 @@ class MediaSpan:
     padding: int = 0
     # 仅本次来源的补查候选带独立核实的原件摘要，不写入目录响应或持久索引。
     expected: str | None = None
+    recheck: Callable | None = field(default=None, compare=False, repr=False)
 
-    def checked(self, data):
+    def checked(self, data, *, current=False):
         if self.expected and sha256(data).hexdigest() != self.expected:
+            # 只为当前来源重新查找。试听缓冲和旧登记冲突都不能换成另一份字节。
+            if current and self.recheck:
+                return self.recheck(self)
             raise error("original_source_changed")
         return data
 

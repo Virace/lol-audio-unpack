@@ -16,7 +16,13 @@ from ..lookup.resources import Client, identity
 from ..messages import error, error_fields
 from . import cache
 from .manifest_sessions import check_cancelled
-from .media_scope import checked_request, input_stamp, scope_key, scope_stamp
+from .media_scope import (
+    active_supplement,
+    checked_request,
+    input_stamp,
+    scope_key,
+    scope_stamp,
+)
 from .positions import media_position
 
 
@@ -180,11 +186,7 @@ def _audio(args, evidence, stamp, keys, *, save, payload=None):
     scope = scope_key(args, stamp)
     generation = _generation(args)
     folder, hits = _registered(args, evidence, keys, save, generation)
-    if (
-        isinstance(args.client, GamePath)
-        and (proof := args.client.tree.supplement)
-        and proof.applies(args)
-    ):
+    if proof := active_supplement(args):
         # 必须先按当前选择找回已核实的位置，不能让旧版登记绕过这次来源复核。
         hits = {k: v for k, v in hits.items() if k[0] not in proof.ids}
     with ExitStack() as stack:
@@ -249,6 +251,7 @@ def _audio(args, evidence, stamp, keys, *, save, payload=None):
             if save:
                 return data, location, Path(originals.stats["version"]).name
             result = data, location, generation
+            check_cancelled()
             cache.probes.put(key, result)
             return result
 
@@ -345,15 +348,18 @@ def parameters(data):
     config = DecodeConfig(ignore_loop=True)
     with _audio(args, evidence, data["stamp"], pending, save=save) as read:
         for pair, indices in pending.items():
+            check_cancelled()
             available = False
             try:
                 raw, location, _ = read(*pair)
                 available = True
                 value = known[pair] or _probe_info(raw, location, pair[0], config)
             except (OSError, EOFError, ValueError, PyVGMStreamError) as exc:
+                check_cancelled()
                 value = _probe_error(exc, save and not available)
             for index in indices:
                 values[index] = value
+    check_cancelled()
     for pair, indices in pending.items():
         value = values[indices[0]]
         if "error" not in value:

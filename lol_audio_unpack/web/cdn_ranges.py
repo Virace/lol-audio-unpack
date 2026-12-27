@@ -27,8 +27,8 @@ class RangeReaders:
 
         token = object()
         # 只在请求线程筛选尚未命中的片，避免合并 GET 后才拒绝而连带阻塞邻片。
-        failed = failures.setdefault(self, set())
-        if not failed.isdisjoint(required):
+        failed, merged = failures.setdefault(self, (set(), set()))
+        if not failed.isdisjoint(required) or any(span <= required for span in merged):
             raise ManifestError("source_error", "fetch")
         with self.lock:
             self.waiters[token] = needs, check, close
@@ -36,16 +36,21 @@ class RangeReaders:
             yield
         except ManifestError as exc:
             if exc.chunk_id is not None:
-                failed.add(exc.chunk_id)
-                # 传输失败覆盖本次合并请求。解压或内容校验失败只影响坏片。
+                # 整段传输失败只能否定同一请求。逐件读取仍可核对较小的独立范围。
                 if exc.stage == "fetch":
                     start = exc.context["compressed_offset"]
                     end = start + exc.context["compressed_length"]
-                    failed.update(
+                    span = frozenset(
                         number
                         for number in required
                         if matches(number, exc.bundle_id, start, end)
                     )
+                    if len(span) > 1:
+                        merged.add(span)
+                    else:
+                        failed.add(exc.chunk_id)
+                else:
+                    failed.add(exc.chunk_id)
             raise
         finally:
             with self.lock:
