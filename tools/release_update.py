@@ -3,7 +3,6 @@
 import argparse
 import os
 import subprocess
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from cnb_mirror import Mirror
@@ -131,7 +130,6 @@ def issue(folder, commit, keys, key):
     channel = "preview" if "-" in version else "stable"
     path = folder / "previous.json"
     previous = read_bytes(path, manifest.LIMIT) if path.exists() else None
-    expires = datetime.now(UTC) + timedelta(days=180)
     payload = prepare(
         argparse.Namespace(
             release=folder / "release.json",
@@ -139,22 +137,16 @@ def issue(folder, commit, keys, key):
             commit=commit,
             summary=f"LoL Audio Unpack {version}",
             revision=revision(previous, keys, channel, version),
-            expires_at=expires.strftime("%Y-%m-%dT%H:%M:%SZ"),
         )
     )
     require(payload["version"] == version, "清单目标与当前版本不符")
-    data = sign(payload, key)
-    manifest.verify(data, keys, channel=channel, previous=previous)
-    if previous:
-        old = manifest.baseline(previous, keys, channel)
-        # 失败重跑时复用原文；只有临近过期或发行说明变化才续签同版。
-        if (
-            old["version"] == version
-            and old["notes"] == payload["notes"]
-            and old["published_at"] == payload["published_at"]
-            and manifest.timestamp(old["expires_at"]) > expires - timedelta(days=150)
-        ):
-            data = previous
+    # 重跑仍核对六件和历史签名。仅修订号不同就沿用原文，不随时间推进修订。
+    old = manifest.baseline(previous, keys, channel) if previous else None
+    if old and payload == dict(old, revision=payload["revision"]):
+        data = previous
+    else:
+        data = sign(payload, key)
+        manifest.verify(data, keys, channel=channel, previous=previous)
     (folder / "lau-update.json").write_bytes(data)
     print(f"已签验 {channel} {version}")
 

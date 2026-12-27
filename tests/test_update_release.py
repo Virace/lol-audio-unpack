@@ -1,17 +1,19 @@
 """独立签名样例覆盖首次预览查找、跨线路防回退和自动发行的密钥交接。"""
 
+import errno
 import json
 import sys
 import unittest
 from base64 import b64encode
-from datetime import UTC, datetime, timedelta
+from contextlib import nullcontext
+from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from lol_audio_unpack.updates import check, manifest, network
+from lol_audio_unpack.updates import check, manifest, network, service
 from lol_audio_unpack.updates.service import _fresh
 
 TOOLS = Path(__file__).resolve().parents[1] / "tools"
@@ -30,13 +32,14 @@ class UpdateReleaseTests(unittest.TestCase):
     def sample(self, version="4.0.0-pre.2", revision=1):
         text = (TOOLS / "examples/update-example.json").read_text(encoding="utf-8")
         payload = json.loads(text.replace("4.1.0", version))["payload"]
-        now = datetime.now(UTC)
         payload.update(
             channel="preview" if "-" in version else "stable",
             revision=revision,
-            published_at=(now - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            expires_at=(now + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            published_at="2026-01-01T00:00:00Z",
         )
+        return self.signed(payload)
+
+    def signed(self, payload):
         content = json.dumps(
             payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
         )
@@ -68,11 +71,119 @@ class UpdateReleaseTests(unittest.TestCase):
             self.assertEqual(self.checker.inspect(state, online=False), result)
             self.assertEqual(request.call_count, 2)
 
+    def test_long_gap_keeps_manifest_but_requires_daily_recheck(self):
+        for current, version in (("4.0.0", "4.1.0"), ("4.0.0-pre.1", "4.0.0-pre.2")):
+            install = check.Installation(current, "win-amd64", "cli")
+            data = self.sample(version, 3)
+            self.assertNotIn("expires_at", json.loads(data)["payload"])
+            state = _fresh(install)
+            with (
+                self.subTest(version=version),
+                patch.object(check, "PUBLIC_KEYS", (self.public,)),
+                patch.object(manifest, "datetime", wraps=datetime) as clock,
+                patch.object(check, "time") as checked,
+                patch.object(service, "time") as local,
+                patch.object(network, "fetch", return_value=data) as fetch,
+            ):
+                updates = service.Updates(install)
+                start = datetime(2026, 1, 2, tzinfo=UTC)
+                clock.now.return_value = start
+                checked.return_value = start.timestamp()
+                initial = updates.checker.inspect(state, online=True)
+                self.assertEqual(initial[0], "available")
+                self.assertEqual(
+                    initial[2]["filename"],
+                    f"lol-audio-unpack-{version}-win-amd64-cli.zip",
+                )
+                local.return_value = start.timestamp() + 86399
+                self.assertEqual(updates._snapshot(state)[0]["asset"], initial[2])
+                local.return_value += 1
+                stale = updates._snapshot(state)[0]
+                self.assertTrue(stale["stale"])
+                self.assertIsNone(stale["asset"])
+                later = datetime(2031, 1, 1, tzinfo=UTC)
+                clock.now.return_value = later
+                checked.return_value = local.return_value = later.timestamp()
+                for target in (state, _fresh(install)):
+                    self.assertEqual(
+                        updates.checker.inspect(target, online=True), initial
+                    )
+                    self.assertEqual(updates._snapshot(target)[0]["asset"], initial[2])
+                self.assertEqual(fetch.call_count, 6)
+                fetch.side_effect = OSError(errno.ENETUNREACH, "offline")
+                state["pending"] = "retry"
+                with patch.object(
+                    service, "_transaction", return_value=nullcontext(state)
+                ):
+                    updates._run(state.copy(), "retry", None)
+                status = updates._snapshot(state)[0]
+                self.assertEqual(status["result"], "offline")
+                self.assertIsNone(status["asset"])
+                self.assertEqual(state["baselines"][install.channel], data.decode())
+
+    def test_signed_history_rejects_conflicts_and_bad_packages(self):
+        previous = self.sample(revision=3)
+        payload = json.loads(previous)["payload"]
+        invalid = [
+            (previous.replace(b'"revision": 3', b'"revision": 4'), ValueError),
+            (self.sample(revision=2), manifest.Rollback),
+            (self.sample("4.0.0-pre.1", 4), manifest.Rollback),
+            (self.signed(dict(payload, notes="changed")), manifest.Rollback),
+            (
+                self.signed(dict(payload, assets=payload["assets"][:-1])),
+                manifest.Missing,
+            ),
+        ]
+        for field, value in (
+            ("filename", "wrong.zip"),
+            ("bytes", 0),
+            ("sha256", "f" * 64),
+        ):
+            assets = [
+                dict(payload["assets"][0], **{field: value}),
+                *payload["assets"][1:],
+            ]
+            invalid.append(
+                (
+                    self.signed(dict(payload, assets=assets, revision=4)),
+                    manifest.Rollback if field == "sha256" else ValueError,
+                )
+            )
+        for data, exc in invalid:
+            with self.subTest(error=exc), self.assertRaises(exc):
+                manifest.verify(
+                    data, self.checker.keys, channel="preview", previous=previous
+                )
+
+    def test_reissue_keeps_identical_signed_bytes(self):
+        previous = self.sample(revision=7)
+        payload = json.loads(previous)["payload"]
+        folder = MagicMock()
+        with (
+            patch.object(
+                release_update, "project_version", return_value=payload["version"]
+            ),
+            patch.object(release_update, "read_bytes", return_value=previous),
+            patch.object(
+                release_update, "prepare", return_value=dict(payload, revision=8)
+            ) as prepare,
+            patch.object(release_update, "sign") as sign,
+        ):
+            release_update.issue(
+                folder, payload["build"]["commit"], self.checker.keys, self.key
+            )
+            self.assertFalse(hasattr(prepare.call_args.args[0], "expires_at"))
+            sign.assert_not_called()
+            (folder / "lau-update.json").write_bytes.assert_called_once_with(previous)
+
     def test_mirror_cannot_replace_newer_preview(self):
         state = _fresh(self.install)
         current = self.sample("4.0.0-pre.3", 2)
         state["baselines"]["preview"] = current.decode()
-        state["route"]["selected"] = "cnb"
+        state.update(success=100, expires=86500, checked={"preview": "preview"})
+        service._settings(state, {}, ("cnb", None))
+        self.assertFalse(state["checked"])
+        self.assertFalse(state["success"])
         with (
             patch.object(network, "CNB_READY", True),
             patch.object(network, "fetch", return_value=self.sample()) as request,
@@ -83,6 +194,21 @@ class UpdateReleaseTests(unittest.TestCase):
                 "https://cnb.cool/Virace-OpenSource/lol-audio-unpack/-/git/raw/lau-updates/preview.json"
             )
         self.assertEqual(state["baselines"]["preview"], current.decode())
+        self.assertFalse(state["success"])
+
+    def test_missing_download_does_not_advance_history(self):
+        state = _fresh(self.install)
+        previous = self.sample()
+        state["baselines"]["preview"] = previous.decode()
+        newer = self.sample("4.0.0-pre.3", 2)
+        with (
+            patch.object(
+                network, "fetch", side_effect=[newer, manifest.Missing("404")]
+            ),
+            self.assertRaises(manifest.Missing),
+        ):
+            self.checker.inspect(state, online=True)
+        self.assertEqual(state["baselines"]["preview"], previous.decode())
         self.assertFalse(state["success"])
 
     def test_outdated_build_cannot_advance_index(self):

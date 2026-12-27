@@ -51,8 +51,6 @@ def installed():
 
 
 def failure(exc):
-    if isinstance(exc, manifest.Expired):
-        return "lau_update_expired"
     if isinstance(exc, manifest.Missing):
         return "lau_update_missing"
     if isinstance(exc, manifest.Rollback):
@@ -120,11 +118,6 @@ class Checker:
             if asset:
                 network.fetch(asset["download_url"], size=asset["bytes"])
             now = int(time())
-            deadline = manifest.timestamp(release["expires_at"]).timestamp()
-            if deadline <= now:
-                raise manifest.Expired("检查期间清单已过期")
             baselines[lane] = raw.decode()
-            state.update(
-                checked={lane: lane}, success=now, expires=min(now + DAY, int(deadline))
-            )
+            state.update(checked={lane: lane}, success=now, expires=now + DAY)
         return result, summary, asset, release["notes"]

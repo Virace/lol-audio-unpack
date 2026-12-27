@@ -129,15 +129,15 @@ The Mac build restores the original workbench record and checks its public asset
 
 Portable full builds advertise `lauUpdate` in `capabilities.features`. The five same-origin JSON POST operations are `lau-update-status`, `check-lau-update`, `lau-update-notes`, `lau-update-settings` and `lau-update-reminder`. Source and development servers omit this feature. The CLI and workbench share preferences, reminders, recent results and rollback baselines in `v4-updates.sqlite3` in the configuration directory. Automatic attempts are spaced 24 hours apart. Manual requests share an active check. Preset and custom HTTPS proxies see the requests. Check again after switching sources.
 
-The source pins the release public key. Portable builds request only their own channel's signed manifest, so previews work before the first stable manifest exists. Missing, expired, invalid or rolled-back manifests provide no download link. The CNB route remains disabled pending verification of the public index, archives and mainland China connectivity.
+The source pins the release public key. Portable builds request only their own channel's signed manifest, so previews work before the first stable manifest exists. Missing, invalid or rolled-back manifests provide no download link. The CNB route remains disabled pending verification of the public index, archives and mainland China connectivity.
 
-The [signing tool](../../tools/sign_update.py) uses a [separate uv script lock](../../tools/sign_update.py.lock). It does not publish files or change normal builds or client behavior. Run the [synthetic example](../../tools/examples/update-example.json) from the repository root. The sample includes only a test public key. Its files are fictional and the manifest expires on January 1, 2030 UTC.
+The [signing tool](../../tools/sign_update.py) uses a [separate uv script lock](../../tools/sign_update.py.lock). It does not publish files or change normal builds or client behavior. Run the [synthetic example](../../tools/examples/update-example.json) from the repository root. The sample includes only a test public key. Its files are fictional.
 
 ```sh
 uv run --locked --script tools/sign_update.py verify tools/examples/update-example.json --channel stable --public-key tools/examples/update-example.pem --first
 ```
 
-This checks the signature, repository, channel, dates and all six package descriptions. Add `--packages DIRECTORY` to check each local file's size and SHA-256. After uv has cached Python and the dependencies, add `--offline` after `--locked`. The tool reads only local inputs. Errors exit nonzero. A missing or invalid manifest cannot establish that an installation is current.
+This checks the signature, repository, channel, publication time and all six package descriptions. Add `--packages DIRECTORY` to check each local file's size and SHA-256. After uv has cached Python and the dependencies, add `--offline` after `--locked`. The tool reads only local inputs. Errors exit nonzero. A missing or invalid manifest cannot establish that an installation is current.
 
 **Generate the release keys once.** Run this in a trusted local terminal. Use a password manager to generate a long, unique random passphrase. Enter it twice when prompted. The terminal hides your input.
 
@@ -163,14 +163,14 @@ GitHub only returns secret metadata. If setup stops halfway, inspect the result 
 
 **Prepare the inputs.** Use the source and dependency lock for the release tag. Verify the public release and the commit behind the tag. Save the full GitHub REST response from `repos/Virace/lol-audio-unpack/releases/tags/{tag}` as `release.json`. Put all six original archives and the matching `lol-audio-unpack-<Server>-workbench.json` in `packages/` under their published names. The signer checks the release digests, the three full BUILD.json records, the workbench lock and local build inputs. Early releases without these records cannot be signed. CLI packages are matched by digest against the same release. Later Web-only additions never replace the original full archives.
 
-The following POSIX shell example assumes a first stable release. Set `TAG` to the verified tag, `SUMMARY` to a summary of up to 500 characters, `EXPIRES` to a future UTC timestamp with whole seconds and a trailing Z, and `PUBLIC_KEY` to the trusted Ed25519 public PEM path. With `--private-key`, enter the passphrase in the terminal to unlock the encrypted file. Existing controlled key providers can omit this option and pipe the unencrypted PKCS#8 PEM into standard input. The signer refuses to overwrite a file.
+The following POSIX shell example assumes a first stable release. Set `TAG` to the verified tag, `SUMMARY` to a summary of up to 500 characters, and `PUBLIC_KEY` to the trusted Ed25519 public PEM path. With `--private-key`, enter the passphrase in the terminal to unlock the encrypted file. Existing controlled key providers can omit this option and pipe the unencrypted PKCS#8 PEM into standard input. The signer refuses to overwrite a file.
 
 ```sh
-uv run --locked --script tools/sign_update.py sign --private-key "$HOME/.lau-signing/lau-update-private.pem" --channel stable --first --revision 1 --release release.json --commit "$(git rev-parse "$TAG^{commit}")" --packages packages --summary "$SUMMARY" --expires-at "$EXPIRES" --public-key "$PUBLIC_KEY" --output lau-update.json
+uv run --locked --script tools/sign_update.py sign --private-key "$HOME/.lau-signing/lau-update-private.pem" --channel stable --first --revision 1 --release release.json --commit "$(git rev-parse "$TAG^{commit}")" --packages packages --summary "$SUMMARY" --public-key "$PUBLIC_KEY" --output lau-update.json
 uv run --locked --script tools/sign_update.py verify lau-update.json --channel stable --first --public-key "$PUBLIC_KEY" --packages packages
 ```
 
-**Baseline and rotation.** Use `--first` only without prior state. Then replace it in both commands with `--previous PREVIOUS_MANIFEST` and increment the revision for changes. Keep separate stable and preview baselines across all mirrors. An expired baseline still guards against rollback. Equal revisions require identical payloads. Downgrades and replacement builds for the same version fail. For rotation, distribute both trusted public keys first, pass `--public-key` twice during transition and retire the old key after migrating the baseline. Recover from compromise through an independently trusted key and baseline update. Never trust the sample key for releases.
+**Baseline and rotation.** Use `--first` only without prior state. Then replace it in both commands with `--previous PREVIOUS_MANIFEST` and increment the revision for changes. Keep separate stable and preview baselines across all mirrors. Equal revisions require identical payloads. Downgrades and replacement builds for the same version fail. For rotation, distribute both trusted public keys first, pass `--public-key` twice during transition and retire the old key after migrating the baseline. Recover from compromise through an independently trusted key and baseline update. Never trust the sample key for releases.
 
 The [verifier](../../lol_audio_unpack/updates/manifest.py) serializes payload as compact, sorted-key UTF-8 JSON without escaping non-ASCII characters. Ed25519 signs the ASCII prefix `lol-audio-unpack/update/v1`, a zero byte and these JSON bytes. The signature uses standard Base64. The key ID is the lowercase SHA-256 hex digest of the raw public key. The full document is limited to 256 KiB. Render notes as plain text. Derive URLs from the fixed repository, tag and filename. Proxies change only the transport path. A mirror must verify all six downloaded archives against the same signed manifest before advertising the release.
 
@@ -182,7 +182,7 @@ Manually running [release-publish](../../.github/workflows/release-publish.yml) 
 
 The index branch advances by fast-forward only. Clients fetch `stable.json` or `preview.json` via raw.githubusercontent.com or CNB's `/-/git/raw/`. Release archives and tags stay intact. After anonymous GitHub verification, documentation deployment and CNB mirroring start independently. CNB serves the same signed bytes after all six public downloads pass verification. Resolve any errors and rerun failed jobs on the original run. The GitHub release stays available.
 
-Automatically signed manifests expire after 180 days. Retries reuse an unchanged release and notes if more than 30 days remain. Other issuances increment the channel revision. There is no scheduled renewal. Arrange renewal before expiry during long gaps between releases.
+Neither channel needs renewal. Retries reuse the original signed manifest when its contents are unchanged. Changes increment the channel revision. Clients cache a successful check for 24 hours and withhold download links after a failed check. A valid signature cannot establish whether a mirror has caught up.
 
 ### Mirror public portable builds to CNB
 

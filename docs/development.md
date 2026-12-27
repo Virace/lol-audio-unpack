@@ -146,15 +146,15 @@ Mac 按本次固定的工作台记录取回公开附件并核对摘要。只更�
 
 便携 full 在 `capabilities.features` 中声明 `lauUpdate`。同源 JSON POST 的五个操作为 `lau-update-status`、`check-lau-update`、`lau-update-notes`、`lau-update-settings` 和 `lau-update-reminder`。源码与开发服务不声明。CLI 和工作台将偏好、提醒、最近结果及防回退基线保存在配置目录的 `v4-updates.sqlite3`，与媒体库分开。自动检查按发起时间间隔 24 小时，手查复用同一进行中的检查。预设和自定义 HTTPS 代理会看到请求。换线后需重新检查。
 
-本版源码已固定发行公钥。便携包只读取安装版本所属渠道的签名清单，预览版无需等待首份稳定清单。缺失、过期、验签失败或版本回退时不给出下载链接。CNB 线路仍关闭，需另验公开清单、对应附件和大陆线路。
+本版源码已固定发行公钥。便携包只读取安装版本所属渠道的签名清单，预览版无需等待首份稳定清单。缺失、验签失败或版本回退时不给出下载链接。CNB 线路仍关闭，需另验公开清单、对应附件和大陆线路。
 
-[签名工具](../tools/sign_update.py)独立使用 [uv 脚本锁](../tools/sign_update.py.lock)，不改变打包、上传或客户端行为。先在仓库根目录试验[模拟清单](../tools/examples/update-example.json)。样例仅有测试公钥，文件信息是虚构的，2030 年 1 月 1 日 UTC 起过期。
+[签名工具](../tools/sign_update.py)独立使用 [uv 脚本锁](../tools/sign_update.py.lock)，不改变打包、上传或客户端行为。先在仓库根目录试验[模拟清单](../tools/examples/update-example.json)。样例仅有测试公钥，文件信息是虚构的。
 
 ```sh
 uv run --locked --script tools/sign_update.py verify tools/examples/update-example.json --channel stable --public-key tools/examples/update-example.pem --first
 ```
 
-显示「仅清单已核验」表示签名、仓库、渠道、有效期和六件附件的描述均符合要求。另加 `--packages 目录` 才会逐件核对文件长度和 SHA-256。首次准备 Python 与依赖后可在 `--locked` 后加 `--offline`。工具本身只读本地输入，失败退出码非零，缺文件、校验失败或离线未取得清单时无法判断是否最新。
+显示「仅清单已核验」表示签名、仓库、渠道、发布时间和六件附件的描述均符合要求。另加 `--packages 目录` 才会逐件核对文件长度和 SHA-256。首次准备 Python 与依赖后可在 `--locked` 后加 `--offline`。工具本身只读本地输入，失败退出码非零，缺文件、校验失败或离线未取得清单时无法判断是否最新。
 
 **首次生成发行密钥。** 在可信的本机终端运行一次。用密码管理器生成独立的长随机口令，按提示输入两次，输入时不回显。
 
@@ -180,14 +180,14 @@ GitHub 只能回读名称。写入中断时用 `--check` 核对，确认要用�
 
 **准备发行输入。** 在对应标签的源码和依赖锁下，先核对公开发行与标签实际指向的提交。保存 GitHub REST `repos/Virace/lol-audio-unpack/releases/tags/{tag}` 的完整 JSON 到 `release.json`。把原始六件包和同次发布的 `lol-audio-unpack-<Server>-workbench.json` 放在 `packages/`，保留文件名。工具比对发行附件摘要、三个 full 的 BUILD.json、工作台锁和本地构建输入。缺记录的早期版本不能签。CLI 按同一发行的摘要核对。后续追加的 `-web-` 包不替换原 full。
 
-以下为 POSIX shell 的首次签名示例。`TAG`、`SUMMARY`、`EXPIRES` 分别填已核对的稳定标签、最多 500 字的摘要和将来的 UTC 整秒时间（末尾 Z）。`PUBLIC_KEY` 指向独立核准的 Ed25519 公钥 PEM。指定 `--private-key` 时在终端输入口令，工具直接解锁加密文件。已有受控密钥提供方仍可省略该选项，用管道向标准输入提供未加密的 PKCS#8 PEM。命令只创建新文件。
+以下为 POSIX shell 的首次签名示例。`TAG` 和 `SUMMARY` 分别填已核对的稳定标签和最多 500 字的摘要。`PUBLIC_KEY` 指向独立核准的 Ed25519 公钥 PEM。指定 `--private-key` 时在终端输入口令，工具直接解锁加密文件。已有受控密钥提供方仍可省略该选项，用管道向标准输入提供未加密的 PKCS#8 PEM。命令只创建新文件。
 
 ```sh
-uv run --locked --script tools/sign_update.py sign --private-key "$HOME/.lau-signing/lau-update-private.pem" --channel stable --first --revision 1 --release release.json --commit "$(git rev-parse "$TAG^{commit}")" --packages packages --summary "$SUMMARY" --expires-at "$EXPIRES" --public-key "$PUBLIC_KEY" --output lau-update.json
+uv run --locked --script tools/sign_update.py sign --private-key "$HOME/.lau-signing/lau-update-private.pem" --channel stable --first --revision 1 --release release.json --commit "$(git rev-parse "$TAG^{commit}")" --packages packages --summary "$SUMMARY" --public-key "$PUBLIC_KEY" --output lau-update.json
 uv run --locked --script tools/sign_update.py verify lau-update.json --channel stable --first --public-key "$PUBLIC_KEY" --packages packages
 ```
 
-**接入与轮换。** 只在确无历史基线时用 `--first`。以后两个命令都换成 `--previous 上次通过的清单`，每次修改递增修订。按 stable 和 preview 分开保存，切换镜像沿用同渠道基线。过期旧清单只作下限。相同修订仅接受相同载荷，拒绝降版及同版本更换原包。轮换时先分发带两把受信公钥的验证器，用两次 `--public-key` 过渡，更新基线后再撤旧钥。泄露时通过独立可信渠道更新信任和基线。样例公钥不能用于发行。
+**接入与轮换。** 只在确无历史基线时用 `--first`。以后两个命令都换成 `--previous 上次通过的清单`，每次修改递增修订。按 stable 和 preview 分开保存，切换镜像沿用同渠道基线。相同修订仅接受相同载荷，拒绝降版及同版本更换原包。轮换时先分发带两把受信公钥的验证器，用两次 `--public-key` 过渡，更新基线后再撤旧钥。泄露时通过独立可信渠道更新信任和基线。样例公钥不能用于发行。
 
 [验签模块](../lol_audio_unpack/updates/manifest.py)对 payload 按键排序，使用 UTF-8 紧凑 JSON，保留非 ASCII 字符。Ed25519 签名输入为 ASCII `lol-audio-unpack/update/v1`、一个零字节及该 JSON。signature 用标准 Base64，key_id 是原始公钥的 SHA-256 小写十六进制。整份清单最多 256 KiB。将 notes 当作纯文本。只按固定仓库、版本标签和文件名构造地址，代理只改变传输路径。镜像用同一份签名清单，先回读并核对六件，再提供该版入口。
 
@@ -199,7 +199,7 @@ uv run --locked --script tools/sign_update.py verify lau-update.json --channel s
 
 清单使用 `lau-updates` 分支下的 `stable.json` 或 `preview.json`，只快进，不改原包或标签。GitHub 用 raw.githubusercontent.com，CNB 用 `/-/git/raw/`。GitHub 匿名回读通过后分别启动文档部署和 CNB 镜像。镜像需先逐件校验六个匿名下载，随后写入同一份清单。失败时检查原运行记录，修复原因后重跑失败任务。已发布的 GitHub 版本保留。
 
-自动签发有效期 180 天。相同构建与说明在剩余有效期超过 30 天时重用清单。其余签发按渠道递增修订号。没有定时续签，长期不发版时须在到期前安排续签。
+两个渠道的清单都没有到期日，无需续签。内容不变时重跑复用原文，内容变化时递增该渠道的修订号。客户端的检查结果只缓存 24 小时，复查失败时不提供下载链接。签名能核对来源和内容，无法证明镜像已同步到最新版本。
 
 ### 向 CNB 补传已公开的便携包
 

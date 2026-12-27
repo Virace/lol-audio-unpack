@@ -140,7 +140,6 @@ def prepare(args: argparse.Namespace) -> dict:
         "version": version,
         "channel": "preview" if release["prerelease"] else "stable",
         "published_at": release["published_at"],
-        "expires_at": args.expires_at,
         "summary": args.summary,
         "notes": release["body"] if release["body"] is not None else "",
         "assets": files,
@@ -289,7 +288,6 @@ def main() -> None:
     create.add_argument("--commit", required=True, help="发行标签指向的完整提交")
     create.add_argument("--summary", required=True)
     create.add_argument("--revision", required=True, type=int)
-    create.add_argument("--expires-at", required=True, help="UTC 整秒，末尾加 Z")
     create.add_argument("--output", required=True, type=Path)
     try:
         run(parser.parse_args())
