@@ -1,4 +1,4 @@
-"""在 Apple Silicon 上恢复主任务已选定的工作台及原版 full。"""
+"""在 Apple Silicon 上恢复主任务已选定的工作台及原版便携包。"""
 
 import base64
 import json

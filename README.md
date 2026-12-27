@@ -41,19 +41,17 @@
 
 **[下载已发布的 V4 预览版](https://github.com/Virace/lol-audio-unpack/releases)** · [Gitee 镜像](https://gitee.com/x-item/lol-audio-unpack/releases) · [V3.11.1 稳定版](https://github.com/Virace/lol-audio-unpack/releases/tag/v3.11.1)
 
-首次使用建议选 **`full`**。工作台页面已随包附带，断网也能查找、试听和导出，无需另装 Node.js。Gitee 稍后同步。此前的 macOS arm64 预览包已通过构建和依赖检查，独立工作台版仍待在 Mac 上构建并用真实客户端试听、导出。
+从 pre.1 之后的下一次预览版起，每个平台只需下载一个压缩包。解压后可以直接用命令行，也能启动工作台离线查找、试听和导出。使用已发布的 pre.1 时，选 `-full` 包即可获得两个入口。升级请到发行页手动下载。
 
 > **用过 V3？建议在新目录重建媒体库。** 新库建好后，留好在用的 WAV、自己改过的文件和游戏里已经找不到的声音，其余不再需要的 V3 输出可以删除。[旧文件怎么处理？](docs/audio-and-output.md#如何处理-v3-输出目录)
 
-| 操作系统 | 完整版（含图形工作台 + 命令行，推荐） | 纯命令行版（仅 CLI，体积更精简） | 解压后运行入口 |
-| --- | --- | --- | --- |
-| **Windows x64** | `lol-audio-unpack-<版本>-win-amd64-full.zip` | `lol-audio-unpack-<版本>-win-amd64-cli.zip` | `lau-web.exe` / `lau.exe` |
-| **Linux x86_64** | `lol-audio-unpack-<版本>-linux-x86_64-full.tar.gz` | `lol-audio-unpack-<版本>-linux-x86_64-cli.tar.gz` | `./lau-web` / `./lau` |
-| **macOS Apple Silicon** | `lol-audio-unpack-<版本>-macos-arm64-full.tar.gz` | `lol-audio-unpack-<版本>-macos-arm64-cli.tar.gz` | `./lau-web` / `./lau` |
+| 操作系统 | 便携包 | 解压后运行入口 |
+| --- | --- | --- |
+| **Windows x64** | `lol-audio-unpack-<版本>-win-amd64.zip` | `lau-web.exe` / `lau.exe` |
+| **Linux x86_64** | `lol-audio-unpack-<版本>-linux-x86_64.tar.gz` | `./lau-web` / `./lau` |
+| **macOS Apple Silicon** | `lol-audio-unpack-<版本>-macos-arm64.tar.gz` | `./lau-web` / `./lau` |
 
-同一版 LAU（Server）可能有多份完整版。只更新工作台（Web）时，新文件名会在 Server 版本后加 `-web-<版本>`。按发行页标注的 Web 版本选对应平台的 `full` 即可。只用命令行的用户无需重新下载。
-
-本地试打的 Server `4.0.0-pre.2` 完整包在 Windows x64 上约 16.4 MiB（Web `1.2.0`）。此前的 Linux x86_64 完整包约 14.8 MiB（Web `1.0.0`）。此前在 Windows 下用国服 `16.24.8476386` 试听亚索语音，从启动服务到收到首段音频，完整包用时约 0.50 秒，源码运行约 0.79 秒。两者均取六轮中位数，不含页面渲染和声卡播放时间。
+此前按旧包名试打的 Server `4.0.0-pre.2` 完整包在 Windows x64 上约 16.4 MiB（Web `1.2.0`）。此前的 Linux x86_64 完整包约 14.8 MiB（Web `1.0.0`）。此前在 Windows 下用国服 `16.24.8476386` 试听亚索语音，从启动服务到收到首段音频，完整包用时约 0.50 秒，源码运行约 0.79 秒。两者均取六轮中位数，不含页面渲染和声卡播放时间。
 
 请将便携包解压到可写位置，桌面或下载目录都可以。配置默认在程序旁的 `config/`，媒体库和导出默认在 `output/`。当前源码将可重新下载的 CDN 数据单独保存在 `cache/riot-cdn/`。当前源码构建的便携包可随整个目录搬走，另选的目录需自行携带。使用 pre.1 时请先核对配置位置。可直接使用本地游戏客户端或已有媒体库。
 
@@ -61,7 +59,7 @@
 
 ### 本机声音工作台
 
-解压 `full` 完整版便携包后：
+解压便携包后运行以下命令。
 
 - **Windows**：双击 `lau-web.exe`（或在终端运行 `.\lau-web.exe`）；
 - **Linux / macOS**：在解压目录执行 `./lau-web`。
@@ -98,7 +96,7 @@
 
 ### 命令行
 
-解压 `cli` 或 `full` 便携包后直接调用 `lau.exe`（Linux / macOS 为 `./lau`）。`lau` 和 `lau-web` 的终端提示默认跟随系统。可在 PowerShell 设置 `$env:LAU_CLI_LANG = 'zh'` 或 `'en'`，用 `'auto'` 恢复自动选择。这也会固定 `lau` 自动生成的目录和文件名所用的语言。`--locale` 只选择游戏音频包。
+解压便携包后直接调用 `lau.exe`（Linux / macOS 为 `./lau`）。`lau` 和 `lau-web` 的终端提示默认跟随系统。可在 PowerShell 设置 `$env:LAU_CLI_LANG = 'zh'` 或 `'en'`，用 `'auto'` 恢复自动选择。这也会固定 `lau` 自动生成的目录和文件名所用的语言。`--locale` 只选择游戏音频包。
 
 脚本可读取 JSON 中的 `status`、`error_code` 和 `error_params` 判断结果，`error` 提供当前语言的说明。
 

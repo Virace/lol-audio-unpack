@@ -2,7 +2,7 @@
 
 [返回项目主页](../README.md) · [English](en/README.md) · [V4 发行记录](https://github.com/Virace/lol-audio-unpack/releases) · [V3 文档](v3/docs/README.md)
 
-下载 `full` 便携包后即可离线运行 `lau-web` 或 `lau`。从源码运行工作台时，先[安装配套页面](development.md#安装工作台页面)。命令行和 Python API 可单独运行，第三方 Python 安装包仅包含 API。
+下载便携包后即可离线运行 `lau-web` 或 `lau`。从源码运行工作台时，先[安装配套页面](development.md#安装工作台页面)。命令行和 Python API 可单独运行，第三方 Python 安装包仅包含 API。
 
 | 想做什么 | 文档 |
 | --- | --- |

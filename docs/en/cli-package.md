@@ -6,7 +6,7 @@
 
 Portable builds with a release public key check for updates in the background. Interactive terminals show the new version and a manual download link in yellow. Short commands can exit before a result arrives. Notices stay out of `--progress` and redirected stderr. This preview has no active update feed yet. Use Releases to get new builds.
 
-- **Standalone portable build (recommended)**: Download the `-cli` or `-full` archive for your OS from Releases and extract it. Run `.\lau.exe` on Windows or `./lau` on Linux / macOS from the extracted directory.
+- **Standalone portable build (recommended)**: Download the portable archive for your OS from Releases and extract it. Run `.\lau.exe` on Windows or `./lau` on Linux / macOS from the extracted directory.
 - **From a source checkout**: After [setting up Python 3.15 and the companion libraries](development.md), replace `.\lau.exe` below with `uv run --locked lau`. The CLI runs without Node.js or the workbench. The `lol-audio-unpack` wheel includes only the [Python API](api/python_api.md).
 
 The PowerShell walkthrough below queries a local League of Legends client, locates Yasuo's ultimate voice-over event, previews a candidate track, and exports it as a WAV file.

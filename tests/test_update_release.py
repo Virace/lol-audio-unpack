@@ -18,6 +18,7 @@ from lol_audio_unpack.updates.service import _fresh
 
 TOOLS = Path(__file__).resolve().parents[1] / "tools"
 with patch.object(sys, "path", [str(TOOLS), *sys.path]):
+    import release_plan
     import release_update
 
 
@@ -52,10 +53,67 @@ class UpdateReleaseTests(unittest.TestCase):
             }
         ).encode()
 
+    def test_one_archive_per_platform(self):
+        names = [
+            "lol-audio-unpack-4.0.0-pre.2-win-amd64.zip",
+            "lol-audio-unpack-4.0.0-pre.2-linux-x86_64.tar.gz",
+            "lol-audio-unpack-4.0.0-pre.2-macos-arm64.tar.gz",
+        ]
+        plan = release_plan.Plan("v4.0.0-pre.2", "", Path("input"))
+        self.assertCountEqual(plan.files, names)
+        payload = json.loads(self.sample())["payload"]
+        self.assertCountEqual([a["filename"] for a in payload["assets"]], names)
+        self.assertTrue(all(a["package"] == "full" for a in payload["assets"]))
+        for index, name in enumerate(names):
+            for suffix in ("-full", "-cli"):
+                wrong = name.replace(".zip", suffix + ".zip").replace(
+                    ".tar.gz", suffix + ".tar.gz"
+                )
+                with self.subTest(file=wrong), self.assertRaises(ValueError):
+                    release_plan.check_names(plan.server, [*names, wrong])
+            for update in (
+                {"filename": names[(index + 1) % 3]},
+                {"filename": wrong},
+                {"platform": "win-arm64"},
+                {"package": "cli"},
+            ):
+                assets = payload["assets"].copy()
+                assets[index] = dict(assets[index], **update)
+                with self.subTest(change=update), self.assertRaises(ValueError):
+                    manifest.verify(
+                        self.signed(dict(payload, assets=assets)),
+                        self.checker.keys,
+                        channel="preview",
+                        previous=None,
+                    )
+
+    def test_web_trial_and_pre1_cannot_publish(self):
+        trial = release_plan.Plan("v4.0.0-pre.2", "1.5.0", Path("input"))
+        with patch.object(release_plan, "gh") as gh:
+            with self.assertRaises(ValueError):
+                release_plan.publish(trial, Path("dist"))
+            with self.assertRaises(ValueError):
+                release_plan.Plan("v4.0.0-pre.1", "", Path("input"))
+            gh.assert_not_called()
+
+    def test_publish_stops_before_uploading_on_conflict(self):
+        plan = release_plan.Plan("v4.0.0-pre.2", "", Path("input"))
+        info = {"assets": {plan.files[-1]: "sha256:" + "0" * 64}}
+        with (
+            patch.object(release_plan, "check_packages", return_value={"web": "1.5.0"}),
+            patch.object(release_plan, "release", return_value=info),
+            patch.object(release_plan, "_attached_lock", return_value=None),
+            patch.object(release_plan, "checksum", return_value="1" * 64),
+            patch.object(release_plan, "gh") as gh,
+            self.assertRaises(ValueError),
+        ):
+            release_plan.publish(plan, Path("dist"))
+        gh.assert_not_called()
+
     def test_preview_without_stable_release(self):
         state = _fresh(self.install)
         index = "https://raw.githubusercontent.com/Virace/lol-audio-unpack/refs/heads/lau-updates/preview.json"
-        download = "https://github.com/Virace/lol-audio-unpack/releases/download/v4.0.0-pre.2/lol-audio-unpack-4.0.0-pre.2-win-amd64-full.zip"
+        download = "https://github.com/Virace/lol-audio-unpack/releases/download/v4.0.0-pre.2/lol-audio-unpack-4.0.0-pre.2-win-amd64.zip"
 
         def fetch(url, *, size=None):
             if url == index and size is None:
@@ -73,7 +131,7 @@ class UpdateReleaseTests(unittest.TestCase):
 
     def test_long_gap_keeps_manifest_but_requires_daily_recheck(self):
         for current, version in (("4.0.0", "4.1.0"), ("4.0.0-pre.1", "4.0.0-pre.2")):
-            install = check.Installation(current, "win-amd64", "cli")
+            install = check.Installation(current, "win-amd64", "full")
             data = self.sample(version, 3)
             self.assertNotIn("expires_at", json.loads(data)["payload"])
             state = _fresh(install)
@@ -93,7 +151,7 @@ class UpdateReleaseTests(unittest.TestCase):
                 self.assertEqual(initial[0], "available")
                 self.assertEqual(
                     initial[2]["filename"],
-                    f"lol-audio-unpack-{version}-win-amd64-cli.zip",
+                    f"lol-audio-unpack-{version}-win-amd64.zip",
                 )
                 local.return_value = start.timestamp() + 86399
                 self.assertEqual(updates._snapshot(state)[0]["asset"], initial[2])

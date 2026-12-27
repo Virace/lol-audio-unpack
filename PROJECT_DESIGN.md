@@ -4,7 +4,7 @@
 
 ## 入口与模块
 
-[Python 包](pyproject.toml)通过 [`lol_audio_unpack.app`](lol_audio_unpack/app/__init__.py) 提供 `Request` 和 `run`。wheel 和源码分发包排除顶层 `__main__.py`、`cli_*.py`、`web/` 和工作台专用文案。仓库开发环境通过 [tools/commands](tools/commands/pyproject.toml) 注册 `lau`、`lau-web` 和仅供开发的 `lau-dev`，直接调用工作副本里的模块。[便携包](docs/development.md#构建免安装便携包)由 cx_Freeze 打包，命令行版提供 `lau`，完整版还提供 `lau-web`。
+[Python 包](pyproject.toml)通过 [`lol_audio_unpack.app`](lol_audio_unpack/app/__init__.py) 提供 `Request` 和 `run`。wheel 和源码分发包排除顶层 `__main__.py`、`cli_*.py`、`web/` 和工作台专用文案。仓库开发环境通过 [tools/commands](tools/commands/pyproject.toml) 注册 `lau`、`lau-web` 和仅供开发的 `lau-dev`，直接调用工作副本里的模块。[便携包](docs/development.md#构建免安装便携包)由 cx_Freeze 打包，解压后可独立运行 `lau` 或 `lau-web`。
 
 - [命令行](lol_audio_unpack/__main__.py)将参数转换为请求，向标准输出写最终 JSON，按需向标准错误写进度，并设置退出码。
 - [本机工作台](lol_audio_unpack/web/__main__.py)在回环地址提供构建结果和同源操作。[路由](lol_audio_unpack/web/routes.py)按设置、任务、媒体库、试听和查询安排访问与互斥。`sources.py` 识别游戏客户端、版本和音频语言，`setup.py` 管理首次确认、恢复和换目录进度，`browse.py` 按视图返回媒体目录和事件关系，默认事件视图用一次查询取得两者，关系解析失败时仍可按媒体浏览。`items.py` 用客户端装备资料匹配有播放位置的事件，将连写编号线索单列。`sharing.py` 核对皮肤和经典英雄的共享声明。[查询范围](lol_audio_unpack/web/media_scope.py)核对来源和请求身份，[按需读取](lol_audio_unpack/web/media_reads.py)服务于试听、参数和选中位置。
@@ -62,7 +62,7 @@
 
 [只读握手](lol_audio_unpack/web/resources.py)可在迁移时响应。`describe` 表明 API 版本、Server、能力和资料修订，`resources` 只接受同一修订。本机按 [Web 1.2.0 契约](https://github.com/Virace/lol-audio-unpack-workbench/tree/v1.2.0/contract/v1)使用 API 1.3 和资源格式 1，交付目标仍为 `task`。浏览器下载的 `delivery.progress` 与 `delivery.partialZip` 均不声明。离线导出和请求从同一份进程缓存读取，版本标记随资料字节改变。默认页面遵守原有请求头与静态来源限制。未提供已声明的方法、资源损坏或版本不合时显示原因，禁止开始业务写入。
 
-[打包器](tools/package_app.py)只用明确选定的工作台清单或构建记录。发布准备按协议版本、资源格式和渠道选择一次，记录 Server 提交、有效源码与锁文件摘要、Web 来源及摘要。平台任务复用同一份输入，按 `uv.lock` 核对 `league-tools`、`lol-audio-event-semantics` 和 `pyvgmstream` 的发行文件。完整版还核对 `riotmanifest` 和 `urllib3`。五项依赖在三平台均已锁定 wheel。若语义库缺少 macOS arm64 wheel，可从锁内源码包构建并记录原始来源。打包前核对实际导入和安装清单，两个成品都从包内加载三库并执行语义检索，完整版记录发行文件名与锁定摘要。仅更新 full 时[核对并复用旧冻结程序](tools/release_packages.py)，替换页面、工作台许可和 BUILD.json，保留 CLI 与原附件。文档站使用主仓独立的品牌图标。
+[打包器](tools/package_app.py)只用明确选定的工作台清单或构建记录。发布准备按协议版本、资源格式和渠道选择一次，记录 Server 提交、有效源码与锁文件摘要、Web 来源及摘要。平台任务复用同一份输入，按 `uv.lock` 核对 `league-tools`、`lol-audio-event-semantics` 和 `pyvgmstream` 的发行文件，另核对 `riotmanifest` 和 `urllib3`。五项依赖在三平台均已锁定 wheel。若语义库缺少 macOS arm64 wheel，可从锁内源码包构建并记录原始来源。打包前核对实际导入和安装清单，同一包内的命令行加载三库并执行语义检索，工作台加载页面和清单依赖。仅试换页面时[核对并复用旧冻结程序](tools/release_packages.py)，替换页面、工作台许可和 BUILD.json，试包另存，原发行每平台仅一件。文档站使用主仓独立的品牌图标。
 
 页面状态、交互与组件见[工作台界面实现](https://github.com/Virace/lol-audio-unpack-workbench/blob/main/PROJECT_DESIGN.md)。游戏目录的常规探测与试听优先复用内存结果，缺项从当前游戏文件按位置取。不为普通试听扫描库或写入索引。批量探测先校验每行的媒体 ID 和来源，再合并重复位置读取，按原顺序返回各行结果。开启自动保存时只登记已核实的位置。
 

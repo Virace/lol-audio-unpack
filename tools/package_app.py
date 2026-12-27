@@ -14,13 +14,11 @@ from pathlib import Path, PurePosixPath
 from zipfile import BadZipFile, ZipFile
 
 from release_packages import (
-    CLI_PACKAGES,
-    FULL_PACKAGES,
     LICENSES,
+    PACKAGES,
     PAGE,
     SEMANTICS,
     VERIFY_PACKAGES,
-    WEB_PACKAGES,
     describe_build,
     filename,
     installed_dependencies,
@@ -85,14 +83,14 @@ def stage_workbench(source: Path, bundle: Bundle) -> None:
     bundle.extract(source / WEB / "dist", source / LICENSES)
 
 
-def copy_licenses(target: Path, full: bool) -> None:
+def copy_licenses(target: Path) -> None:
     copy_file(ROOT / "LICENSE", target / "LICENSE")
     licenses = target / "licenses"
     python = Path(sys.base_prefix) / "LICENSE.txt"
     if not python.is_file():
         python = Path(sysconfig.get_path("stdlib")) / "LICENSE.txt"
     copy_file(python, licenses / "python" / "LICENSE.txt")
-    for name in (FULL_PACKAGES if full else CLI_PACKAGES) + VERIFY_PACKAGES:
+    for name in PACKAGES + VERIFY_PACKAGES:
         package = distribution(name)
         expected = set(package.metadata.get_all("License-File", ()))
         if name == SEMANTICS:
@@ -110,7 +108,7 @@ def copy_licenses(target: Path, full: bool) -> None:
             raise ValueError(f"{name} 缺少许可文件 {sorted(expected)}")
 
 
-def freeze(source: Path, target: Path, full: bool, version: str) -> None:
+def freeze(source: Path, target: Path, version: str) -> None:
     # 仅换 Web 时复用已有冻结程序，无须安装编译工具或重新构建原生依赖。
     from cx_Freeze import ConstantsModule, Executable, Freezer
     from setuptools import Distribution
@@ -124,18 +122,21 @@ def freeze(source: Path, target: Path, full: bool, version: str) -> None:
             path.write_text("\n".join(lines), encoding="utf-8")
             return path
 
-    executables = [Executable(LAUNCHERS / "cli.py", target_name="lau")]
-    excludes = ["tkinter", "unittest", "setuptools", "pip"]
-    if full:
-        # 只读取受信任的 ASCII 域名和指定区间，未使用异步批量下载、节点发现或国际化域名。
-        excludes.extend(
-            ["riotmanifest.downloader", "riotmanifest.edge", "aiohttp", "idna"]
-        )
-        executables.append(
-            Executable(LAUNCHERS / "workbench.py", target_name="lau-web")
-        )
-    else:
-        excludes.extend(("lol_audio_unpack.web", *WEB_PACKAGES))
+    executables = [
+        Executable(LAUNCHERS / "cli.py", target_name="lau"),
+        Executable(LAUNCHERS / "workbench.py", target_name="lau-web"),
+    ]
+    # 只读取受信任的 ASCII 域名和指定区间，不用异步批量下载、节点发现或国际化域名。
+    excludes = [
+        "tkinter",
+        "unittest",
+        "setuptools",
+        "pip",
+        "riotmanifest.downloader",
+        "riotmanifest.edge",
+        "aiohttp",
+        "idna",
+    ]
     metadata = Distribution(
         {
             "name": PROJECT["name"],
@@ -151,7 +152,7 @@ def freeze(source: Path, target: Path, full: bool, version: str) -> None:
             metadata.version,
             constants=[
                 f"LAU_SERVER_VERSION={version!r}",
-                f"LAU_PACKAGE={'full' if full else 'cli'!r}",
+                "LAU_PACKAGE='full'",
                 f"LAU_PLATFORM={system_name()!r}",
             ],
         ),
@@ -169,9 +170,8 @@ def freeze(source: Path, target: Path, full: bool, version: str) -> None:
         if b"libvorbis" in dynamic or b"libogg" in dynamic:
             raise RuntimeError(f"{native} 仍动态链接 Vorbis 或 Ogg")
     filter_metadata(target / "lib" / "library.zip")
-    copy_licenses(target, full)
-    if full:
-        shutil.copytree(source / LICENSES, target / LICENSES)
+    copy_licenses(target)
+    shutil.copytree(source / LICENSES, target / LICENSES)
     for exe in executables:
         subprocess.run(
             [(target / exe.target_name).resolve(), "--help"],
@@ -201,57 +201,47 @@ def build(args: argparse.Namespace) -> None:
 
         Version(version)
     system = system_name()
-    variants = ("cli", "full") if args.variant == "both" else (args.variant,)
-    bundle = load_bundle(args.workbench, version) if "full" in variants else None
-    update = bundle.web if args.web_only else ""
-    outputs = {
-        key: args.output / filename(version, system, key, update) for key in variants
-    }
-    for path in outputs.values():
-        if path.exists():
-            raise FileExistsError(f"已有同名便携包，请指定新的 --output 目录 {path}")
+    bundle = load_bundle(args.workbench, version)
+    path = args.output / filename(version, system)
+    if path.exists():
+        raise FileExistsError(f"已有同名便携包，请指定新的 --output 目录 {path}")
 
     # cx_Freeze 会清空目标目录。只向全新目录写入，成品目录只接收完成的压缩包。
     args.work_dir.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="build-", dir=args.work_dir))
-    source = work / "src"
-    if not args.web_only:
-        dependencies = installed_dependencies(full="full" in variants)
+    target = work / path.name.removesuffix(".zip").removesuffix(".tar.gz")
+    previous = None
+    if args.web_only:
+        previous = reuse_server(args.web_only, target, bundle)
+        dependencies = previous["dependencies"]
+        bundle.extract(target / PAGE, target / LICENSES)
+    else:
+        dependencies = installed_dependencies()
+        source = work / "src"
         stage_server(source)
-    archives = []
-    for variant, path in outputs.items():
-        full = variant == "full"
-        target = work / path.name.removesuffix(".zip").removesuffix(".tar.gz")
-        previous = None
-        if args.web_only:
-            previous = reuse_server(args.web_only, target, bundle)
-            dependencies = previous["dependencies"]
-            bundle.extract(target / PAGE, target / LICENSES)
-        else:
-            if full:
-                stage_workbench(source, bundle)
-            freeze(source, target, full, version)
-        if full:
-            describe_build(target, bundle, dependencies, previous, args.web_only)
-        archives.append(archive_package(target))
-
+        stage_workbench(source, bundle)
+        freeze(source, target, version)
+    describe_build(target, bundle, dependencies, previous, args.web_only)
+    archive = archive_package(target)
     args.output.mkdir(parents=True, exist_ok=True)
-    for archive in archives:
-        path = args.output / archive.name
-        with archive.open("rb") as src, path.open("xb") as dest:
-            shutil.copyfileobj(src, dest)
-        print(path, flush=True)
+    with archive.open("rb") as src, path.open("xb") as dest:
+        shutil.copyfileobj(src, dest)
+    print(path, flush=True)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--variant", choices=("cli", "full", "both"), default="both")
     parser.add_argument("--release-tag", help="Server 发版标签，例如 v4.0.0-pre.2")
     parser.add_argument(
-        "--workbench", type=Path, help="工作台发布清单或锁定记录（静态 ZIP 在旁边）"
+        "--workbench",
+        type=Path,
+        required=True,
+        help="工作台发布清单或锁定记录（静态 ZIP 在旁边）",
     )
     parser.add_argument(
-        "--web-only", type=Path, help="仅更换工作台时提供本平台原 full 压缩包"
+        "--web-only",
+        type=Path,
+        help="仅更换工作台时提供本平台原压缩包，输出到独立目录试用",
     )
     parser.add_argument(
         "--output", type=Path, default=ROOT / "dist", help="成品输出目录"
@@ -263,12 +253,6 @@ def main() -> None:
         help="构建暂存父目录",
     )
     args = parser.parse_args()
-    if args.web_only and args.variant != "full":
-        parser.error("--web-only 必须同时指定 --variant full")
-    if args.variant != "cli" and not args.workbench:
-        parser.error(
-            "完整版需要 --workbench 清单或锁定记录。只构建命令行请指定 --variant cli"
-        )
     try:
         build(args)
     except (OSError, ValueError, BadZipFile, tarfile.TarError) as exc:

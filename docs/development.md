@@ -10,7 +10,7 @@ V4 要求 **Python 3.15+**（默认标准 CPython），使用 [uv](https://docs.
 
 只需克隆 LAU。下方命令按 [uv.lock](../uv.lock) 从 PyPI 安装 [league-tools 3.0.1](https://pypi.org/project/league-tools/3.0.1/)、[lol-audio-event-semantics 0.1.0](https://pypi.org/project/lol-audio-event-semantics/0.1.0/) 和 [pyvgmstream 0.3.0](https://pypi.org/project/pyvgmstream/0.3.0/)。Windows x64、Linux x86_64 和 macOS arm64 可使用这三个库的预编译包。
 
-工作台依赖组 `workbench` 还包含 `riotmanifest` 3.0.0 和 `urllib3`。开发环境和完整版打包环境自动安装。命令行便携包和第三方 Python 包不带这两项。
+工作台依赖组 `workbench` 还包含 `riotmanifest` 3.0.0 和 `urllib3`。开发环境和打包环境自动安装。第三方 Python 包不带这两项。
 
 如果本地仍使用缺少 macOS arm64 预编译包的旧锁文件，请更新到当前仓库的 `uv.lock` 后重新执行 `uv sync --locked`。
 
@@ -48,7 +48,7 @@ uv run --locked lau-dev --workbench "D:\Projects\lol-audio-unpack-workbench" --p
 
 ## 安装工作台页面
 
-**使用已构建的工作台运行和打包 LAU 都无需 Node.js。** `full` 便携包已经带有可离线使用的工作台。从源码运行带页面的 `lau-web` 或直接运行 `lau-dev` 时，先安装一次页面。CLI、Python API、无头模式及指定了 `--workbench` 的开发命令可以跳过这一步。
+**使用已构建的工作台运行和打包 LAU 都无需 Node.js。** 便携包已经带有可离线使用的工作台。从源码运行带页面的 `lau-web` 或直接运行 `lau-dev` 时，先安装一次页面。CLI、Python API、无头模式及指定了 `--workbench` 的开发命令可以跳过这一步。
 
 从[工作台发行页](https://github.com/Virace/lol-audio-unpack-workbench/releases)取同一版本的 `-manifest.json` 与 `-static.zip`，保存在同一目录，保留原文件名。本地联调时，可按[工作台仓库的交付说明](https://github.com/Virace/lol-audio-unpack-workbench/blob/main/RELEASING.md)取得这两个文件。请确认来源，清单里的摘要用于校验内容。
 
@@ -128,9 +128,9 @@ uv sync --locked --group package @wheels
 uv run --no-sync python -B tools/package_app.py --workbench $web
 ~~~
 
-- 默认同时生成 `cli` 与 `full` 两个便携包（Windows 为 `.zip`，Linux / macOS 为 `.tar.gz`），输出至 `dist/`。已有同名文件时用 `--output` 指定新目录，`--work-dir` 可另设构建暂存目录。
-- 只构建命令行用 `uv run --no-sync python -B tools/package_app.py --variant cli`，无需工作台包。只构建完整版则在上例加 `--variant full`。两个包都带项目和依赖许可，完整版另含页面及其依赖许可。
-- 打包前核对三个共用原生扩展的实际加载路径和安装清单摘要。完整版还会核对 `riotmanifest` 原生扩展与 `urllib3`，在 `BUILD.json` 中记录五项依赖。两种成品均用包内 `lau` 加载这三个扩展并检索亚索 R 事件，无需游戏文件。事件分类库的 `LICENSE`、`NOTICE` 和 `THIRD_PARTY_NOTICES` 位于 `licenses/lol-audio-event-semantics/`。
+- 在 `dist/` 生成当前平台的一个便携包，含 `lau`、`lau-web`、工作台页面和依赖许可。Windows 使用 ZIP，Linux 和 macOS 使用 tar.gz。
+- 已有同名文件时用 `--output` 指定新目录。`--work-dir` 可另设构建暂存目录。
+- 打包前核对三个共用原生扩展的实际加载路径和安装清单摘要。还会核对 `riotmanifest` 原生扩展与 `urllib3`，在 `BUILD.json` 中记录五项依赖。使用包内 `lau` 加载这三个扩展并检索亚索 R 事件，无需游戏文件。事件分类库的 `LICENSE`、`NOTICE` 和 `THIRD_PARTY_NOTICES` 位于 `licenses/lol-audio-event-semantics/`。
 - 按发版标签命名时加 `--release-tag v4.0.0-pre.2`。便携包使用 Server 版本 `4.0.0-pre.2`，Python 包和锁文件中的规范版本号为 `4.0.0rc2`。
 - Linux 打包时用 `readelf`，macOS 的[发布构建](../.github/workflows/release-build.yml)用 `otool`，检查解码扩展是否意外链接了外部 Vorbis 或 Ogg。
 
@@ -140,11 +140,11 @@ uv run --no-sync python -B tools/package_app.py --workbench $web
 
 启用时，默认分支须包含调度工作流。在 GitHub 设置环境 `macos-arm-retry` 的等待时间为 120 分钟。使用 M2 时，在 Codemagic 个人账户关联本仓的 [codemagic.yaml](../codemagic.yaml)，在 GitHub Actions 配置变量 `CODEMAGIC_APP_ID` 和密钥 `CODEMAGIC_API_TOKEN`。缺少令牌、免费分钟耗尽或 M2 排队 30 分钟仍未启动时，回到 GitHub，每隔至少两小时重试，最多三次。未配置等待时间时脚本拒绝提前重试。Codemagic 只负责编译和验证，上传权限仍在 GitHub。
 
-Mac 按本次固定的工作台记录取回公开附件并核对摘要。只更新 full 时，还会按原包摘要核对旧版文件。Codemagic 只能读取已公开的原版 full，无法访问草稿。
+Mac 按本次固定的工作台记录取回公开附件并核对摘要。仅试换工作台 时，还会按原包摘要核对旧版文件。Codemagic 只能读取已公开的原便携包，无法访问草稿。
 
 ### 离线签名与核验更新清单
 
-便携 full 在 `capabilities.features` 中声明 `lauUpdate`。同源 JSON POST 的五个操作为 `lau-update-status`、`check-lau-update`、`lau-update-notes`、`lau-update-settings` 和 `lau-update-reminder`。源码与开发服务不声明。CLI 和工作台将偏好、提醒、最近结果及防回退基线保存在配置目录的 `v4-updates.sqlite3`，与媒体库分开。自动检查按发起时间间隔 24 小时，手查复用同一进行中的检查。预设和自定义 HTTPS 代理会看到请求。换线后需重新检查。
+便携包在 `capabilities.features` 中声明 `lauUpdate`。同源 JSON POST 的五个操作为 `lau-update-status`、`check-lau-update`、`lau-update-notes`、`lau-update-settings` 和 `lau-update-reminder`。源码与开发服务不声明。CLI 和工作台将偏好、提醒、最近结果及防回退基线保存在配置目录的 `v4-updates.sqlite3`，与媒体库分开。自动检查按发起时间间隔 24 小时，手查复用同一进行中的检查。预设和自定义 HTTPS 代理会看到请求。换线后需重新检查。
 
 本版源码已固定发行公钥。便携包只读取安装版本所属渠道的签名清单，预览版无需等待首份稳定清单。缺失、验签失败或版本回退时不给出下载链接。CNB 线路仍关闭，需另验公开清单、对应附件和大陆线路。
 
@@ -154,7 +154,7 @@ Mac 按本次固定的工作台记录取回公开附件并核对摘要。只更�
 uv run --locked --script tools/sign_update.py verify tools/examples/update-example.json --channel stable --public-key tools/examples/update-example.pem --first
 ```
 
-显示「仅清单已核验」表示签名、仓库、渠道、发布时间和六件附件的描述均符合要求。另加 `--packages 目录` 才会逐件核对文件长度和 SHA-256。首次准备 Python 与依赖后可在 `--locked` 后加 `--offline`。工具本身只读本地输入，失败退出码非零，缺文件、校验失败或离线未取得清单时无法判断是否最新。
+显示「仅清单已核验」表示签名、仓库、渠道、发布时间和三件附件的描述均符合要求。另加 `--packages 目录` 才会逐件核对文件长度和 SHA-256。首次准备 Python 与依赖后可在 `--locked` 后加 `--offline`。工具本身只读本地输入，失败退出码非零，缺文件、校验失败或离线未取得清单时无法判断是否最新。
 
 **首次生成发行密钥。** 在可信的本机终端运行一次。用密码管理器生成独立的长随机口令，按提示输入两次，输入时不回显。
 
@@ -178,7 +178,7 @@ uv run --locked python -B tools/setup_update_secrets.py
 
 GitHub 只能回读名称。写入中断时用 `--check` 核对，确认要用同一对密钥重写两项后加 `--replace`。已有不同公钥时停止。
 
-**准备发行输入。** 在对应标签的源码和依赖锁下，先核对公开发行与标签实际指向的提交。保存 GitHub REST `repos/Virace/lol-audio-unpack/releases/tags/{tag}` 的完整 JSON 到 `release.json`。把原始六件包和同次发布的 `lol-audio-unpack-<Server>-workbench.json` 放在 `packages/`，保留文件名。工具比对发行附件摘要、三个 full 的 BUILD.json、工作台锁和本地构建输入。缺记录的早期版本不能签。CLI 按同一发行的摘要核对。后续追加的 `-web-` 包不替换原 full。
+**准备发行输入。** 在对应标签的源码和依赖锁下，先核对公开发行与标签实际指向的提交。保存 GitHub REST `repos/Virace/lol-audio-unpack/releases/tags/{tag}` 的完整 JSON 到 `release.json`。把原始三件包和同次发布的 `lol-audio-unpack-<Server>-workbench.json` 放在 `packages/`，保留文件名。工具比对发行附件摘要、三个包内的 BUILD.json、工作台锁和本地构建输入。缺记录的早期版本不能签。仅替换页面的试包不能签发。
 
 以下为 POSIX shell 的首次签名示例。`TAG` 和 `SUMMARY` 分别填已核对的稳定标签和最多 500 字的摘要。`PUBLIC_KEY` 指向独立核准的 Ed25519 公钥 PEM。指定 `--private-key` 时在终端输入口令，工具直接解锁加密文件。已有受控密钥提供方仍可省略该选项，用管道向标准输入提供未加密的 PKCS#8 PEM。命令只创建新文件。
 
@@ -189,15 +189,15 @@ uv run --locked --script tools/sign_update.py verify lau-update.json --channel s
 
 **接入与轮换。** 只在确无历史基线时用 `--first`。以后两个命令都换成 `--previous 上次通过的清单`，每次修改递增修订。按 stable 和 preview 分开保存，切换镜像沿用同渠道基线。相同修订仅接受相同载荷，拒绝降版及同版本更换原包。轮换时先分发带两把受信公钥的验证器，用两次 `--public-key` 过渡，更新基线后再撤旧钥。泄露时通过独立可信渠道更新信任和基线。样例公钥不能用于发行。
 
-[验签模块](../lol_audio_unpack/updates/manifest.py)对 payload 按键排序，使用 UTF-8 紧凑 JSON，保留非 ASCII 字符。Ed25519 签名输入为 ASCII `lol-audio-unpack/update/v1`、一个零字节及该 JSON。signature 用标准 Base64，key_id 是原始公钥的 SHA-256 小写十六进制。整份清单最多 256 KiB。将 notes 当作纯文本。只按固定仓库、版本标签和文件名构造地址，代理只改变传输路径。镜像用同一份签名清单，先回读并核对六件，再提供该版入口。
+[验签模块](../lol_audio_unpack/updates/manifest.py)对 payload 按键排序，使用 UTF-8 紧凑 JSON，保留非 ASCII 字符。Ed25519 签名输入为 ASCII `lol-audio-unpack/update/v1`、一个零字节及该 JSON。signature 用标准 Base64，key_id 是原始公钥的 SHA-256 小写十六进制。整份清单最多 256 KiB。将 notes 当作纯文本。只按固定仓库、版本标签和文件名构造地址，代理只改变传输路径。镜像用同一份签名清单，先回读并核对三件，再提供该版入口。
 
 ### 自动发行与凭据自检
 
 在默认分支 `v4-pre` 上手动运行 [release-publish](../.github/workflows/release-publish.yml)，只在 `release` 环境核对密钥对、客户端公钥和 CNB 读取权限，并匿名回读 pre.1 原包。此操作不发版，也不能证明令牌可写。首次启用前应限制发布分支和版本标签的写权限，核对文档部署目标以及两站的 `lau-updates` 分支。后者只存放签名清单，首次写入时创建。
 
-**推送与项目版本匹配的 V4 标签会公开发行并触发文档部署。** 试构建请用分支或手动运行 [release-build](../.github/workflows/release-build.yml)。标签任务固定工作台、核对三平台包和页面，上传草稿及本轮构建锁。成功后由默认分支上的发布流程核对标签提交、分支归属、六个包及原始锁，公开 Release，再对照公开快照签名并独立核验。分支试包、仅换 Web 和手动凭据检查都不进入这条路径。
+**推送与项目版本匹配的 V4 标签会公开发行并触发文档部署。** 试构建请用分支或手动运行 [release-build](../.github/workflows/release-build.yml)。标签任务固定工作台、核对三平台包和页面，上传草稿及本轮构建锁。成功后由默认分支上的发布流程核对标签提交、分支归属、三个包及原始锁，公开 Release，再对照公开快照签名并独立核验。分支试包、仅换 Web 和手动凭据检查都不进入这条路径。
 
-清单使用 `lau-updates` 分支下的 `stable.json` 或 `preview.json`，只快进，不改原包或标签。GitHub 用 raw.githubusercontent.com，CNB 用 `/-/git/raw/`。GitHub 匿名回读通过后分别启动文档部署和 CNB 镜像。镜像需先逐件校验六个匿名下载，随后写入同一份清单。失败时检查原运行记录，修复原因后重跑失败任务。已发布的 GitHub 版本保留。
+清单使用 `lau-updates` 分支下的 `stable.json` 或 `preview.json`，只快进，不改原包或标签。GitHub 用 raw.githubusercontent.com，CNB 用 `/-/git/raw/`。GitHub 匿名回读通过后分别启动文档部署和 CNB 镜像。镜像需先逐件校验三个匿名下载，随后写入同一份清单。失败时检查原运行记录，修复原因后重跑失败任务。已发布的 GitHub 版本保留。
 
 两个渠道的清单都没有到期日，无需续签。内容不变时重跑复用原文，内容变化时递增该渠道的修订号。客户端的检查结果只缓存 24 小时，复查失败时不提供下载链接。签名能核对来源和内容，无法证明镜像已同步到最新版本。
 
@@ -206,18 +206,18 @@ uv run --locked --script tools/sign_update.py verify lau-update.json --channel s
 在 `v4-pre` 手动运行 [CNB mirror](../.github/workflows/cnb-mirror.yml)，填已发布的 GitHub 标签，先保持 `apply` 关闭。脚本需要 Git、能读取源仓的 GitHub CLI 和专用于 [CNB 目标仓](https://cnb.cool/Virace-OpenSource/lol-audio-unpack) 的 `LAU_CNB_MIRROR_TOKEN`。在 Actions 用同名 Secret。本地由凭据管理器注入当前进程。按 [CNB 令牌说明](https://docs.cnb.cool/zh/guide/access-token.html) 限定仓库与有效期，写入需要 `repo-code` 和 `repo-release` 的读写权限。即使只预览，查询发行详情也需要认证。脚本不读取个人 `CNB_TOKEN`。
 
 ```sh
-uv run --no-project --python 3.15 python -B tools/cnb_mirror.py v4.0.0-pre.1
+uv run --no-project --python 3.15 python -B tools/cnb_mirror.py "$TAG"
 ```
 
-预览在 `.temp/cnb-mirror/` 下独立抓取标签，列出缺件并匿名回读已有包。核对标签、提交与差异后，开启 `apply` 或在同一命令末尾加 `--apply` 写入。普通发行只传标签、说明和六个原包。构建记录留在 GitHub，首个预发布版缺记录，只允许按原提交镜像。仅换工作台时先核对原版六件，再指定 `web_version` 或 `--web-version 版本号`，不带 v。只追加三个对应的 full，保留原包和已发布的说明。
+预览在 `.temp/cnb-mirror/` 下独立抓取标签，列出缺件并匿名回读已有包。核对标签、提交与差异后，开启 `apply` 或在同一命令末尾加 `--apply` 写入。普通发行只传标签、说明和三个原包。构建记录留在 GitHub。pre.1 的历史六件仅供只读核对。试换工作台的包不进入镜像。
 
 CNB 草稿附件也可能公开。工具跳过 GitHub 草稿和试包，逐件核对来源、大小和 SHA-256，匿名下载通过后才发布草稿。只有 GitHub 当前最新稳定版可设为最新。超时后先重查，再用相同输入补缺。同名异物、标签或草稿冲突时停止，人工核对。此流程独立于 GitHub 发版，不签名、不发布更新索引，也不自动启用客户端线路。
 
 ### 固定多平台构建输入
 
-LAU 发版时选一次工作台版本。`win-amd64`、`linux-x86_64`、`macos-arm64` 共用同一份固定记录和静态包，常规发版共六个便携包。各平台使用同一份 `uv.lock`。
+LAU 发版时选一次工作台版本。`win-amd64`、`linux-x86_64`、`macos-arm64` 共用同一份固定记录和静态包，常规发版共三个便携包。各平台使用同一份 `uv.lock`。
 
-完整版的 `BUILD.json` 为三个原生依赖分别记录版本、发行文件名和锁定摘要。目前三个平台都使用预编译包（`wheel`）。若以后锁定的事件分类库没有 macOS arm64 wheel，允许从锁内源码包构建并记录 `sdist`。汇总成品和仅更新工作台时都会按目标平台核对这些记录。下例只生成本地构建输入。
+便携包的 `BUILD.json` 为原生依赖分别记录版本、发行文件名和锁定摘要。目前三个平台都使用预编译包（`wheel`）。若以后锁定的事件分类库没有 macOS arm64 wheel，允许从锁内源码包构建并记录 `sdist`。汇总成品和仅更新工作台时都会按目标平台核对这些记录。下例只生成本地构建输入。
 
 ~~~powershell
 $lock = '.temp/workbench/workbench-lock.json'
@@ -229,19 +229,19 @@ uv run --locked python -B tools/workbench.py verify $lock
 
 保留固定记录及其同目录附件。重跑或补平台时，在相同的 Server 提交上将 `$lock` 传给 `--workbench`。要用原记录补取同一份公开附件，可运行 `uv run --locked python -B tools/workbench.py pin --locked $lock --output $lock`，预览前端仍需加 `--allow-prerelease`。本地制包时需自行保留静态包。升级时另选新的记录路径。
 
-### 仅更新完整版
+### 仅试换工作台
 
-工作台发布不会触发 LAU 发版，也不会改动已下载的页面。只替换前端时，在原 Server 版本的源码上提供同一平台的旧完整版和新工作台清单。脚本核对旧包内的 `BUILD.json` 和文件内容，复用原程序及依赖。把示例路径换为实际文件。
+工作台发布不会触发 LAU 发版，也不会改动已下载的页面。只替换前端时，在原 Server 版本的源码上提供同一平台的原便携包和新工作台清单。脚本核对旧包内的 `BUILD.json` 和文件内容，复用原程序及依赖。把示例路径换为实际文件。
 
 ~~~powershell
-$previous = 'D:\Builds\previous\lol-audio-unpack-4.0.0-pre.2-win-amd64-full.zip'
+$previous = 'D:\Builds\previous\lol-audio-unpack-4.0.0-pre.2-win-amd64.zip'
 $next = 'D:\Builds\release\lol-audio-unpack-workbench-1.0.1-manifest.json'
-uv run --no-project --offline --python 3.15 python -B tools/package_app.py --variant full --workbench $next --web-only $previous
+uv run --no-project --offline --python 3.15 python -B tools/package_app.py --output dist/web-trial --workbench $next --web-only $previous
 ~~~
 
-例如 `lol-audio-unpack-4.0.0-pre.2-web-1.0.1-win-amd64-full.zip` 中，Server 仍为 `4.0.0-pre.2`，Web 为 `1.0.1`。组合号只用于区分完整版，标签和 Python 版本沿用 Server。
+试包与原包同名，保存在不同目录。`BUILD.json` 记录原包摘要与两次工作台版本。Server 版本不变，客户端不会提示本体升级。
 
-手动运行 `release-build` 时选择原 Server 标签，指定已公开的 `web_version`（不带 `v`）。原发行页须保留六个便携包和 `-workbench.json` 固定记录。默认只构建，明确开启 `publish` 后才追加三平台各一个 `full` 和新记录，保留旧附件和原 `cli`。
+手动运行 `release-build` 时选择原 Server 标签，指定已公开的 `web_version`（不带 `v`）。原发行须有三个便携包和同一份 `-workbench.json`。产物仅供验证，不追加到发行页。
 
 ## 作为第三方 Python 库分发
 

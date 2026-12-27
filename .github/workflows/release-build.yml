@@ -13,6 +13,7 @@ on:
       - '.github/scripts/verify_arm.py'
       - 'codemagic.yaml'
       - 'tools/package_app.py'
+      - 'lol_audio_unpack/updates/**'
       - 'tools/release_*.py'
       - 'tools/workbench*.py'
       - 'tools/freeze/**'
@@ -30,15 +31,11 @@ on:
         type: string
         default: "5"
       web_version:
-        description: '留空试构建两版。仅更新 full 时在原 Server 标签上指定已发布 Web 版本，不带 v'
+        description: '留空构建双入口包。原 Server 标签可指定已发布 Web 版本试包，不带 v，不发布'
         type: string
         default: ''
       allow_prerelease:
         description: '允许预览版 Server 选用预发布的 Web'
-        type: boolean
-        default: false
-      publish:
-        description: '仅更新 full 时，把新附件追加到所选 Server 标签（不开启只留构建产物）'
         type: boolean
         default: false
 
@@ -127,7 +124,7 @@ jobs:
           version: '0.13.17'
           enable-cache: false
 
-      - name: 只更新 full 时核对本平台原包
+      - name: 只试换工作台 时核对本平台原包
         if: env.WEB_VERSION != ''
         id: base
         env:
@@ -140,7 +137,7 @@ jobs:
         run: |
           uv sync --locked --group package --no-build-package league-tools --no-build-package pyvgmstream --no-build-package lol-audio-event-semantics --no-build-package riotmanifest
 
-      - name: 按固定输入构建普通便携包或仅更新 full
+      - name: 按固定输入构建普通便携包或仅试换工作台
         shell: bash
         env:
           TAG: ${{ needs.prepare.outputs.tag }}
@@ -150,9 +147,9 @@ jobs:
           args=(--workbench "release-input/$LOCK")
           if [[ -n "$TAG" ]]; then args+=(--release-tag "$TAG"); fi
           if [[ -n "$WEB_VERSION" ]]; then
-            uv run --no-project --python 3.15 python -B tools/package_app.py "${args[@]}" --variant full --web-only "$BASE"
+            uv run --no-project --python 3.15 python -B tools/package_app.py "${args[@]}" --web-only "$BASE"
           else
-            # 冻结前核对实际导入和安装记录，再分别从 CLI 和完整版加载各自依赖。
+            # 冻结前核对实际导入和安装记录，再从两个入口分别加载各自依赖。
             uv run --no-sync python -B tools/package_app.py "${args[@]}"
           fi
 
@@ -221,7 +218,7 @@ jobs:
           uv run --locked python -B tools/quality.py
 
       - name: 按构建记录补齐附件，新标签只创建草稿
-        if: github.ref_type == 'tag' && (github.event_name != 'workflow_dispatch' || (inputs.publish && inputs.web_version != ''))
+        if: github.ref_type == 'tag' && github.event_name != 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
         run: uv run --no-project --python 3.15 python -B tools/release_plan.py publish --input release-input

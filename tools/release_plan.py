@@ -1,4 +1,4 @@
-"""为 GitHub Actions 固定一次输入、核对三平台成品并按明确的清单补发附件。"""
+"""为 GitHub Actions 固定一次输入、核对三平台成品并按明确的清单补齐原件。"""
 
 import argparse
 import json
@@ -12,6 +12,7 @@ from pathlib import Path
 from release_packages import (
     PLATFORMS,
     check_dependencies,
+    check_names,
     checksum,
     expected_files,
     filename,
@@ -32,10 +33,11 @@ class Plan:
 
     def __post_init__(self):
         if self.tag:
+            require(self.tag != "v4.0.0-pre.1", "保留 pre.1 原发行，不重新构建或补传")
             require(self.tag == "v" + self.server, "请选择原 Server 标签")
         if self.update:
             version_order(self.update)
-            require(self.tag, "只更新 full 时请在原 Server 标签上运行")
+            require(self.tag, "只试换工作台时请在原 Server 标签上运行")
 
     @property
     def server(self) -> str:
@@ -43,11 +45,11 @@ class Plan:
 
     @property
     def files(self) -> list[str]:
-        return expected_files(self.server, self.update)
+        return expected_files(self.server)
 
     @property
     def lock(self) -> Path:
-        return self.folder / f"{prefix(self.server, self.update)}-workbench.json"
+        return self.folder / f"{prefix(self.server)}-workbench.json"
 
     def record(self) -> dict:
         record = load_bundle(self.lock, self.server).record
@@ -74,6 +76,7 @@ def release(tag: str) -> dict | None:
     if not response.strip():
         return None
     info = json.loads(response)
+    check_names(server_version(tag), (item["name"] for item in info["assets"]))
     info["assets"] = {
         item["name"]: item["digest"]
         for item in info["assets"]
@@ -94,9 +97,6 @@ def _attached_lock(plan: Plan, assets: dict) -> bytes | None:
     require("sha256:" + sha256(data).hexdigest() == assets[name], f"{name} 摘要不符")
     record = parse_manifest(data)
     validate_lock(record, plan.server, published=True)
-    require(
-        not plan.update or record["web"] == plan.update, "已发布的工作台与附件名不符"
-    )
     return data
 
 
@@ -111,7 +111,7 @@ def _baseline(plan: Plan, assets: dict) -> dict:
     require(plan.update != lock["web"], "原发布已包含这个 Web 版本")
     return {
         "workbench": lock,
-        "digests": {name: assets[name] for name in original.files if "-full." in name},
+        "digests": {name: assets[name] for name in original.files},
     }
 
 
@@ -120,7 +120,7 @@ def prepare(plan: Plan, *, replay: bool, allow_prerelease: bool) -> bool:
     plan.folder.mkdir(parents=True, exist_ok=True)
     info = release(plan.tag)
     assets = info["assets"] if info else {}
-    previous = _attached_lock(plan, assets)
+    previous = None if plan.update else _attached_lock(plan, assets)
     if previous and set(plan.files) <= assets.keys():
         print("所有预期便携包和工作台构建记录均已存在，跳过本次构建。")
         return False
@@ -160,7 +160,7 @@ def download_base(plan: Plan, *, public: bool = False) -> Path:
     """每个矩阵任务只取本平台原包，摘要以准备阶段的同一份 GitHub 记录为准。"""
     require(plan.update, "未选择仅更新工作台")
     baseline = json.loads((plan.folder / "baseline.json").read_bytes())
-    name = filename(plan.server, system_name(), "full")
+    name = filename(plan.server, system_name())
     target = plan.folder / name
     if public:
         # 外部机器只读公开的原版成品，不授予读取草稿或写入发布的权限。
@@ -184,9 +184,15 @@ def download_base(plan: Plan, *, public: bool = False) -> Path:
 def check_packages(plan: Plan, folder: Path) -> dict:
     """核对名称、数量及每个内置锁。仅换页面还必须对应原平台的那一份成品。"""
     record = plan.record()
-    actual = {p.name for p in folder.iterdir() if p.is_file() and p.stat().st_size}
+    actual = {p.name for p in folder.iterdir()}
     require(
-        actual == set(plan.files),
+        actual == set(plan.files)
+        and all(
+            (folder / name).is_file()
+            and (folder / name).stat().st_size
+            and not (folder / name).is_symlink()
+            for name in actual
+        ),
         f"便携包列表有差异 {sorted(actual ^ set(plan.files))}",
     )
     baseline = (
@@ -195,7 +201,7 @@ def check_packages(plan: Plan, folder: Path) -> dict:
         else None
     )
     for system in PLATFORMS:
-        path = folder / filename(plan.server, system, "full", plan.update)
+        path = folder / filename(plan.server, system)
         build = read_build(path)
         check_dependencies(build.get("dependencies"), system)
         require(
@@ -207,29 +213,30 @@ def check_packages(plan: Plan, folder: Path) -> dict:
             f"{path.name} 的构建记录与本次输入不符",
         )
         if baseline is not None:
-            original = filename(plan.server, system, "full")
+            original = filename(plan.server, system)
             require(
                 build["previous"]["file"] == original
                 and "sha256:" + build["previous"]["sha256"]
                 == baseline["digests"][original],
-                f"{path.name} 没有复用指定的原 full",
+                f"{path.name} 没有复用指定的原便携包",
             )
     return record
 
 
 def publish(plan: Plan, folder: Path) -> None:
     """已有文件只核对，不覆盖。先上传锁记录，便于部分失败后补齐同一版本。"""
-    require(plan.tag, "发布需要 Server 标签")
+    require(
+        plan.tag and not plan.update, "仅允许按 Server 标签发布原包，工作台试包不能发布"
+    )
     record = check_packages(plan, folder)
     title = f"Server {plan.server} · Web {record['web']}"
     info = release(plan.tag)
     assets = info["assets"] if info else {}
     previous = _attached_lock(plan, assets)
-    if plan.update:
+    expected = {name: "sha256:" + checksum(folder / name) for name in plan.files}
+    for name, digest in expected.items():
         require(
-            _baseline(plan, assets)
-            == json.loads((plan.folder / "baseline.json").read_bytes()),
-            "原 Server 附件在构建期间已变化",
+            name not in assets or assets[name] == digest, f"同名发行附件内容不符 {name}"
         )
     if previous:
         require(previous == plan.lock.read_bytes(), "已有构建记录与本次输入不符")
@@ -240,14 +247,10 @@ def publish(plan: Plan, folder: Path) -> None:
         if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", plan.tag):
             flags.append("--prerelease")
         gh("release", "create", plan.tag, *flags, str(plan.lock))
-    expected = {plan.lock.name: "sha256:" + checksum(plan.lock)}
+    expected[plan.lock.name] = "sha256:" + checksum(plan.lock)
     for name in plan.files:
         if name not in assets:
-            path = folder / name
-            gh("release", "upload", plan.tag, str(path))
-            expected[name] = "sha256:" + checksum(path)
-        else:
-            expected[name] = assets[name]
+            gh("release", "upload", plan.tag, str(folder / name))
     final = release(plan.tag)
     require(
         final and expected.items() <= final["assets"].items(),

@@ -29,7 +29,14 @@ from cryptography.hazmat.primitives.serialization import (
     load_pem_private_key,
     load_pem_public_key,
 )
-from release_packages import PLATFORMS, check_dependencies, filename, prefix, read_build
+from release_packages import (
+    PLATFORMS,
+    check_dependencies,
+    check_names,
+    filename,
+    prefix,
+    read_build,
+)
 from workbench_package import (
     MAX_MANIFEST,
     parse_manifest,
@@ -65,6 +72,7 @@ def published_assets(release: dict, version: str) -> dict:
         name = item["name"]
         require(name not in assets, f"发行附件重名 {name}")
         assets[name] = item
+    check_names(version, assets)
     return assets
 
 
@@ -83,7 +91,7 @@ def attached(assets: dict, name: str) -> tuple[int, str]:
 
 
 def check_builds(folder: Path, version: str, assets: dict, commit: str) -> dict:
-    """在同版本依赖锁下复核三个原 full。单换 Web 的追加附件不能替代原件。"""
+    """在同版本依赖锁下复核三平台原包。工作台试包不能替代原件。"""
     name = prefix(version) + "-workbench.json"
     size, digest = attached(assets, name)
     raw = read_bytes(folder / name, MAX_MANIFEST)
@@ -97,7 +105,7 @@ def check_builds(folder: Path, version: str, assets: dict, commit: str) -> dict:
         "构建版本、提交或本地源码和依赖锁不符",
     )
     for platform in PLATFORMS:
-        path = folder / filename(version, platform, "full")
+        path = folder / filename(version, platform)
         build = read_build(path)
         require(
             type(build["schema"]) is int
@@ -114,25 +122,24 @@ def check_builds(folder: Path, version: str, assets: dict, commit: str) -> dict:
 
 
 def prepare(args: argparse.Namespace) -> dict:
-    """发行快照来自 GitHub Release API。先核对六个原包，再读取包内记录。"""
+    """发行快照来自 GitHub Release API。先核对三个原包，再读取包内记录。"""
     release = parse_manifest(read_bytes(args.release, MAX_MANIFEST))
     version = release["tag_name"].removeprefix("v")
     version_order(version)
     assets = published_assets(release, version)
     files = []
     for platform in PLATFORMS:
-        for package in ("cli", "full"):
-            name = filename(version, platform, package)
-            size, digest = attached(assets, name)
-            files.append(
-                {
-                    "platform": platform,
-                    "package": package,
-                    "filename": name,
-                    "bytes": size,
-                    "sha256": digest,
-                }
-            )
+        name = filename(version, platform)
+        size, digest = attached(assets, name)
+        files.append(
+            {
+                "platform": platform,
+                "package": "full",
+                "filename": name,
+                "bytes": size,
+                "sha256": digest,
+            }
+        )
     payload = {
         "schema": 1,
         "repository": REPOSITORY,
@@ -259,7 +266,7 @@ def run(args: argparse.Namespace) -> None:
             verify_files(payload, args.packages)
     print(
         f"{payload['channel']} {payload['version']} r{payload['revision']} · "
-        + ("清单及六件原包已核验" if args.packages else "仅清单已核验")
+        + ("清单及三件原包已核验" if args.packages else "仅清单已核验")
     )
 
 
@@ -275,7 +282,7 @@ def main() -> None:
     )
     create = operations.add_parser("sign", help="用加密私钥或受控管道签发清单")
     create.add_argument("--private-key", type=Path, help="加密 PEM 私钥，交互输入口令")
-    check = operations.add_parser("verify", help="只读取公钥、清单及可选的六个原包")
+    check = operations.add_parser("verify", help="只读取公钥、清单及可选的三个原包")
     for command in (create, check):
         command.add_argument("--channel", choices=("stable", "preview"), required=True)
         command.add_argument("--public-key", action="append", required=True, type=Path)

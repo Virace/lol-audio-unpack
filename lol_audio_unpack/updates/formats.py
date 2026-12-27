@@ -50,15 +50,15 @@ def parse_manifest(data: bytes) -> dict:
     return result
 
 
-def prefix(server: str, update: str = "") -> str:
-    return f"lol-audio-unpack-{server}" + (f"-web-{update}" if update else "")
+def prefix(server: str) -> str:
+    return f"lol-audio-unpack-{server}"
 
 
-def filename(server: str, system: str, variant: str, update: str = "") -> str:
-    """常规包只按 Server 命名，同版新 Web 只允许新增独立的 full。"""
-    require(not update or variant == "full", "只更新工作台时不能构建 CLI")
-    suffix = ".zip" if system.startswith("win") else ".tar.gz"
-    return f"{prefix(server, update)}-{system}-{variant}{suffix}"
+def filename(server: str, system: str) -> str:
+    """同一平台的命令行和工作台共用一个下载目标。"""
+    require(system in PLATFORMS, "不支持的平台")
+    suffix = ".zip" if system == "win-amd64" else ".tar.gz"
+    return f"{prefix(server)}-{system}{suffix}"
 
 
 def checksum(path: Path) -> str:

@@ -6,7 +6,7 @@
 
 This preview has no active update feed yet. Get new versions manually from Releases. Portable builds with update checking share background results with the CLI. An offline connection, expired manifest or failed signature check leaves search, playback and export available. Downloads and installation remain manual.
 
-Extract the **full** portable archive into a writable folder. It includes the pages, search terms and decoders for offline use. Run `lau-web.exe` on Windows or `./lau-web` on Linux and macOS. For a source checkout, [install a matching workbench package](development.md#install-the-workbench) and run `uv run --locked lau-web` from the repository root.
+Extract the portable archive into a writable folder. It includes the pages, search terms and decoders for offline use. Run `lau-web.exe` on Windows or `./lau-web` on Linux and macOS. For a source checkout, [install a matching workbench package](development.md#install-the-workbench) and run `uv run --locked lau-web` from the repository root.
 
 Open the URL printed in the terminal, normally `http://127.0.0.1:17632/`. Use `--port 0` to pick an available port. Keep the terminal open while you work. Press `Ctrl+C` there to stop the service. The workbench runs on this computer and can access local files. Keep the port local.
 
@@ -45,7 +45,7 @@ Use the source menu to change audio languages. Manifests leave your default game
 
 ### If your browser asks for folder access
 
-In the local `full` build, LAU reads files directly. Choose a folder or enter its path. These additional prompts apply to the basic integration example in the [workbench repository](https://github.com/Virace/lol-audio-unpack-workbench).
+In the local portable build, LAU reads files directly. Choose a folder or enter its path. These additional prompts apply to the basic integration example in the [workbench repository](https://github.com/Virace/lol-audio-unpack-workbench).
 
 - **Read access**. Choose the game folder or drop one folder. If prompted, check the folder and allow read access. A drop may require another click to grant access. You can reselect after cancelling, declining or revoking access. Switching sources invalidates the previous request.
 - **Write access**. The game folder stays read-only. To save to a folder, choose a separate writable destination. If you choose **Download**, check your browser for the result.

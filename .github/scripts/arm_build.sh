@@ -34,25 +34,24 @@ if [[ "$setup" == rust ]]; then
   cargo --version
 fi
 args=(--workbench "release-input/$RELEASE_VERSION" --release-tag "$tag")
-expected=2
 if [[ -f release-input/baseline.json ]]; then
-  base=(release-input/*-macos-arm64-full.tar.gz)
+  base=(release-input/*-macos-arm64.tar.gz)
   [[ ${#base[@]} == 1 ]]
-  expected=1
   uv run --no-project --python 3.15 python -B tools/package_app.py "${args[@]}" \
-    --variant full --web-only "${base[0]}"
+    --web-only "${base[0]}"
 else
   uv sync --locked --group package --no-build-package league-tools --no-build-package pyvgmstream --no-build-package riotmanifest
   uv run --no-sync python -B -c 'from lol_audio_unpack.web.picker import _MAC_PICK; print(_MAC_PICK)' > "$RUNNER_TEMP/picker.applescript"
   osacompile -o "$RUNNER_TEMP/picker.scpt" "$RUNNER_TEMP/picker.applescript"
   uv run --no-sync python -B tools/package_app.py "${args[@]}"
 fi
-archives=(dist/*-macos-arm64-*.tar.gz)
-[[ ${#archives[@]} == "$expected" ]] || { echo "::error::缺少 macOS 便携包"; exit 1; }
+archives=(dist/*-macos-arm64.tar.gz)
+[[ ${#archives[@]} == 1 ]] || { echo "::error::缺少 macOS 便携包"; exit 1; }
 for archive in "${archives[@]}"; do
   tar -xzf "$archive" -C "$RUNNER_TEMP"
   bundle="$RUNNER_TEMP/$(basename "$archive" .tar.gz)"
   lipo "$bundle/lau" -verify_arch arm64
+  lipo "$bundle/lau-web" -verify_arch arm64
   native=("$bundle"/lib/pyvgmstream/_native*.so)
   [[ -f "${native[0]}" ]] || { echo "::error::$archive 缺少解码器"; exit 1; }
   # 解码器静态链接 Vorbis 和 Ogg，便携包应能脱离 Homebrew 运行。
@@ -72,7 +71,7 @@ done
 # 两种构建机交回完全相同的归档结构，统一由 GitHub 核对。
 cd dist
 files=(*.tar.gz)
-[[ ${#files[@]} == $expected ]]
+[[ ${#files[@]} == 1 ]]
 git rev-parse HEAD > source-commit.txt
 shasum -a 256 "${files[@]}" > SHA256SUMS
 zip -q -0 "$root/macos-arm-release.zip" "${files[@]}" source-commit.txt SHA256SUMS

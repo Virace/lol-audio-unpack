@@ -2,13 +2,13 @@
 
 [All guides](README.md) · [Audio workbench](workbench.md) · [CLI quick start](cli-package.md) · [简体中文](../development.md)
 
-The [portable `full` build](../../README.en.md#download-portable-builds) includes everything you need to run the workbench offline. Follow this guide to run from a checkout, change the workbench or create portable builds.
+The [portable build](../../README.en.md#download-portable-builds) includes everything you need to run the workbench offline. Follow this guide to run from a checkout, change the workbench or create portable builds.
 
 ## Set up the Python environment
 
 Clone LAU and run the commands below from its root with standard CPython 3.15 and [uv](https://docs.astral.sh/uv/getting-started/installation/). The [lock file](../../uv.lock) selects the PyPI releases of [league-tools 3.0.1](https://pypi.org/project/league-tools/3.0.1/), [lol-audio-event-semantics 0.1.0](https://pypi.org/project/lol-audio-event-semantics/0.1.0/) and [pyvgmstream 0.3.0](https://pypi.org/project/pyvgmstream/0.3.0/). All three have prebuilt wheels for Windows x64, Linux x86_64 and macOS arm64.
 
-The `workbench` dependency group adds `riotmanifest` 3.0.0 and `urllib3` to development and packaging environments. The standalone CLI archive and the Python API package omit both.
+The `workbench` dependency group adds `riotmanifest` 3.0.0 and `urllib3` to development and packaging environments. The Python API package omits both.
 
 If your old lock file lacks the macOS arm64 wheel, use the current repository’s `uv.lock` and run `uv sync --locked` again.
 
@@ -111,11 +111,11 @@ uv sync --locked --group package @wheels
 uv run --no-sync python -B tools/package_app.py --workbench $web
 ~~~
 
-The default produces `cli` and `full` in `dist/` for the current platform. If an archive of that name already exists, use `--output` with a fresh directory. Set `--work-dir` to choose a staging directory.
+The build writes one archive to `dist/` for the current platform. Both `lau` and `lau-web`, the page bundle and licenses are included. Use `--output` to choose a fresh directory and `--work-dir` to set the staging directory.
 
-Use `--variant full` for the complete build alone. For a standalone CLI, run `uv run --no-sync python -B tools/package_app.py --variant cli` without a workbench. Both variants include licenses. The full build also includes the page bundle and its licenses. Use `--release-tag v4.0.0-pre.2` to set the Server release version for packaging. Its normalized Python version is `4.0.0rc2`.
+Use `--release-tag v4.0.0-pre.2` to set the Server version. Its normalized Python version is `4.0.0rc2`.
 
-Before freezing, the packager checks each native extension’s actual import path and file hash against its installation record. It then runs the bundled `lau` in each variant to load the three shared extensions and search for a Yasuo R event without game files. The full build also checks the `riotmanifest` extension and `urllib3` and records all five dependencies in `BUILD.json`. The classifier’s `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES` are in `licenses/lol-audio-event-semantics/`.
+Before freezing, the packager checks each native extension’s actual import path and file hash against its installation record. It then runs the bundled `lau` to load the three shared extensions and search for a Yasuo R event without game files. It also checks the `riotmanifest` extension and `urllib3` and records all five dependencies in `BUILD.json`. The classifier’s `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES` are in `licenses/lol-audio-event-semantics/`.
 
 ### Apple Silicon builds and retries
 
@@ -123,11 +123,11 @@ The [macOS ARM64 workflow](../../.github/workflows/macos-arm.yml) starts on GitH
 
 Put the workflow on the default branch and set a 120-minute wait timer on the GitHub environment `macos-arm-retry`. For M2, connect the repository and its [codemagic.yaml](../../codemagic.yaml) to a personal Codemagic account. Set the Actions variable `CODEMAGIC_APP_ID` and secret `CODEMAGIC_API_TOKEN`. If the token is absent, free minutes run out or M2 waits 30 minutes without starting, GitHub retries up to three times at least two hours apart. The script rejects early retries. Release permissions stay on GitHub.
 
-The Mac build restores the original workbench record and checks its public asset against the pinned hash. A Web-only update also checks the previous full archive against its recorded digest. Codemagic needs that archive to be public and available. It cannot read a draft.
+The Mac build restores the original workbench record and checks its public asset against the pinned hash. A Web-only update also checks the previous archive against its recorded digest. Codemagic needs that archive to be public and available. It cannot read a draft.
 
 ### Sign and verify update manifests offline
 
-Portable full builds advertise `lauUpdate` in `capabilities.features`. The five same-origin JSON POST operations are `lau-update-status`, `check-lau-update`, `lau-update-notes`, `lau-update-settings` and `lau-update-reminder`. Source and development servers omit this feature. The CLI and workbench share preferences, reminders, recent results and rollback baselines in `v4-updates.sqlite3` in the configuration directory. Automatic attempts are spaced 24 hours apart. Manual requests share an active check. Preset and custom HTTPS proxies see the requests. Check again after switching sources.
+Portable builds advertise `lauUpdate` in `capabilities.features`. The five same-origin JSON POST operations are `lau-update-status`, `check-lau-update`, `lau-update-notes`, `lau-update-settings` and `lau-update-reminder`. Source and development servers omit this feature. The CLI and workbench share preferences, reminders, recent results and rollback baselines in `v4-updates.sqlite3` in the configuration directory. Automatic attempts are spaced 24 hours apart. Manual requests share an active check. Preset and custom HTTPS proxies see the requests. Check again after switching sources.
 
 The source pins the release public key. Portable builds request only their own channel's signed manifest, so previews work before the first stable manifest exists. Missing, invalid or rolled-back manifests provide no download link. The CNB route remains disabled pending verification of the public index, archives and mainland China connectivity.
 
@@ -137,7 +137,7 @@ The [signing tool](../../tools/sign_update.py) uses a [separate uv script lock](
 uv run --locked --script tools/sign_update.py verify tools/examples/update-example.json --channel stable --public-key tools/examples/update-example.pem --first
 ```
 
-This checks the signature, repository, channel, publication time and all six package descriptions. Add `--packages DIRECTORY` to check each local file's size and SHA-256. After uv has cached Python and the dependencies, add `--offline` after `--locked`. The tool reads only local inputs. Errors exit nonzero. A missing or invalid manifest cannot establish that an installation is current.
+This checks the signature, repository, channel, publication time and all three package descriptions. Add `--packages DIRECTORY` to check each local file's size and SHA-256. After uv has cached Python and the dependencies, add `--offline` after `--locked`. The tool reads only local inputs. Errors exit nonzero. A missing or invalid manifest cannot establish that an installation is current.
 
 **Generate the release keys once.** Run this in a trusted local terminal. Use a password manager to generate a long, unique random passphrase. Enter it twice when prompted. The terminal hides your input.
 
@@ -161,7 +161,7 @@ The script verifies the key pair, writes the public key to `tools/lau-update-pub
 
 GitHub only returns secret metadata. If setup stops halfway, inspect the result with `--check`. Use `--replace` to rewrite both secrets with the same key pair. The script stops if the project already contains a different public key.
 
-**Prepare the inputs.** Use the source and dependency lock for the release tag. Verify the public release and the commit behind the tag. Save the full GitHub REST response from `repos/Virace/lol-audio-unpack/releases/tags/{tag}` as `release.json`. Put all six original archives and the matching `lol-audio-unpack-<Server>-workbench.json` in `packages/` under their published names. The signer checks the release digests, the three full BUILD.json records, the workbench lock and local build inputs. Early releases without these records cannot be signed. CLI packages are matched by digest against the same release. Later Web-only additions never replace the original full archives.
+**Prepare the inputs.** Use the source and dependency lock for the release tag. Verify the public release and the commit behind the tag. Save the full GitHub REST response from `repos/Virace/lol-audio-unpack/releases/tags/{tag}` as `release.json`. Put all three original archives and the matching `lol-audio-unpack-<Server>-workbench.json` in `packages/` under their published names. The signer checks the release digests, the three BUILD.json records, the workbench lock and local build inputs. Early releases without these records cannot be signed. Web-only trials cannot be signed for release.
 
 The following POSIX shell example assumes a first stable release. Set `TAG` to the verified tag, `SUMMARY` to a summary of up to 500 characters, and `PUBLIC_KEY` to the trusted Ed25519 public PEM path. With `--private-key`, enter the passphrase in the terminal to unlock the encrypted file. Existing controlled key providers can omit this option and pipe the unencrypted PKCS#8 PEM into standard input. The signer refuses to overwrite a file.
 
@@ -172,15 +172,15 @@ uv run --locked --script tools/sign_update.py verify lau-update.json --channel s
 
 **Baseline and rotation.** Use `--first` only without prior state. Then replace it in both commands with `--previous PREVIOUS_MANIFEST` and increment the revision for changes. Keep separate stable and preview baselines across all mirrors. Equal revisions require identical payloads. Downgrades and replacement builds for the same version fail. For rotation, distribute both trusted public keys first, pass `--public-key` twice during transition and retire the old key after migrating the baseline. Recover from compromise through an independently trusted key and baseline update. Never trust the sample key for releases.
 
-The [verifier](../../lol_audio_unpack/updates/manifest.py) serializes payload as compact, sorted-key UTF-8 JSON without escaping non-ASCII characters. Ed25519 signs the ASCII prefix `lol-audio-unpack/update/v1`, a zero byte and these JSON bytes. The signature uses standard Base64. The key ID is the lowercase SHA-256 hex digest of the raw public key. The full document is limited to 256 KiB. Render notes as plain text. Derive URLs from the fixed repository, tag and filename. Proxies change only the transport path. A mirror must verify all six downloaded archives against the same signed manifest before advertising the release.
+The [verifier](../../lol_audio_unpack/updates/manifest.py) serializes payload as compact, sorted-key UTF-8 JSON without escaping non-ASCII characters. Ed25519 signs the ASCII prefix `lol-audio-unpack/update/v1`, a zero byte and these JSON bytes. The signature uses standard Base64. The key ID is the lowercase SHA-256 hex digest of the raw public key. The full document is limited to 256 KiB. Render notes as plain text. Derive URLs from the fixed repository, tag and filename. Proxies change only the transport path. A mirror must verify all three downloaded archives against the same signed manifest before advertising the release.
 
 ### Automatic releases and credential checks
 
 Manually running [release-publish](../../.github/workflows/release-publish.yml) on the default branch `v4-pre` checks the signing pair against the pinned public key, tests CNB read access and downloads the public pre.1 archives anonymously. This check does not publish or prove write access. Before enabling releases, restrict writes to the release branch and version tags. Check the documentation deployment target and the dedicated `lau-updates` branch on both hosts. The first index push creates that branch.
 
-**Pushing a V4 tag matching the project version publishes a release and triggers documentation deployment.** Use branch builds or run [release-build](../../.github/workflows/release-build.yml) manually for trials. A tag build pins the Web bundle, checks all platforms and the page, then uploads the draft and its build lock. The default branch workflow verifies the tag commit and its ancestry, all six archives and the original lock before publishing the Release. It signs the public snapshot and verifies the signature independently. Branch builds, Web-only refreshes and credential checks skip automatic publishing.
+**Pushing a V4 tag matching the project version publishes a release and triggers documentation deployment.** Use branch builds or run [release-build](../../.github/workflows/release-build.yml) manually for trials. A tag build pins the Web bundle, checks all platforms and the page, then uploads the draft and its build lock. The default branch workflow verifies the tag commit and its ancestry, all three archives and the original lock before publishing the Release. It signs the public snapshot and verifies the signature independently. Branch builds, Web-only refreshes and credential checks skip automatic publishing.
 
-The index branch advances by fast-forward only. Clients fetch `stable.json` or `preview.json` via raw.githubusercontent.com or CNB's `/-/git/raw/`. Release archives and tags stay intact. After anonymous GitHub verification, documentation deployment and CNB mirroring start independently. CNB serves the same signed bytes after all six public downloads pass verification. Resolve any errors and rerun failed jobs on the original run. The GitHub release stays available.
+The index branch advances by fast-forward only. Clients fetch `stable.json` or `preview.json` via raw.githubusercontent.com or CNB's `/-/git/raw/`. Release archives and tags stay intact. After anonymous GitHub verification, documentation deployment and CNB mirroring start independently. CNB serves the same signed bytes after all three public downloads pass verification. Resolve any errors and rerun failed jobs on the original run. The GitHub release stays available.
 
 Neither channel needs renewal. Retries reuse the original signed manifest when its contents are unchanged. Changes increment the channel revision. Clients cache a successful check for 24 hours and withhold download links after a failed check. A valid signature cannot establish whether a mirror has caught up.
 
@@ -189,18 +189,18 @@ Neither channel needs renewal. Retries reuse the original signed manifest when i
 Run [CNB mirror](../../.github/workflows/cnb-mirror.yml) manually on `v4-pre`. Enter a published GitHub tag and leave `apply` off for a preview. The script needs Git, GitHub CLI with read access to the source, and a dedicated `LAU_CNB_MIRROR_TOKEN` for the [target repository](https://cnb.cool/Virace-OpenSource/lol-audio-unpack). Use an Actions secret of that name or inject it into the local process from a credential manager. Follow the [CNB token guide](https://docs.cnb.cool/zh/guide/access-token.html) to limit the repository and lifetime. Writes require read/write access to `repo-code` and `repo-release`. Even previewing the release details requires authentication. The tool ignores personal `CNB_TOKEN` credentials.
 
 ```sh
-uv run --no-project --python 3.15 python -B tools/cnb_mirror.py v4.0.0-pre.1
+uv run --no-project --python 3.15 python -B tools/cnb_mirror.py "$TAG"
 ```
 
-Preview fetches the tag into an isolated repository under `.temp/cnb-mirror/`, lists missing files and verifies existing downloads anonymously. Check the tag, commit and differences before enabling `apply` or appending `--apply` to the command. A regular run mirrors the tag, notes and six original archives. Build records stay on GitHub. The first preview lacks a record and can only be mirrored at its original commit. For a Web-only refresh, mirror the base release first. Set `web_version` or pass `--web-version VERSION` without the v prefix to append only the three new full archives. Earlier files and published notes stay intact.
+Preview fetches the tag into an isolated repository under `.temp/cnb-mirror/`, lists missing files and verifies existing downloads anonymously. Check the tag, commit and differences before enabling `apply` or appending `--apply` to the command. A regular run mirrors the tag, notes and three original archives. Build records stay on GitHub. The six pre.1 archives are read-only. Web-only trials stay out of the mirror.
 
 CNB draft attachments may already be public. The tool rejects GitHub drafts and branch builds, checks source, size and SHA-256, then verifies anonymous downloads before publishing the draft. Only GitHub’s current latest stable release can become latest. After a timeout, preview again and rerun with the same inputs. Conflicting tags, drafts or files require manual review. This workflow runs independently of GitHub publishing. Signing, publishing an update index and enabling the client route are separate steps.
 
 ### Pin one input for all platforms
 
-The [release workflow](../../.github/workflows/release-build.yml) selects the Web package once for Windows x64, Linux x86_64 and macOS arm64. All three platforms use the same `uv.lock`. A normal release has six portable archives.
+The [release workflow](../../.github/workflows/release-build.yml) selects the Web package once for Windows x64, Linux x86_64 and macOS arm64. All three platforms use the same `uv.lock`. A normal release has three portable archives.
 
-The full archive’s `BUILD.json` records the version, distribution filename and locked hash for each native dependency. All three platforms currently use wheels. If a future lock lacks a macOS arm64 wheel for the event classifier, the build can use its locked source distribution and record the `sdist` instead. Release collection and Web-only updates verify these records against the target platform. To pin a local input for repeat builds, run these commands in LAU.
+The archive’s `BUILD.json` records the version, distribution filename and locked hash for each native dependency. All three platforms currently use wheels. If a future lock lacks a macOS arm64 wheel for the event classifier, the build can use its locked source distribution and record the `sdist` instead. Release collection and Web-only updates verify these records against the target platform. To pin a local input for repeat builds, run these commands in LAU.
 
 ~~~powershell
 $lock = '.temp/workbench/workbench-lock.json'
@@ -212,19 +212,19 @@ Replace `--manifest $web` with `--latest` for the latest stable build that meets
 
 Keep the record and adjacent files together. Pass `$lock` to `--workbench` at the same Server commit when rerunning a build or adding a platform. To retrieve a missing public archive from its original release, use `uv run --locked python -B tools/workbench.py pin --locked $lock --output $lock`. For a preview Web build, include `--allow-prerelease` again. Keep local-only archives yourself. Use a fresh record path to select a newer version.
 
-### Update the full build only
+### Test a different workbench
 
-Publishing the workbench alone leaves LAU releases and installed pages unchanged. To refresh the full build, use the original Server checkout, an existing full archive for the same platform and the new workbench manifest. The packager verifies the old archive's `BUILD.json` and contents, then reuses the frozen program and its dependencies.
+Publishing the workbench alone leaves LAU releases and installed pages unchanged. To test a new page bundle, use the original Server checkout, the original archive for the same platform and the new workbench manifest. The packager verifies the old archive's `BUILD.json` and contents, then reuses the frozen program and its dependencies.
 
 ~~~powershell
-$previous = 'D:\Builds\previous\lol-audio-unpack-4.0.0-pre.2-win-amd64-full.zip'
+$previous = 'D:\Builds\previous\lol-audio-unpack-4.0.0-pre.2-win-amd64.zip'
 $next = 'D:\Builds\release\lol-audio-unpack-workbench-1.0.1-manifest.json'
-uv run --no-project --offline --python 3.15 python -B tools/package_app.py --variant full --workbench $next --web-only $previous
+uv run --no-project --offline --python 3.15 python -B tools/package_app.py --output dist/web-trial --workbench $next --web-only $previous
 ~~~
 
-For example, `lol-audio-unpack-4.0.0-pre.2-web-1.0.1-win-amd64-full.zip` still uses Server `4.0.0-pre.2` and adds Web `1.0.1`. The release tag and Python metadata retain the Server version.
+The trial archive keeps the original filename in a separate directory. Its `BUILD.json` records the original digest and both Web versions. The unchanged Server version does not trigger an update.
 
-For a manual `release-build` run, choose the original Server tag and set `web_version` to a published Web version without the `v` prefix. The original release must include all six archives and its `-workbench.json` record. The default builds without publishing. Enabling `publish` adds three full archives and a new record, leaving the previous full and CLI files intact.
+For a manual `release-build` run, select the original Server tag and set `web_version` to a published Web version without the `v` prefix. The release must include all three archives and one `-workbench.json` record. Trial builds stay in Actions artifacts and cannot be appended to the release.
 
 ## Distribute the Python API
 

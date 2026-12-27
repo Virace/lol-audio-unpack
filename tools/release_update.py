@@ -7,7 +7,7 @@ from pathlib import Path
 
 from cnb_mirror import Mirror
 from cnb_transport import CNB, GITHUB, SOURCE, Client, github
-from release_packages import checksum, expected_files, prefix
+from release_packages import check_names, checksum, expected_files, prefix
 from release_plan import gh
 from sign_update import attached, check_builds, encrypted_key, prepare, sign, trusted
 from update_index import Index
@@ -81,6 +81,7 @@ def check_assets(info, tag, commit, packages):
     assets = {item["name"]: item for item in info["assets"]}
     names = {*expected_files(version), prefix(version) + "-workbench.json"}
     require(len(assets) == len(info["assets"]), "同名发行附件")
+    check_names(version, assets)
     if info["draft"]:
         require(assets.keys() == names, "草稿中有缺件或计划外附件")
     for name in names:
@@ -122,7 +123,7 @@ def publish_release(folder, commit, keys):
     require(fresh["id"] == info["id"] and not fresh["draft"], "发行回读失败")
     check_assets(fresh, tag, commit, folder)
     (folder / "release.json").write_bytes(manifest.encode(fresh))
-    print(f"已核对公开发行 {tag}、六件原包和构建锁")
+    print(f"已核对公开发行 {tag}、三件原包和构建锁")
 
 
 def issue(folder, commit, keys, key):
@@ -140,7 +141,7 @@ def issue(folder, commit, keys, key):
         )
     )
     require(payload["version"] == version, "清单目标与当前版本不符")
-    # 重跑仍核对六件和历史签名。仅修订号不同就沿用原文，不随时间推进修订。
+    # 重跑仍核对三件和历史签名。仅修订号不同就沿用原文，不随时间推进修订。
     old = manifest.baseline(previous, keys, channel) if previous else None
     if old and payload == dict(old, revision=payload["revision"]):
         data = previous

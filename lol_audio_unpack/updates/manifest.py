@@ -59,9 +59,9 @@ def _hash(value) -> bool:
 
 
 def _check_assets(assets: list, version: str) -> None:
-    expected = {(p, k) for p in PLATFORMS for k in ("cli", "full")}
+    expected = set(PLATFORMS)
     if not isinstance(assets, list) or len(assets) != len(expected):
-        raise Missing("需要六个便携包")
+        raise Missing("需要三个便携包")
     for item in assets:
         require(
             isinstance(item, dict)
@@ -70,14 +70,12 @@ def _check_assets(assets: list, version: str) -> None:
         )
         platform, package = item["platform"], item["package"]
         require(
-            isinstance(platform, str)
-            and isinstance(package, str)
-            and (platform, package) in expected,
+            isinstance(platform, str) and package == "full" and platform in expected,
             "重复或未知的平台、包型",
         )
-        expected.remove((platform, package))
+        expected.remove(platform)
         require(
-            item["filename"] == filename(version, platform, package)
+            item["filename"] == filename(version, platform)
             and type(item["bytes"]) is int
             and 0 < item["bytes"] < 2**53
             and _hash(item["sha256"]),
