@@ -2,12 +2,15 @@
 # requires-python = ">=3.15,<3.16"
 # dependencies = ["cryptography==51.0.1"]
 # ///
-"""从公开发行快照生成本体更新清单，或用独立提供的公钥离线核验。"""
+"""生成发行密钥、从公开发行快照签发本体更新清单或离线核验。"""
 
 import argparse
+import os
 import sys
+import warnings
 from base64 import b64encode
 from datetime import UTC, datetime
+from getpass import GetPassWarning, getpass
 from hashlib import sha256
 from pathlib import Path
 from tarfile import TarError
@@ -19,6 +22,10 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PublicKey,
 )
 from cryptography.hazmat.primitives.serialization import (
+    BestAvailableEncryption,
+    Encoding,
+    PrivateFormat,
+    PublicFormat,
     load_pem_private_key,
     load_pem_public_key,
 )
@@ -144,6 +151,64 @@ def prepare(args: argparse.Namespace) -> dict:
     return payload
 
 
+def password(prompt: str) -> bytes:
+    """禁止在无法关闭回显的终端退回明文输入。"""
+    require(sys.stdin.isatty(), "请在交互终端中输入私钥口令")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", GetPassWarning)
+        try:
+            return getpass(prompt).encode("utf-8")
+        except GetPassWarning as exc:
+            raise ValueError("终端无法隐藏口令，已取消") from exc
+
+
+def encrypted_key(data: bytes, secret: bytes) -> Ed25519PrivateKey:
+    try:
+        key = load_pem_private_key(data, password=secret)
+    except (ValueError, TypeError) as exc:
+        raise ValueError("请核对加密私钥文件和口令") from exc
+    require(isinstance(key, Ed25519PrivateKey), "需要 Ed25519 私钥")
+    return key
+
+
+def generate_keys(folder: Path) -> None:
+    """只在新建的个人目录中写入加密私钥，回读两份文件后再交付公钥指纹。"""
+    folder = folder.expanduser().resolve()
+    require(
+        not folder.is_relative_to(Path(__file__).resolve().parents[1]),
+        "请将密钥目录放在仓库外",
+    )
+    require(not folder.exists(), f"目录已存在，不覆盖已有密钥 {folder}")
+    secret = password("新私钥口令（建议用密码管理器生成长随机口令）：")
+    require(secret.strip(), "口令不能为空")
+    require(secret == password("请再次输入口令："), "两次输入的口令不一致")
+    key = Ed25519PrivateKey.generate()
+    private = key.private_bytes(
+        Encoding.PEM, PrivateFormat.PKCS8, BestAvailableEncryption(secret)
+    )
+    public = key.public_key().public_bytes(
+        Encoding.PEM, PublicFormat.SubjectPublicKeyInfo
+    )
+    folder.mkdir(mode=0o700)
+    private_path = folder / "lau-update-private.pem"
+    public_path = folder / "lau-update-public.pem"
+    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0)
+    with os.fdopen(os.open(private_path, flags, 0o600), "wb") as stream:
+        stream.write(private)
+    with public_path.open("xb") as stream:
+        stream.write(public)
+    loaded = encrypted_key(read_bytes(private_path, 16384), secret)
+    fingerprint = key_id(key.public_key())
+    require(
+        key_id(loaded.public_key()) == fingerprint
+        and fingerprint in trusted([public_path]),
+        "密钥回读不一致，请勿使用",
+    )
+    print(f"私钥（加密保管，勿分享） {private_path}")
+    print(f"公钥（可以分享） {public_path}")
+    print(f"公钥指纹 key_id  {fingerprint}")
+
+
 def trusted(paths: list[Path]) -> dict:
     keys = {}
     for path in paths:
@@ -167,14 +232,22 @@ def sign(payload: dict, key: Ed25519PrivateKey) -> bytes:
 
 
 def run(args: argparse.Namespace) -> None:
+    if args.operation == "keygen":
+        generate_keys(args.directory)
+        return
     keys = trusted(args.public_key)
     previous = read_bytes(args.previous, LIMIT) if args.previous else None
     if args.operation == "sign":
         payload = prepare(args)
         require(payload["channel"] == args.channel, "与所选渠道不符")
-        require(not sys.stdin.isatty(), "请通过标准输入管道提供 PKCS#8 PEM 私钥")
-        key = load_pem_private_key(sys.stdin.buffer.read(16384), password=None)
-        require(isinstance(key, Ed25519PrivateKey), "需要 Ed25519 私钥")
+        if args.private_key:
+            key = encrypted_key(
+                read_bytes(args.private_key, 16384), password("私钥口令：")
+            )
+        else:
+            require(not sys.stdin.isatty(), "请指定 --private-key 或通过管道提供私钥")
+            key = load_pem_private_key(sys.stdin.buffer.read(16384), password=None)
+            require(isinstance(key, Ed25519PrivateKey), "需要 Ed25519 私钥")
         require(key_id(key.public_key()) in keys, "私钥与预设公钥不符")
         data = sign(payload, key)
         verify(data, keys, channel=args.channel, previous=previous)
@@ -194,7 +267,15 @@ def run(args: argparse.Namespace) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     operations = parser.add_subparsers(dest="operation", required=True)
-    create = operations.add_parser("sign", help="从标准输入读取私钥，写入新文件")
+    generate = operations.add_parser("keygen", help="在仓库外生成加密私钥和公钥")
+    generate.add_argument(
+        "--directory",
+        type=Path,
+        default=Path.home() / ".lau-signing",
+        help="新目录，默认在个人主目录下创建 .lau-signing",
+    )
+    create = operations.add_parser("sign", help="用加密私钥或受控管道签发清单")
+    create.add_argument("--private-key", type=Path, help="加密 PEM 私钥，交互输入口令")
     check = operations.add_parser("verify", help="只读取公钥、清单及可选的六个原包")
     for command in (create, check):
         command.add_argument("--channel", choices=("stable", "preview"), required=True)
@@ -212,6 +293,8 @@ def main() -> None:
     create.add_argument("--output", required=True, type=Path)
     try:
         run(parser.parse_args())
+    except KeyboardInterrupt, EOFError:
+        parser.error("操作已取消或输入中断")
     except (
         OSError,
         ValueError,
@@ -222,7 +305,6 @@ def main() -> None:
         UnsupportedAlgorithm,
         BadZipFile,
         TarError,
-        EOFError,
     ) as exc:
         parser.error(f"清单处理失败。{exc}")
 
