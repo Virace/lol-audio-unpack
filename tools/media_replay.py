@@ -157,6 +157,7 @@ class Replay:
         class Server(ThreadingHTTPServer):
             def serve_forever(server):
                 self.port = server.server_port
+                self.manifests = server.manifests
                 thread = Thread(target=super().serve_forever, args=(0.03,))
                 thread.start()
                 try:
