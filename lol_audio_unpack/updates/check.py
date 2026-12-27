@@ -8,10 +8,12 @@ from time import time
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from . import manifest, network
-from .formats import PLATFORMS, parse_manifest, version_order
+from .formats import PLATFORMS, version_order
 
-# 随程序审查并固化发行公钥，不信任服务端返回或用户目录里的密钥。尚未开通正式签发。
-PUBLIC_KEYS: tuple[bytes, ...] = ()
+# 随程序固定发行公钥。签发端另核对 tools/lau-update-public.pem，不从下载源更新信任。
+PUBLIC_KEYS = (
+    bytes.fromhex("581ab45a076893c12f7c7c2eb02a456733e27bc88d06394bd0022f22848af4ac"),
+)
 DAY = 86400
 
 
@@ -98,45 +100,31 @@ class Checker:
             raise ValueError("没有受信公钥")
         root = network.base(state["route"])
         baselines = state["baselines"]
-        releases = []
-        deadlines = []
-        channels = (
-            ("stable", "preview") if self.install.channel == "preview" else ("stable",)
+        # 只查当前渠道。预览首发不依赖尚未发布的稳定清单，换线路仍共享同一版本下限。
+        lane = self.install.channel
+        previous = baselines.get(lane)
+        if online:
+            raw = network.fetch(network.manifest_url(root, lane))
+        else:
+            if state["checked"].get(lane) != lane:
+                raise ValueError("缓存渠道不符")
+            raw = baselines[lane].encode()
+        release = manifest.verify(
+            raw,
+            self.keys,
+            channel=lane,
+            previous=previous.encode() if previous is not None and online else None,
         )
-        for lane in channels:
-            if online:
-                raw = network.fetch(network.manifest_url(root, lane))
-                payload = parse_manifest(raw).get("payload")
-                if not isinstance(payload, dict):
-                    raise ValueError("缺少签名载荷")
-                claimed = payload.get("channel")
-                if claimed != lane and not (
-                    channels == ("stable",) and claimed == "preview"
-                ):
-                    raise ValueError("清单渠道不符")
-            else:
-                claimed = state["checked"][lane]
-                raw = baselines[claimed].encode()
-            previous = baselines.get(claimed)
-            doc = manifest.verify(
-                raw,
-                self.keys,
-                channel=claimed,
-                previous=previous.encode() if previous is not None and online else None,
-            )
-            deadlines.append(manifest.timestamp(doc["expires_at"]).timestamp())
-            if claimed == lane:
-                releases.append(doc)
-            if online:
-                baselines[claimed] = raw.decode()
-                state["checked"][lane] = claimed
-        release = max(releases, key=lambda r: version_order(r["version"]), default=None)
         result, summary, asset = _candidate(self.install, root, release)
         if online:
             if asset:
                 network.fetch(asset["download_url"], size=asset["bytes"])
             now = int(time())
-            if min(deadlines) <= now:
+            deadline = manifest.timestamp(release["expires_at"]).timestamp()
+            if deadline <= now:
                 raise manifest.Expired("检查期间清单已过期")
-            state.update(success=now, expires=min(now + DAY, int(min(deadlines))))
-        return result, summary, asset, release["notes"] if release else ""
+            baselines[lane] = raw.decode()
+            state.update(
+                checked={lane: lane}, success=now, expires=min(now + DAY, int(deadline))
+            )
+        return result, summary, asset, release["notes"]

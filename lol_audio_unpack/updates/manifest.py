@@ -182,6 +182,15 @@ def _authenticate(
     return payload
 
 
+def baseline(
+    data: bytes, keys: dict, channel: str, *, now: datetime | None = None
+) -> dict:
+    """已发行清单即使过期也保留版本下限。不得据此提供下载。"""
+    old = _authenticate(data, keys, now or datetime.now(UTC), historical=True)
+    require(old["channel"] == channel, "不能跨渠道替换基线")
+    return old
+
+
 def verify(
     data: bytes,
     keys: dict[str, Ed25519PublicKey],
@@ -195,8 +204,7 @@ def verify(
     current = _authenticate(data, keys, now, historical=False)
     require(current["channel"] == channel, "与所选渠道不符")
     if previous is not None:
-        old = _authenticate(previous, keys, now, historical=True)
-        require(current["channel"] == old["channel"], "不能跨渠道替换基线")
+        old = baseline(previous, keys, channel, now=now)
         if current["revision"] <= old["revision"] and current != old:
             raise Rollback("修订回退或冲突")
         if version_order(current["version"]) < version_order(old["version"]):

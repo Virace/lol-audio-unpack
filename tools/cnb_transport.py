@@ -40,17 +40,26 @@ def github(path: str) -> dict:
     return parse_manifest(result.stdout)
 
 
-def git(folder: Path, *args: str, token: str = "") -> str:
+def git(folder: Path, *args: str, token: str = "", github_token: str = "") -> str:
     # 只在推送这一个进程中传入固定主机的认证头。隔离系统、全局及当前工作树的 Git 配置。
     env = {
         key: value
         for key, value in os.environ.items()
-        if not key.startswith(("GIT_", "GH_", "GITHUB_", "CNB_", "LAU_CNB_"))
+        if not key.startswith(
+            ("GIT_", "GH_", "GITHUB_", "CNB_", "LAU_CNB_", "LAU_UPDATE_")
+        )
     }
     env.update(
         GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0"
     )
     command = ["git", "-c", "http.followRedirects=false"]
+    if github_token:
+        require(not token and GITHUB + ".git" in args, "仅允许推送到 GitHub 源仓")
+        env["UPDATE_AUTH"] = (
+            "Authorization: Basic "
+            + base64.b64encode(f"x-access-token:{github_token}".encode()).decode()
+        )
+        command.append("--config-env=http.https://github.com/.extraHeader=UPDATE_AUTH")
     if token:
         env["MIRROR_AUTH"] = (
             "Authorization: Basic " + base64.b64encode(f"cnb:{token}".encode()).decode()

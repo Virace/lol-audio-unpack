@@ -210,8 +210,27 @@ jobs:
       - name: 回读三平台的工作台版本、来源、摘要和组合
         run: uv run --no-project --python 3.15 python -B tools/release_plan.py check --input release-input
 
+      - name: V4 标签用同次工作台锁检查 Python 和页面
+        if: github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref_name, 'v4.')
+        env:
+          LOCK: ${{ needs.prepare.outputs.lock }}
+        run: |
+          uv tool install ruff==0.17.8
+          export PATH="$(uv tool dir --bin):$PATH"
+          uv run --locked python -B tools/workbench.py install "release-input/$LOCK"
+          uv run --locked python -B tools/quality.py
+
       - name: 按构建记录补齐附件，新标签只创建草稿
         if: github.ref_type == 'tag' && (github.event_name != 'workflow_dispatch' || (inputs.publish && inputs.web_version != ''))
         env:
           GH_TOKEN: ${{ github.token }}
         run: uv run --no-project --python 3.15 python -B tools/release_plan.py publish --input release-input
+
+      - name: 只为版本标签推送交付本次构建锁
+        if: github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref_name, 'v4.')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.1
+        with:
+          name: release-candidate-${{ github.ref_name }}
+          path: release-input/${{ needs.prepare.outputs.lock }}
+          if-no-files-found: error
+          overwrite: true

@@ -101,9 +101,15 @@ def base(route):
 
 
 def manifest_url(root, channel):
-    if channel == "stable" and root != CNB:
-        return root + "latest/download/lau-update.json"
-    return root + "download/lau-" + channel + "/lau-update.json"
+    if channel not in ("stable", "preview"):
+        raise ValueError("更新渠道无效")
+    if root == CNB:
+        return CNB.removesuffix("releases/") + f"git/raw/lau-updates/{channel}.json"
+    prefix = root.removesuffix(GITHUB)
+    return (
+        prefix
+        + f"https://raw.githubusercontent.com/{REPOSITORY}/refs/heads/lau-updates/{channel}.json"
+    )
 
 
 def options(route, channel):
