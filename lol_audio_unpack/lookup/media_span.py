@@ -27,7 +27,7 @@ class MediaSpan:
             # 只为当前来源重新查找。试听缓冲和旧登记冲突都不能换成另一份字节。
             if current and self.recheck:
                 return self.recheck(self)
-            raise error("original_source_changed")
+            raise error("source_changed" if current else "original_source_changed")
         return data
 
 

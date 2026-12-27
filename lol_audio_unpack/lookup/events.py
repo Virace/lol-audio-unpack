@@ -5,7 +5,7 @@ from dataclasses import asdict, dataclass, replace
 
 from league_tools import BNK, EventResult, FormatError, NativeHIRC, PlaybackResult
 
-from ..messages import error, error_fields
+from ..messages import error, error_fields, known_error_code
 from .resources import EVENT_BANK, ChoiceRequired, record_issue
 
 
@@ -278,6 +278,9 @@ class EventIndex:
                     row["missing_media"] = absent
             except (OSError, EOFError, ValueError) as exc:
                 self.client.check_active()
+                # 只查曲目时不会输出事件错误，但坏片也可能使补查少返回位置。
+                if known_error_code(exc) == "unavailable":
+                    self.client.retry_media = True
                 # 原始声明还会写入固定清单，不能因两次执行的界面语言不同而冲突。
                 yield dict(row, status="failed", **error_fields(exc, language="zh")), {}
                 continue

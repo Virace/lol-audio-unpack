@@ -9,18 +9,19 @@ from copy import deepcopy
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from riotmanifest import Chunk, Part, Plan
 
 from lol_audio_unpack.app import Request
+from lol_audio_unpack.app.automatic import Originals
 from lol_audio_unpack.lookup.events import EventIndex
 from lol_audio_unpack.lookup.game_files import GameFiles
 from lol_audio_unpack.lookup.hero_media import HeroMedia
 from lol_audio_unpack.lookup.media_span import MediaSpan
 from lol_audio_unpack.lookup.resources import Client, Clip
 from lol_audio_unpack.messages import known_error_code
-from lol_audio_unpack.web import browse, cache, cdn_supplement
+from lol_audio_unpack.web import browse, cache, cdn_supplement, media_reads
 from lol_audio_unpack.web.cdn_media import MediaRead, PlannedMedia
 from lol_audio_unpack.web.manifest_input import ManifestInput, unavailable
 from lol_audio_unpack.web.manifest_sessions import ManifestStore, check_cancelled
@@ -340,6 +341,109 @@ class SupplementTest(unittest.TestCase):
         self.assertFalse(self.resolve(pool))
         self.assertEqual(len(self.reads), 6)
         self.assertEqual(len(self.prepared), 3)
+
+    def test_full_scan_protects_delivery_from_an_old_registration(self):
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled):
+                pool = self.pool(enabled=enabled, media=True)
+                # 第二个编号不在证据中，必须全查。第一项仍有三份同内容原件。
+                self.assertEqual(self.resolve(pool, (42, 43)), [43])
+                (clip,) = pool.locations[42]
+                self.assertEqual(clip.span.expected, sha(self.body))
+                registration = Mock(name="example", skins=[1], full=True, inputs={})
+                stale = {"bytes": len(self.body), "sha256": sha(self.body[:-1] + b"!")}
+                registration.db.execute.return_value.fetchone.return_value = (
+                    json.dumps(stale),
+                    None,
+                )
+                with self.assertRaises(ValueError) as conflict:
+                    Originals._prepare(registration, 42, clip, Mock(), Mock(), {})
+                self.assertEqual(
+                    known_error_code(conflict.exception), "original_source_changed"
+                )
+                with self.assertRaises(ValueError) as caught:
+                    clip.span.checked(self.body[:-1] + b"!")
+                self.assertEqual(
+                    known_error_code(caught.exception), "original_source_changed"
+                )
+
+    def test_registered_preview_cannot_skip_full_scan_identity(self):
+        pool = self.pool(enabled=False, media=True)
+        self.assertFalse(self.resolve(pool))
+        (clip,) = pool.locations[42]
+        pair = (42, self.sources[0])
+        wrong = self.body[:-1] + b"!"
+        old = Clip(dict(clip.location, sha256=sha(wrong)), lambda: wrong)
+        scope = media_reads.scope_key(pool.options, "same")
+        for cached in (True, False):
+            with (
+                self.subTest(cached=cached),
+                patch.object(cache, "positions", cache.Recent(2)),
+                patch.object(cache, "probes", cache.Recent(2)),
+                patch.object(
+                    media_reads, "_registered", return_value=(None, {pair: old})
+                ),
+                patch.object(
+                    media_reads, "_selection", return_value=({pair: clip}, {}, None)
+                ),
+            ):
+                if cached:
+                    cache.positions.put(
+                        scope, {pair: (None, clip.location, clip.offset, clip.span)}
+                    )
+                with media_reads._audio(
+                    pool.options, {"client": pool.client}, "same", [pair], save=False
+                ) as read:
+                    self.assertEqual(read(*pair)[0], self.body)
+
+    def test_known_stamp_retries_failed_media_even_without_event_rows(self):
+        pool = self.pool(enabled=False, media=True)
+        unit = SimpleNamespace(
+            category="SFX",
+            bank_path=[],
+            events=[SimpleNamespace(string="Play", hash=9)],
+        )
+
+        def query(args, client, result, catalog, *, event_indexes):
+            index = EventIndex(client, [unit])
+            event_indexes.append(index)
+            if lookup.call_count == 1:
+                with patch.object(index, "resolve", side_effect=unavailable()):
+                    return {}, list(index.relations([unit], {}))
+            return {}, [({"missing_media": [43], "unresolved_events": [7]}, {})]
+
+        def events(*args):
+            links = args[-2]
+            return [row for row, _ in links], links
+
+        for combined in (False, True):
+            scope = {"locale": "zh_CN", "with_events": combined}
+            with (
+                self.subTest(combined=combined),
+                patch.object(browse, "game_request", return_value=pool.options),
+                patch.object(browse, "scope_stamp", return_value="same"),
+                patch.object(browse, "name_stamps", return_value=()),
+                patch.object(browse, "read_units", return_value=({}, [])),
+                patch.object(browse, "_mark_origins"),
+                patch.object(browse, "_events", side_effect=events),
+                patch.object(browse, "query", side_effect=query) as lookup,
+                patch.object(cache, "directories", cache.Recent(4)),
+                patch.object(cache, "positions", cache.Recent(4)),
+                patch.object(
+                    cache, "relations", cache.Recent(4, weight=lambda links: 1)
+                ),
+            ):
+                first = json.loads(browse.directory_response(scope))
+                self.assertFalse(first["warnings"])
+                refresh = dict(scope, known_stamp=first["stamp"])
+                recovered = json.loads(browse.directory_response(refresh))
+                self.assertIn("tracks", recovered)
+                self.assertEqual(lookup.call_count, 2)
+                self.assertEqual(
+                    json.loads(browse.directory_response(refresh)),
+                    {"stamp": first["stamp"]},
+                )
+                self.assertEqual(lookup.call_count, 2)
 
     def test_failed_prefetch_preserves_earlier_independent_position(self):
         def unavailable_read():

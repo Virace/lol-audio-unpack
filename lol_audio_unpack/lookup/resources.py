@@ -79,6 +79,7 @@ class Client:
         self.voice_pack = None
         self.windows = []
         self.media_bytes = 0
+        self.retry_media = False
         self.stamps = {}
         self.catalog = None
         self.lobby = None

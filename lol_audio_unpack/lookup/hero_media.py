@@ -1,6 +1,7 @@
 """同一英雄的主包和所选语言包共查媒体。事件图、声明与物理来源保持独立。"""
 
 from collections import defaultdict
+from dataclasses import replace
 from functools import cached_property, partial
 
 from ..messages import error, known_error_code
@@ -115,12 +116,21 @@ class HeroMedia:
         return [self.media.position(number, c) for c in clips]
 
     def _unique(self, keys):
-        if not keys or len(keys) > 1 and len({self.media.digest(k) for k in keys}) != 1:
+        if not keys:
             return None
         # 同内容的跨皮肤副本只补一个可重现的位置。原目录已有的位置仍全部保留。
-        return min(
+        clip = min(
             (self.media.clips[k] for k in keys), key=lambda c: c.location["source"]
         )
+        if len(keys) > 1:
+            digests = {self.media.digest(k) for k in keys}
+            if len(digests) != 1:
+                self.client.retry_media = True
+                return None
+            # 全查也已逐份核对内容，交付时须保留这次选择的摘要及已有重验回调。
+            if clip.span and not clip.span.expected:
+                clip.span = replace(clip.span, expected=digests.pop().hex())
+        return clip
 
     def supplement(self, index, skins, missing, allowed):
         """优先本组声明，再查该英雄其余目录。未找到或有内容冲突的编号仍报缺口。"""

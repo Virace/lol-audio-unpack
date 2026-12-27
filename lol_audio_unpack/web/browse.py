@@ -15,6 +15,7 @@ from ..lookup import ranges
 from ..lookup.catalog import Catalog, is_special_alias
 from ..lookup.events import declarations
 from ..lookup.exclusive import MediaIndex
+from ..lookup.game_files import GamePath
 from ..lookup.name_tables import name_stamps
 from ..lookup.ownership import read_units, skin_path
 from ..lookup.query import discover, query
@@ -173,25 +174,31 @@ def directory_response(scope, *, relations=False):
     combined = scope.pop("with_events", False) is True and not relations
     request = prepare(game_request(scope))
     stamp = scope_stamp(request)
+    known = not relations and previous == stamp
+    if known and not isinstance(request.client, GamePath):
+        return encode({"stamp": stamp})
     # 同一清单的目录凭据不会随坏片修复而改变，冲突后的刷新仍要核对真实候选。
     proof = active_supplement(request)
     retry = proof and request.client.tree.supplement_retry
-    # 手动刷新只需核对文件身份，未变化时不再查询、传输整份目录。
-    if not relations and previous == stamp and not retry:
-        return encode({"stamp": stamp})
     names = (
         name_stamps(request.client, scope["locale"]) if relations or combined else None
     )
     key = (stamp, relations, combined, encode(scope), names)
     cached = cache.directories.get(key)
     if cached is not None and not retry:
+        if known:
+            return encode({"stamp": stamp})
         return cached
-    result = browse(scope, relations=relations, combined=combined, stamp=stamp)
+    indexes = []
+    result = browse(
+        scope, relations=relations, combined=combined, stamp=stamp, indexes=indexes
+    )
     body = encode(result)
     check_cancelled()
     # 成功目录与页面语言无关。失败说明随请求变化，不能让其他标签页复用旧文案。
     if (
         result["stamp"] == stamp
+        and not any(index.client.retry_media for index in indexes)
         and not (proof and request.client.tree.supplement_retry)
         and not result["warnings"]
         and not any("issue" in row for row in result.get("tracks", ()))
@@ -300,7 +307,9 @@ def _events(args, client, catalog, result, locations, links, base_events):
     return events, links
 
 
-def browse(scope, *, relations=False, combined=False, stamp=None, comparison=None):
+def browse(
+    scope, *, relations=False, combined=False, stamp=None, comparison=None, indexes=None
+):
     args = prepare(game_request(scope))
     stamp = stamp or scope_stamp(args)
     key = scope_key(args, stamp)
@@ -316,7 +325,8 @@ def browse(scope, *, relations=False, combined=False, stamp=None, comparison=Non
         catalog = None
         if args.champion and is_special_alias(args.champion):
             catalog = Catalog.for_source(client, args.client.resolve(), args.locale)
-        indexes = []
+        if indexes is None:
+            indexes = []
         locations, links = query(args, client, result, catalog, event_indexes=indexes)
         warnings = result.get("unresolved_details", [])
         prime = result.get("champion", {}).get("prime_alias")

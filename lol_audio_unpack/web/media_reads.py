@@ -189,6 +189,19 @@ def _audio(args, evidence, stamp, keys, *, save, payload=None):
     if proof := active_supplement(args):
         # 必须先按当前选择找回已核实的位置，不能让旧版登记绕过这次来源复核。
         hits = {k: v for k, v in hits.items() if k[0] not in proof.ids}
+    if hits and isinstance(args.client, GamePath):
+        # 全查得到的跨组摘要与外部证据无关。位置淘汰时也要重新确认能否用旧登记。
+        positions = cache.positions.get(scope) or {}
+        hits = {
+            pair: clip
+            for pair, clip in hits.items()
+            if (position := positions.get(pair))
+            and (
+                not (span := position[3])
+                or not span.expected
+                or span.expected == clip.location["sha256"]
+            )
+        }
     with ExitStack() as stack:
         client = Client(stack)
         loads = {}
