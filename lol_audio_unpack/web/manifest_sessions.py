@@ -90,6 +90,7 @@ def game_root(choice, *, reuse=False):
         prefetch=prefetch,
         assets=choice.lcu.archives if choice.lcu else (),
         media=MediaRanges(choice) if reuse else None,
+        check_cancelled=check_cancelled,
     ).root
 
 
@@ -193,6 +194,9 @@ class ManifestStore:
     """空闲候选保留十分钟，已打开来源保留一小时。没有持有者时才回收。"""
 
     def __init__(self, cache=None):
+        from .cdn_supplement import load_local
+
+        self.supplement = load_local()
         self.cache = cache or CdnCache()
         self.lock = Lock()
         self.slots = BoundedSemaphore(2)
@@ -314,10 +318,14 @@ class ManifestStore:
             if server.setup.moving:
                 raise error("migration_unfinished")
         result = open_game(source.root, locale, source.choice.locales)
+        proof = self.supplement
+        matched = proof and proof.matches(source, result)
         with server.setup.lock:
             check_cancelled()
             server.setup.check_idle(server)
             if server.setup.moving:
                 raise error("migration_unfinished")
             source.opened[locale] = result["source_stamp"]
+            if matched:
+                source.root.tree.supplement = proof
         return dict(result, source_ref=source.ref)

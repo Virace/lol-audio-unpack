@@ -396,6 +396,8 @@ class Originals:
             old = json.loads(row[0])
             if origin != row[1] or item["bytes"] != old["bytes"]:
                 raise error("original_source_changed")
+            if clip.span and clip.span.expected and old["sha256"] != clip.span.expected:
+                raise error("original_source_changed")
             address = old["sha256"], old["bytes"], bool(old.get("lobby"))
             if address not in reads:
                 reads[address] = cache(schedule(old["sha256"], self.objects.read, old))

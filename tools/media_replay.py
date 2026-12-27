@@ -17,7 +17,13 @@ import urllib3
 
 from lol_audio_unpack.app import paths
 from lol_audio_unpack.web import __main__ as launch
-from lol_audio_unpack.web import cdn_cache, cdn_files, cdn_local, riot_transport
+from lol_audio_unpack.web import (
+    cdn_cache,
+    cdn_files,
+    cdn_local,
+    cdn_supplement,
+    riot_transport,
+)
 
 
 def write(path, value):
@@ -42,6 +48,7 @@ class Replay:
         self.reads = []
         self.hits = []
         self.stages = {}
+        self.proof = {"checks": [], "bytes": 0}
 
     def interval(self, name, header):
         start, end = map(int, header.removeprefix("bytes=").split("-"))
@@ -137,6 +144,36 @@ class Replay:
         window = cdn_files._Window._read
         chunks = cdn_cache._Chunks.get
         local = cdn_local.LocalReader.read
+        read_proof = cdn_supplement._read
+        load = cdn_supplement.load_local
+        resolve = cdn_supplement.Supplement.resolve
+
+        def read_local(path):
+            raw = read_proof(path)
+            self.proof["bytes"] += len(raw)
+            return raw
+
+        def load_local():
+            start = time.perf_counter()
+            proof = load()
+            self.proof.update(
+                seconds=time.perf_counter() - start,
+                loaded=bool(proof),
+            )
+            return proof
+
+        def verify(proof, pool, missing):
+            start = time.perf_counter()
+            result = resolve(proof, pool, missing)
+            self.proof["checks"].append(
+                {
+                    "seconds": time.perf_counter() - start,
+                    "accepted": bool(result),
+                    "beforeStage": len(self.stages),
+                    "ids": sorted(missing),
+                }
+            )
+            return result
 
         def read(source, ranges, **kw):
             self.reads.append(
@@ -172,6 +209,9 @@ class Replay:
             patch.object(cdn_files._Window, "_read", read),
             patch.object(cdn_cache._Chunks, "get", disk),
             patch.object(cdn_local.LocalReader, "read", installed),
+            patch.object(cdn_supplement, "_read", read_local),
+            patch.object(cdn_supplement, "load_local", load_local),
+            patch.object(cdn_supplement.Supplement, "resolve", verify),
         ):
             args = SimpleNamespace(path=None, locale=None, port=0, headless=True)
             launch.run(

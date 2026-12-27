@@ -1,9 +1,12 @@
 """只给未压缩、未改写、可唯一定位的媒体记录提供 WAD 内的直接读取范围。"""
 
 from dataclasses import dataclass
+from hashlib import sha256
 from struct import Struct
 
 from league_tools import WPK
+
+from ..messages import error
 
 _HEADER = Struct("<4sI")
 
@@ -14,6 +17,13 @@ class MediaSpan:
     length: int
     container: int
     padding: int = 0
+    # 仅本次来源的补查候选带独立核实的原件摘要，不写入目录响应或持久索引。
+    expected: str | None = None
+
+    def checked(self, data):
+        if self.expected and sha256(data).hexdigest() != self.expected:
+            raise error("original_source_changed")
+        return data
 
 
 def _data_section(stream, size, count):

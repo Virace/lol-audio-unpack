@@ -6,8 +6,9 @@ from functools import cached_property, partial
 from ..messages import error
 from .events import EventIndex
 from .exclusive import MediaIndex
+from .game_files import GamePath
 from .ownership import read_units, skin_entries
-from .resources import find_media
+from .resources import audio_container, find_media
 
 
 class HeroMedia:
@@ -23,6 +24,7 @@ class HeroMedia:
         self.inventory = {}
         self.sources = {}
         self.locations = {}
+        self.covered = None
 
     def _scan(self, paths, wanted=None):
         extra = sorted(set(paths) - self.scanned)
@@ -37,24 +39,55 @@ class HeroMedia:
         find_media(self.client, extra, found, allowed, report)
         if report.get("unresolved"):
             raise error("selection_incomplete")
+        self._include(found, report["sources"], extra)
+
+    def _include(self, found, sources, paths):
         for n, clips in found.items():
             self.inventory.setdefault(n, []).extend(clips)
-        self.sources.update((s["path"], s) for s in report["sources"])
-        self.scanned.update(extra)
+        self.sources.update((s["path"], s) for s in sources)
+        self.scanned.update(paths)
+
+    def _complete(self, missing, wanted):
+        # 缩小范围只对已核实的编号有效。同一查询稍后遇到其他缺口仍须走全查。
+        if self.covered is None:
+            self.covered = set()
+            root = self.options.client
+            if isinstance(root, GamePath) and (proof := root.tree.supplement):
+                verified = proof.resolve(self, missing)
+                if verified:
+                    found, sources, media = verified
+                    self._include(found, sources, (s["path"] for s in sources))
+                    self.media.digests.update(media.digests)
+                    self.covered = proof.ids
+        if not self.covered.issuperset(missing):
+            extra = self._other_skins - self.scanned
+            if self.client.windows and extra:
+                self.client.prefetch(
+                    (p for p in extra if audio_container(p)), headers=True
+                )
+            self._scan(extra, wanted)
 
     @cached_property
     def _other_skins(self):
         if self.references is not None:
             return {claims[0][3] for claims in self.references.values()}
         paths = set()
-        for _, path in skin_entries(
-            self.client.files.values(), self.options.champion, skip=self.options.skin
-        ):
+        declarations = [
+            path
+            for _, path in skin_entries(
+                self.client.files.values(),
+                self.options.champion,
+                skip=self.options.skin,
+            )
+        ]
+        # 只有跨组缺件才需要遍历这些 BIN。清单窗口合并相邻片，正文仍逐条解压和核验。
+        self.client.prefetch(declarations)
+        for path in declarations:
             _, units = read_units(self.client, path)
             paths.update(p for u in units for p in u.bank_path)
         return paths
 
-    def _unique(self, number, clips):
+    def _candidates(self, number, clips):
         if not clips or any(
             c.location.get("recovery_issue") or not c.location["bytes"] for c in clips
         ):
@@ -64,11 +97,15 @@ class HeroMedia:
                 return None
             if len({c.location["bytes"] for c in clips}) != 1:
                 return None
-            keys = [self.media.position(number, c) for c in clips]
-            if len({self.media.digest(k) for k in keys}) != 1:
-                return None
+        return [self.media.position(number, c) for c in clips]
+
+    def _unique(self, keys):
+        if not keys or len(keys) > 1 and len({self.media.digest(k) for k in keys}) != 1:
+            return None
         # 同内容的跨皮肤副本只补一个可重现的位置。原目录已有的位置仍全部保留。
-        return min(clips, key=lambda c: c.location["source"])
+        return min(
+            (self.media.clips[k] for k in keys), key=lambda c: c.location["source"]
+        )
 
     def supplement(self, index, skins, missing, allowed):
         """优先本组声明，再查该英雄其余目录。未找到或有内容冲突的编号仍报缺口。"""
@@ -85,11 +122,21 @@ class HeroMedia:
             ]
             for n in missing
         }
-        if not all(local.values()):
-            self._scan(self._other_skins, wanted)
+        if outside := {n for n, matches in local.items() if not matches}:
+            self._complete(outside, wanted)
+        candidates = {
+            n: self._candidates(n, matches or self.inventory.get(n))
+            for n, matches in local.items()
+        }
+        self.media.prefetch(
+            key
+            for keys in candidates.values()
+            if keys and len(keys) > 1
+            for key in keys
+        )
         absent = []
-        for n, matches in local.items():
-            clip = self._unique(n, matches or self.inventory.get(n))
+        for n, keys in candidates.items():
+            clip = self._unique(keys)
             if clip is None:
                 absent.append(n)
                 continue

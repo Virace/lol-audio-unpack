@@ -9,7 +9,12 @@ import time
 import wave
 from pathlib import Path
 
-from .media_evidence import check_directory, check_originals, relations
+from .media_evidence import (
+    check_directory,
+    check_first_read,
+    check_originals,
+    relations,
+)
 from .media_replay import Replay, require, write
 
 
@@ -127,6 +132,7 @@ def urgot(run, scope, mode, cases, controls):
         "冷查成本异常",
         cost,
     )
+    check_first_read(run, "cold")
     hot = media(run, scope, "Urgot", [23], "hot")
     require(hot == doc and not run.stages["hot"]["get"], "重复查询结果变动或重复下载")
     pair = media(run, scope, "Urgot", [0, 23], "pair")
@@ -273,6 +279,8 @@ def exercise(run, home, mode, table, args):
         output = home / "wem"
         output.mkdir(exist_ok=mode == "repeat")
         export(run, scope, hero, skins, output, mode == "repeat")
+        if mode == "direct":
+            check_first_read(run, "export")
         doc = media(run, scope, hero, skins, "post_export")
         check_directory(run, "post_export", doc, skins, case["relations"])
         check_originals(run, output, doc, case["originals"])
@@ -291,6 +299,7 @@ def worker(args, mode, table):
     run = Replay(folder, args.capture)
     begin = time.perf_counter()
     run.serve(home, lambda r: exercise(r, home, mode, table, args))
+    write(folder / "supplement.json", run.proof)
     write(
         folder / "total.json",
         {

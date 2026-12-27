@@ -35,7 +35,9 @@
 
 [双清单实样复验](tools/verify_media.py)单独运行，需准备独立的事件和原件摘要表、经典关联表及实际响应目录。响应文件名为 `<ID>.manifest` 和 `<ID>.bundle-bytes=<起点>-<含尾终点>`。在仓根用 `uv run --locked python -B -m tools.verify_media --cases <摘要表> --pairs <关联表> --capture <响应目录> --output <新目录>`。可加 `--client <客户端目录>` 对照 16.24 名单并为同版亚索提供可核实的安装片。缺少必要区间时会失败，不联网补取。用 `--only cold` 单查厄加特冷读、后续选择、试听和重启复用，此时可省略关联表。成本按阶段记录在 `stages.json`，单独查看 `requests.json` 核实 Range。
 
-核对普通英雄单皮肤的[跨组补查证据](tools/supplement_proof.py)时，用 `uv run --locked python -B -m tools.supplement_proof --cases <摘要表> --case <样本名> --originals <实样导出的 originals.json> --capture <响应目录> --work <新目录> --proof <新文件>`。生成时独立读音频包目录。换新工作目录并加 `--verify <文件外固定的 SHA-256>`，用全选目录和原始分片复核同一文件。只用于离线验证，程序不会自动加载。
+核对普通英雄单皮肤的[跨组补查证据](tools/supplement_proof.py)时，用 `uv run --locked python -B -m tools.supplement_proof --cases <摘要表> --case <样本名> --originals <实样导出的 originals.json> --capture <响应目录> --work <新目录> --proof <新文件>`。生成时独立读音频包目录。换新工作目录并加 `--verify <文件外固定的 SHA-256>`，用全选目录和原始分片复核同一文件。两步均禁用运行时证据。
+
+本地试验默认关闭。只在本机源码服务启动前将当前进程的 `LAU_LOCAL_SUPPLEMENT` 设为已独立复核的 JSON 路径。文件不随包分发。[读取入口](lol_audio_unpack/web/cdn_supplement.py)仅接受代码中独立固定的摘要，核对官方双清单、配音、英雄和单皮肤范围，按真实目录复验所有候选。无法核实时沿用全查。取消设置并重启服务即可关闭。分别在未设置和已设置时运行上述双清单实样复验，核对完整读取区间或实际命中，载入和逐次核验耗时见 `supplement.json`。
 
 检查失败先找原因，保留原验收依据。不要为通过门禁放宽阈值、屏蔽诊断或取消断言。纯文档改动复核事实、链接和差异即可。网站和文档可随仓库单独更新，使用 `docs-deploy` 发布站点，无需改软件版本、打标签或重打便携包。程序功能和修复按软件发布流程交付。
 

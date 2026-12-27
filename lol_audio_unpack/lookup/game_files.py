@@ -11,7 +11,16 @@ class GameFiles:
     """两个角色分目录挂载。每个文件通过所属清单的区间窗口读取。"""
 
     def __init__(
-        self, identity, builds, files, open_window, *, prefetch, assets=(), media=None
+        self,
+        identity,
+        builds,
+        files,
+        open_window,
+        *,
+        prefetch,
+        assets=(),
+        media=None,
+        check_cancelled=None,
     ):
         self.identity = identity
         # 同一组文件再次检测也有独立的分片来源。列表凭据只在当前读取会话内有效。
@@ -20,6 +29,9 @@ class GameFiles:
         self.open_window = open_window
         self.prefetch = prefetch
         self.media = media
+        self.check_cancelled = check_cancelled
+        # 仅在清单会话核实来源与英雄名单后绑定，随这棵树失效。
+        self.supplement = None
         self.files = {}
         self.children = {"": set()}
         self.has_metadata = bool(assets)

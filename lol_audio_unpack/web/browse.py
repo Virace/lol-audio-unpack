@@ -22,6 +22,7 @@ from ..lookup.resources import Client, recovery_error
 from ..messages import error, error_fields, localized
 from . import cache, fragments
 from .interactions import annotate
+from .manifest_sessions import check_cancelled
 from .media_reads import listen, parameters, remember_links, retain, selected_media
 from .media_scope import (
     checked_request,
@@ -183,6 +184,7 @@ def directory_response(scope, *, relations=False):
         return cached
     result = browse(scope, relations=relations, combined=combined, stamp=stamp)
     body = encode(result)
+    check_cancelled()
     # 成功目录与页面语言无关。失败说明随请求变化，不能让其他标签页复用旧文案。
     if (
         result["stamp"] == stamp
@@ -356,6 +358,7 @@ def browse(scope, *, relations=False, combined=False, stamp=None, comparison=Non
             positions = ranges.positions(client, locations)
     if stamp != scope_stamp(args):
         raise error("source_changed")
+    check_cancelled()
     if not warnings:
         cache.positions.put(key, positions)
         if relations or combined:

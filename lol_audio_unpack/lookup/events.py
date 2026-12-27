@@ -277,6 +277,7 @@ class EventIndex:
                 if absent:
                     row["missing_media"] = absent
             except (OSError, EOFError, ValueError) as exc:
+                self.client.check_active()
                 # 原始声明还会写入固定清单，不能因两次执行的界面语言不同而冲突。
                 yield dict(row, status="failed", **error_fields(exc, language="zh")), {}
                 continue

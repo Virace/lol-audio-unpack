@@ -5,6 +5,7 @@ from hashlib import sha256
 
 from ..messages import error
 from .catalog import Catalog
+from .game_files import GamePath
 from .ownership import read_units, skin_path
 from .resources import EVENT_BANK, media
 
@@ -66,6 +67,20 @@ class MediaIndex:
         if key not in self.digests:
             self.digests[key] = sha256(self.clips[key].read()).digest()
         return self.digests[key]
+
+    def prefetch(self, keys):
+        """合并本次必须比对的原件范围。逐件摘要仍用容器读取器核实。"""
+        ranges = defaultdict(list)
+        for key in keys:
+            if key not in self.digests and (span := self.clips[key].span):
+                ranges[key[0]].append((span.start, span.length))
+        if ranges:
+            for path in self.client.files:
+                if (
+                    isinstance(path, GamePath)
+                    and len(group := ranges.get(str(path), ())) > 1
+                ):
+                    path.prefetch(group)
 
     def difference(self, selected, reference):
         """只剔除比对范围已经包含的原件，选中范围内的同内容位置各自保留。"""

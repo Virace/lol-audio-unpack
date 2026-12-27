@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import re
 import sqlite3
 from contextlib import closing
@@ -13,6 +14,52 @@ def digest(rows):
     return hashlib.sha256(
         json.dumps(sorted(rows), ensure_ascii=False, separators=(",", ":")).encode()
     ).hexdigest()
+
+
+def check_first_read(run, stage):
+    """核对固定实样首查和直存。无证据时的区间并集来自优化前的完整回放。"""
+    cost = run.stages[stage]
+    if os.environ.get("LAU_LOCAL_SUPPLEMENT"):
+        require(
+            run.proof["loaded"]
+            and run.proof["bytes"] == 8401
+            and any(row["accepted"] for row in run.proof["checks"]),
+            "指定的本地证据未命中",
+            run.proof,
+        )
+        ranges, limit = (16, 3366438) if stage == "cold" else (71, 15635315)
+    else:
+        ranges, limit, expected = (
+            (
+                71,
+                7593748,
+                "5b07e44fbdb1d12afb9c7295f140c525cf4e3b34c0787fcfa508c5e4586da2c6",
+            )
+            if stage == "cold"
+            else (
+                83,
+                19245217,
+                "c1402f01ad4fc1a9d36cfbb356f37690a83c0049ed92e3d2cb865ed3e46de48d",
+            )
+        )
+        merged = []
+        requests = run.requests[run.stages["open"]["get"] :]
+        spans = [
+            (key, *map(int, header.removeprefix("bytes=").split("-")))
+            for key, header, _ in requests
+        ]
+        for key, start, end in sorted(spans):
+            if merged and merged[-1][0] == key and merged[-1][2] + 1 == start:
+                merged[-1][2] = end
+            else:
+                merged.append([key, start, end])
+        require(digest(merged) == expected, "完整补查遗漏、重叠或多取了区间", stage)
+    require(
+        cost["ranges"] <= ranges and cost["transfer"] <= limit,
+        "首次读取成本异常",
+        stage,
+        cost,
+    )
 
 
 def relations(doc, skins):

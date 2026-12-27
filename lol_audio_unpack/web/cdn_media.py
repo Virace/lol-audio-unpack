@@ -60,13 +60,13 @@ class MediaRead:
     def read(self, client):
         check_cancelled()
         if self.data is not None:
-            return self.data
+            return self.plan.span.checked(self.data)
         data = self.plan.resident() if self.single_read else None
         if data is None:
             with open_file(self.plan.file) as source:
                 data = source.media([self.plan], generations=self.generations)
         client.media_bytes += len(data)
-        return data
+        return self.plan.span.checked(data)
 
 
 def _prefetch(reads):
@@ -133,6 +133,11 @@ class MediaRanges:
         matches = self.cache.index.lookup(requests)
         if not matches:
             return
+        for read in reads:
+            if (expected := read.plan.span.expected) and matches.get(
+                read.plan.key
+            ) != expected:
+                matches.pop(read.plan.key, None)
         try:
             if root is None:
                 root = Path(paths.layout()["library"])

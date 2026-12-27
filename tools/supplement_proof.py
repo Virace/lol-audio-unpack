@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 import re
 import time
 from contextlib import ExitStack
@@ -367,6 +368,8 @@ def main():
             with args.proof.open("xb") as out:
                 out.write(encode(proof))
 
+    # 生成与独立复核都不能消费本地启用的旧证据。
+    os.environ.pop("LAU_LOCAL_SUPPLEMENT", None)
     run.serve(folder, scenario)
     data = raw if verify else args.proof.read_bytes()
     stats = {

@@ -16,6 +16,10 @@ from .media_span import MediaSpan, alignment_gaps, media_span, payload_start
 EVENT_BANK = re.compile(r"(.+)_events([a-z0-9]*)\.bnk", re.IGNORECASE)
 
 
+def audio_container(path):
+    return path.lower().endswith((".bnk", ".wpk")) and not EVENT_BANK.fullmatch(path)
+
+
 class ChoiceRequired(ValueError):
     """调用方可按缺少的选择继续引导用户，无需解析错误文本。"""
 
@@ -99,6 +103,13 @@ class Client:
     def check(self):
         check_sources(self.stamps)
 
+    def check_active(self):
+        """清单窗口的读取失败可能来自请求中断，继续下一项之前核实一次。"""
+        for path in self.files:
+            if isinstance(path, GamePath) and path.tree.check_cancelled:
+                path.tree.check_cancelled()
+                return
+
     @property
     def bytes_read(self):
         # 格式库只统计本机文件。区间窗口计逻辑读取量，网络传输量由清单另计。
@@ -159,7 +170,7 @@ class Client:
         self.unique(actual)
         return actual
 
-    def prefetch(self, names):
+    def prefetch(self, names, *, headers=False):
         """只合并已选 WAD 条目的区间。缺项或歧义仍由逐条读取处理。"""
         if not self.windows:
             return
@@ -176,7 +187,10 @@ class Client:
                     continue
                 entry = matches[0]
                 if entry.offset >= wad.header_size and entry.compressed_size:
-                    ranges.append((entry.offset, entry.compressed_size))
+                    # 容器的目录长度尚未知，只准备必读的首字节所在片。
+                    ranges.append(
+                        (entry.offset, 1 if headers else entry.compressed_size)
+                    )
             if len(ranges) > 1:
                 path.prefetch(ranges)
 
@@ -206,7 +220,7 @@ class Clip:
         data = self.load()
         if not data or len(data) != self.location["bytes"]:
             raise error("media_size_mismatch", EOFError, source=self.location["source"])
-        return data
+        return self.span.checked(data) if self.span else data
 
 
 def media(stream, origin, stack, wanted=None, *, uncompressed=False, entry=None):
@@ -249,7 +263,7 @@ def media(stream, origin, stack, wanted=None, *, uncompressed=False, entry=None)
 def find_media(client, banks, locations, allowed, result):
     mapped = {str(p) for p in client.files if isinstance(p, GamePath) and p.tree.media}
     for path in banks:
-        if not path.lower().endswith((".bnk", ".wpk")) or EVENT_BANK.fullmatch(path):
+        if not audio_container(path):
             continue
         try:
             entries = client.entries(path)

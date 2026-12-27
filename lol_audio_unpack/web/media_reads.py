@@ -15,6 +15,7 @@ from ..lookup.query import query, select
 from ..lookup.resources import Client, identity
 from ..messages import error, error_fields
 from . import cache
+from .manifest_sessions import check_cancelled
 from .media_scope import checked_request, input_stamp, scope_key, scope_stamp
 from .positions import media_position
 
@@ -82,6 +83,7 @@ def selected_media(args, client, result, keys, evidence):
         raise error("selection_source_incomplete")
     relations = tuple(relations)
     client.check()
+    check_cancelled()
     if scope_stamp(args) != stamp:
         raise error("source_changed")
     if not args.lobby:
@@ -93,6 +95,7 @@ def selected_media(args, client, result, keys, evidence):
 def _lookup(args, client, stamp, scope):
     result = {}
     locations, links = query(args, client, result)
+    check_cancelled()
     if scope_stamp(args) != stamp:
         raise error("source_changed")
     if not result.get("unresolved"):
@@ -177,6 +180,13 @@ def _audio(args, evidence, stamp, keys, *, save, payload=None):
     scope = scope_key(args, stamp)
     generation = _generation(args)
     folder, hits = _registered(args, evidence, keys, save, generation)
+    if (
+        isinstance(args.client, GamePath)
+        and (proof := args.client.tree.supplement)
+        and proof.applies(args)
+    ):
+        # 必须先按当前选择找回已核实的位置，不能让旧版登记绕过这次来源复核。
+        hits = {k: v for k, v in hits.items() if k[0] not in proof.ids}
     with ExitStack() as stack:
         client = Client(stack)
         loads = {}
