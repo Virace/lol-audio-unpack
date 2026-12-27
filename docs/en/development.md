@@ -127,6 +127,8 @@ The Mac build restores the original workbench record and checks its public asset
 
 ### Sign and verify update manifests offline
 
+Both launchers share one download per platform. The status field `package: "full"` indicates both capabilities. Filenames omit the package suffix. The original Web 1.4.0 validator rejects the new names. Check the paired page, contract digest and download link before release.
+
 Portable builds advertise `lauUpdate` in `capabilities.features`. The five same-origin JSON POST operations are `lau-update-status`, `check-lau-update`, `lau-update-notes`, `lau-update-settings` and `lau-update-reminder`. Source and development servers omit this feature. The CLI and workbench share preferences, reminders, recent results and rollback baselines in `v4-updates.sqlite3` in the configuration directory. Automatic attempts are spaced 24 hours apart. Manual requests share an active check. Preset and custom HTTPS proxies see the requests. Check again after switching sources.
 
 The source pins the release public key. Portable builds request only their own channel's signed manifest, so previews work before the first stable manifest exists. Missing, invalid or rolled-back manifests provide no download link. The CNB route remains disabled pending verification of the public index, archives and mainland China connectivity.

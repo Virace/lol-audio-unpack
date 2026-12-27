@@ -9,6 +9,7 @@ from contextlib import nullcontext
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -26,7 +27,7 @@ class UpdateReleaseTests(unittest.TestCase):
     def setUp(self):
         self.key = Ed25519PrivateKey.generate()
         self.public = self.key.public_key().public_bytes_raw()
-        self.install = check.Installation("4.0.0-pre.1", "win-amd64", "full")
+        self.install = check.Installation("4.0.0-pre.1", "win-amd64")
         with patch.object(check, "PUBLIC_KEYS", (self.public,)):
             self.checker = check.Checker(self.install)
 
@@ -129,9 +130,68 @@ class UpdateReleaseTests(unittest.TestCase):
             self.assertEqual(self.checker.inspect(state, online=False), result)
             self.assertEqual(request.call_count, 2)
 
+    def test_two_launchers_share_platform_download_and_history(self):
+        data = self.sample("4.0.0-pre.3")
+        for system, suffix, index in (
+            ("win-amd64", ".zip", 2),
+            ("linux-x86_64", ".tar.gz", 4),
+            ("macos-arm64", ".tar.gz", 6),
+        ):
+            constants = SimpleNamespace(
+                LAU_SERVER_VERSION="4.0.0-pre.2",
+                LAU_PLATFORM=system,
+                LAU_PACKAGE="full",
+            )
+            name = f"lol-audio-unpack-4.0.0-pre.3-{system}{suffix}"
+            url = (
+                "https://github.com/Virace/lol-audio-unpack/releases/download/v4.0.0-pre.3/"
+                + name
+            )
+            with (
+                self.subTest(system=system),
+                patch.object(sys, "frozen", True, create=True),
+                patch.dict(sys.modules, BUILD_CONSTANTS=constants),
+                patch.object(check, "PUBLIC_KEYS", (self.public,)),
+                patch.object(network, "fetch", side_effect=[data, None]) as fetch,
+                patch.object(sys, "executable", "lau"),
+            ):
+                cli = check.installed()
+                state = _fresh(cli)
+                check.Checker(cli).inspect(state, online=True)
+                fetch.assert_called_with(url, size=1000000 + index)
+                with patch.object(sys, "executable", "lau-web"):
+                    web = check.installed()
+                    self.assertEqual(web.identity, cli.identity)
+                    status = service.Updates(web)._snapshot(state)[0]
+                self.assertEqual(status["package"], "full")
+                self.assertEqual(
+                    status["asset"],
+                    {
+                        "filename": name,
+                        "bytes": 1000000 + index,
+                        "sha256": str(index) * 64,
+                        "download_url": url,
+                    },
+                )
+                self.assertEqual(fetch.call_count, 2)
+                constants.LAU_PACKAGE = "cli"
+                self.assertIsNone(check.installed())
+
+    def test_same_server_and_older_release_do_not_offer_downloads(self):
+        install = check.Installation("4.0.0-pre.3", "win-amd64")
+        self.checker.install = install
+        with patch.object(
+            network, "fetch", side_effect=[self.sample(), self.sample(install.version)]
+        ) as fetch:
+            with self.assertRaises(manifest.Rollback):
+                self.checker.inspect(_fresh(install), online=True)
+            status = self.checker.inspect(_fresh(install), online=True)
+            self.assertEqual(status[:3], ("up_to_date", None, None))
+            self.assertEqual(fetch.call_count, 2)
+
     def test_long_gap_keeps_manifest_but_requires_daily_recheck(self):
         for current, version in (("4.0.0", "4.1.0"), ("4.0.0-pre.1", "4.0.0-pre.2")):
-            install = check.Installation(current, "win-amd64", "full")
+            install = check.Installation(current, "win-amd64")
             data = self.sample(version, 3)
             self.assertNotIn("expires_at", json.loads(data)["payload"])
             state = _fresh(install)

@@ -29,7 +29,8 @@ def stamp(seconds):
 class Installation:
     version: str
     platform: str
-    package: str
+    # 工作台协议保留完整能力标识，选择附件只看平台。
+    package = "full"
 
     @property
     def channel(self):
@@ -45,8 +46,8 @@ def installed():
         return None
     from BUILD_CONSTANTS import LAU_PACKAGE, LAU_PLATFORM, LAU_SERVER_VERSION
 
-    if LAU_PLATFORM in PLATFORMS and LAU_PACKAGE in ("cli", "full"):
-        return Installation(LAU_SERVER_VERSION, LAU_PLATFORM, LAU_PACKAGE)
+    if LAU_PLATFORM in PLATFORMS and LAU_PACKAGE == Installation.package:
+        return Installation(LAU_SERVER_VERSION, LAU_PLATFORM)
     return None
 
 
@@ -68,15 +69,11 @@ def _candidate(install, root, release):
     current = version_order(install.version)
     candidate = version_order(release["version"])
     # 首次检查也有本机版本作下限，镜像尚未同步时不能断言已是最新。
-    if root == network.CNB and candidate < current:
-        raise manifest.Rollback("镜像版本低于当前安装版本")
-    if current >= candidate:
+    if candidate < current:
+        raise manifest.Rollback("渠道版本低于当前安装版本")
+    if current == candidate:
         return "up_to_date", None, None
-    item = next(
-        a
-        for a in release["assets"]
-        if a["platform"] == install.platform and a["package"] == install.package
-    )
+    item = next(a for a in release["assets"] if a["platform"] == install.platform)
     asset = {k: item[k] for k in ("filename", "bytes", "sha256")}
     asset["download_url"] = (
         root + "download/v" + release["version"] + "/" + item["filename"]
