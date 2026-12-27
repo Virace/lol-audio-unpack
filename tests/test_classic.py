@@ -95,9 +95,36 @@ class ClassicTests(unittest.TestCase):
     def catalog(self):
         return Catalog.for_source(self.client, self.root, "zh_CN")
 
+    def assert_scope(self, cat, *, annie=True, classic=True):
+        # 原表独立给出正常身份。全选和目录都不能漏掉与故障无关的英雄。
+        expected = {
+            "MonkeyKing": (62, None, None),
+            "Jade_Wukong": (60062, "MonkeyKing", 62),
+        }
+        if annie:
+            expected["Annie"] = (1, None, None)
+        if classic:
+            expected["Jade_Annie"] = (60001, "Annie", 1)
+
+        def identity(row):
+            return row["id"], row.get("prime_alias"), row.get("prime_id")
+
+        self.assertCountEqual(
+            [(row["alias"], identity(row)) for row in cat.search("")],
+            expected.items(),
+        )
+        self.assertEqual(
+            targets(Request(client=self.root, all_champions=True), cat),
+            dict.fromkeys(expected),
+        )
+        for alias, details in expected.items():
+            for key in (alias, str(details[0])):
+                row = cat.find(key)
+                self.assertEqual((row["alias"], identity(row)), (alias, details), key)
+
     def test_explicit_selection_and_shared_archive(self):
         cat = self.catalog()
-        self.assertEqual(cat.find("60062")["prime_alias"], "MonkeyKing")
+        self.assert_scope(cat)
         self.assertEqual(cat.find("jade_wukong")["prime_id"], 62)
         for selected, want in [
             (["Annie:11"], {"Annie": [11]}),
@@ -112,14 +139,9 @@ class ClassicTests(unittest.TestCase):
             [h["id"] for h in self.ask(champion="Annie")["entries"]], ["Jade_Annie"]
         )
 
-    def assert_rejected(self, *, installed=True):
+    def assert_rejected(self, *, installed=True, ambiguous=False):
         cat = self.catalog()
-        names = {h["alias"] for h in cat.search("")}
-        self.assertNotIn("Jade_Annie", names)
-        self.assertTrue({"Jade_Wukong", "MonkeyKing"} <= names)
-        self.assertEqual(
-            set(targets(Request(client=self.root, all_champions=True), cat)), names
-        )
+        self.assert_scope(cat, annie=installed and not ambiguous, classic=False)
         for value in ("Jade_Annie", "jade_annie", "60001"):
             with self.assertRaises((ValueError, FileNotFoundError)) as caught:
                 cat.find(value)
@@ -157,11 +179,13 @@ class ClassicTests(unittest.TestCase):
                         self.rows[index].update(change)
                     else:
                         self.rows.append(dict(self.rows[index], **change))
-                    self.assert_rejected()
+                    self.assert_rejected(
+                        ambiguous=index == 0 and "contentId" not in change
+                    )
         self.root = manifest()
         self.rows, self.details = roster()
         self.rows.append(hero(1, "Jade_Other"))
-        self.assert_rejected()
+        self.assert_rejected(ambiguous=True)
 
     def test_details_and_missing_packages(self):
         for change in (

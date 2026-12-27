@@ -1,19 +1,26 @@
 """验证播放引用和原件归属。容器解析由真实清单验证，这里从已解析的声明开始。"""
 
+import sqlite3
 import unittest
-from contextlib import ExitStack, nullcontext
+from contextlib import ExitStack, closing, nullcontext
+from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from riotmanifest import Chunk, Part, Plan
+
 from lol_audio_unpack.app import Request
+from lol_audio_unpack.app.library import Objects
 from lol_audio_unpack.lookup.events import EventIndex
 from lol_audio_unpack.lookup.hero_media import HeroMedia, grouped_media
 from lol_audio_unpack.lookup.media_span import MediaSpan
 from lol_audio_unpack.lookup.query import select
 from lol_audio_unpack.lookup.resources import Client, Clip
 from lol_audio_unpack.messages import known_error_code
-from lol_audio_unpack.web.cdn_cache import Piece
+from lol_audio_unpack.web.cdn_cache import CdnCache, Piece
+from lol_audio_unpack.web.cdn_files import _key
+from lol_audio_unpack.web.cdn_index import locator
 from lol_audio_unpack.web.cdn_media import MediaRanges
 
 SFX = 16526306
@@ -110,6 +117,7 @@ class MediaTests(unittest.TestCase):
         for sources in (
             [],
             [("Base", b"same"), ("Skin15", b"diff")],
+            [("Base", b"same"), ("Skin09", b"same"), ("Skin15", b"diff")],
             [("Base", b"same"), ("Base", b"same")],
             [("Base", b"same"), ("Skin09", b"")],
         ):
@@ -170,53 +178,108 @@ class VoiceTests(unittest.TestCase):
 
 
 class IndexTests(unittest.TestCase):
-    def test_backfill_requires_complete_matching_pieces(self):
-        # 从旧库重建原件索引时，移位片可以复用，同长冲突、缺片和预载前缀不能登记。
-        body = b"RIFF\x08\0\0\0WAVEdata"
-        file = Mock(name="archive")
+    body = b"RIFF\x08\0\0\0WAVEdata"
+
+    def setUp(self):
+        # 真实索引在内存 SQLite 上读写，不访问用户的缓存和媒体库。
+        self.cache = CdnCache()
+        db = self.enterContext(closing(sqlite3.connect(":memory:")))
+        for sql in self.cache.index.schema:
+            db.execute(sql)
+        self.enterContext(patch.object(self.cache.index, "_database", return_value=db))
+        self.enterContext(
+            patch(
+                "lol_audio_unpack.web.cdn_media.reading_chunks",
+                return_value=nullcontext(),
+            )
+        )
+        self.enterContext(patch.object(self.cache.chunks, "get", return_value={}))
+        self.parts = (
+            Part(0, 2, 8, 0, Chunk(11, 1, 0, 8, 10)),
+            Part(0, 0, 8, 8, Chunk(12, 1, 8, 8, 10)),
+        )
+        self.cache.recent.put(
+            _key(1, self.parts[0].chunk), Piece(b"--" + self.body[:8])
+        )
+        self.key = locator(1, self.parts, len(self.body))
+        self.digest = sha256(self.body).hexdigest()
+
+    def source(self, version, start, parts):
+        file = Mock()
         file.name = "Urgot.wad.client"
         file.size = 64
         file.hash_type = 1
-        parts = [
-            SimpleNamespace(
-                request=0,
-                output=i * 8,
-                offset=2,
-                length=8,
-                chunk=SimpleNamespace(id=i, size=10),
-            )
-            for i in range(2)
-        ]
-        file.plan.return_value = SimpleNamespace(hash_type=1, parts=parts)
-        cache = Mock()
-        cache.recent.get.return_value = None
-        cache.index.lookup.return_value = {}
+
+        def plan(ranges):
+            self.assertEqual(ranges, [(start, len(self.body))])
+            return Plan(1, parts)
+
+        file.plan.side_effect = plan
         game = SimpleNamespace(
             archives=[file],
-            manifest=SimpleNamespace(range_source=SimpleNamespace(cache=cache)),
+            manifest=SimpleNamespace(range_source=SimpleNamespace(cache=self.cache)),
         )
-        ranges = MediaRanges(SimpleNamespace(game=game, identity="source"))
-        target = clip("Base", body)
-        target.location["wad"] = "source/Game/Urgot.wad.client"
-        target.span = MediaSpan(16, len(body), 0)
-        for data, second, expected in [
-            (body, body[8:], True),
-            (body, b"WAVEoops", False),
-            (body, None, False),
-            (body.replace(b"\x08", b"\x10"), body[8:], False),
+        ranges = MediaRanges(SimpleNamespace(game=game, identity=version))
+        target = clip("Base", self.body)
+        target.location["wad"] = f"{version}/Game/Urgot.wad.client"
+        target.span = MediaSpan(start, len(self.body), 0)
+        return ranges, target
+
+    def test_backfill_requires_complete_matching_pieces(self):
+        ranges, target = self.source("old", 16, self.parts)
+        key = _key(1, self.parts[1].chunk)
+        for data, second in [
+            (self.body, None),
+            (self.body, b"WAVEoops"),
+            (self.body.replace(b"\x08", b"\x10"), self.body[8:]),
         ]:
             with self.subTest(data=data, second=second):
-                cache.index.publish.reset_mock()
-                pieces = iter([data[:8], second])
+                if second is not None:
+                    self.cache.recent.put(key, Piece(second + b"--"))
+                ranges.backfill([(target, sha256(data).hexdigest(), data)])
+                self.assertEqual(self.cache.index.lookup({(self.key, len(data))}), {})
 
-                def get(keys, pieces=pieces, **kwargs):
-                    part = next(pieces)
-                    return {keys[0]: Piece(b"--" + part)} if part else {}
+    def test_reuse_after_move_checks_range_and_original(self):
+        ranges, target = self.source("old", 16, self.parts)
+        self.cache.recent.put(
+            _key(1, self.parts[1].chunk), Piece(self.body[8:] + b"--")
+        )
+        ranges.backfill([(target, self.digest, self.body)])
+        self.assertEqual(
+            self.cache.index.lookup({(self.key, len(self.body))}),
+            {self.key: self.digest},
+        )
 
-                cache.chunks.get.side_effect = get
-                with patch(
-                    "lol_audio_unpack.web.cdn_media.reading_chunks",
-                    return_value=nullcontext(),
-                ):
-                    ranges.backfill([(target, "a" * 64, data)])
-                self.assertEqual(cache.index.publish.called, expected)
+        # WAD 中绝对位置和包内压缩偏移改变，逻辑片和片内范围不变。
+        first, last = self.parts
+        moved = last._replace(chunk=last.chunk._replace(bundle_id=2, offset=40))
+        original = Mock(spec=Path)
+        original.stat.return_value.st_size = len(self.body)
+        original.read_bytes.return_value = self.body
+
+        def candidate(digest, *, lobby=False):
+            self.assertEqual(digest, self.digest)
+            self.assertFalse(lobby)
+            return original
+
+        with patch.object(Objects, "path", side_effect=candidate):
+
+            def reuse(second):
+                current, selected = self.source("new", 32, (first, second))
+                return current.prepare([(0, selected)], root=Path.cwd())[0]
+
+            current, _ = self.source("new", 32, (first, moved))
+            # 旧位置未在本次来源登记，不能仅凭同名 WAD 借用。
+            self.assertEqual(current.prepare([(0, target)], root=Path.cwd()), {})
+            hit = reuse(moved)
+            self.assertEqual((hit.digest, hit.data), (self.digest, self.body))
+            for other in (
+                moved._replace(chunk=moved.chunk._replace(id=13)),
+                moved._replace(offset=1),
+            ):
+                with self.subTest(part=other):
+                    miss = reuse(other)
+                    self.assertEqual((miss.digest, miss.data), (None, None))
+            original.read_bytes.return_value = self.body[:-1] + b"!"
+            damaged = reuse(moved)
+            self.assertEqual((damaged.digest, damaged.data), (None, None))
