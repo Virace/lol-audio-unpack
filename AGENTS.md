@@ -39,6 +39,7 @@ python "$HOME/.agents/scripts/resolve_project_document_root.py" --project (Get-L
 ## 维护原则
 
 - 从真实入口核对来源、选择、输出与失败行为。检查命令见[代码质量门禁](PROJECT_STANDARD.md#代码质量门禁)。
+- 修复本机与浏览器版共有的名单、定位、解析、筛选或交付问题时，用相同构建、配音和选择核对受影响的两端入口。按原事件、归属、播放引用、来源与原件内容比较，检查选择范围、异常及受影响的旧缓存。可复用同版证据，未验或有差异时注明输入、预期、实际结果与接收方。单端行为沿用各自契约。
 - Python 改动运行 `uv run --locked python -B tools/quality.py --python-only`。跨仓联调或发布前先[安装工作台页面](docs/development.md#安装工作台页面)，运行 `uv run --locked python -B tools/quality.py` 核对 Python 和已安装成品。页面或契约变更在[工作台仓库](https://github.com/Virace/lol-audio-unpack-workbench)按其规范检查、构建、交接。发布前按[验证要求](PROJECT_STANDARD.md#验证)完成真实数据和入口复核。记录实际运行的检查、未通过项和证据边界。
 - 原说明会误导使用或维护时，更新对应的项目说明及中英文指南。
 - 接入工作台时按实际静态包、契约差异与 [HTTP 接入要求](PROJECT_STANDARD.md#工作台协议复核)核对，不以版本相同跳过检查。

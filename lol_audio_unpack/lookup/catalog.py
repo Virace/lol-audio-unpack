@@ -116,6 +116,11 @@ class Catalog(NameTable):
         self._classic = []
         self._links = {}
         self._ordinary = {}
+        self._installed = set()
+        # 在筛选安装包之前核对整张名单。没有对应 WAD 的另一条记录也会造成歧义。
+        self._aliases = Counter(
+            row["alias"].casefold() for row in self.rows if row["id"] > 0
+        )
         game = root / "Game/DATA/FINAL/Champions"
         for row in self.rows:
             alias = row["alias"]
@@ -130,10 +135,20 @@ class Catalog(NameTable):
                     and not (game / f"{alias}.{locale}.wad.client").is_file()
                 ):
                     continue
+                # 名单冲突时仍能按已安装的包查声明，向按需查询报告未核实的经典别名。
+                self._installed.add(alias)
+                if not self._unique(row):
+                    continue
                 self._ordinary[row["id"]] = row
                 self.heroes.append(self._summary(row))
         if not self.heroes:
             raise error("champion_archives_missing")
+
+    def _unique(self, row):
+        return (
+            self.by_id.get(row["id"]) is row
+            and self._aliases[row["alias"].casefold()] == 1
+        )
 
     @staticmethod
     def _summary(row):
@@ -153,14 +168,16 @@ class Catalog(NameTable):
         self.archives.prefetch(
             data_path(self.language, f"champions/{row['id']}")
             for row in self._classic
-            if row["alias"].casefold() in selected and row["id"] not in self._links
+            if row["alias"].casefold() in selected
+            and row["id"] not in self._links
+            and self._unique(row)
         )
 
     def _classic_candidates(self, client, champion, check):
         if champion is None:
             yield from self._classic
             return
-        if not any(row["alias"] == champion for row in self.heroes):
+        if champion not in self._installed:
             raise error("champion_not_found", requested=champion)
         if not self._classic:
             return
@@ -176,44 +193,31 @@ class Catalog(NameTable):
     def classic_champions(self, client, champion, check):
         """仅在明确查询时读取经典名单。单个普通英雄只查其 WAD 中有声明的款式。"""
         rows = list(self._classic_candidates(client, champion, check))
-        aliases = Counter(row["alias"].casefold() for row in self.rows if row["id"] > 0)
-
-        def unique(row):
-            return (
-                self.by_id.get(row["id"]) is row
-                and aliases[row["alias"].casefold()] == 1
-            )
-
-        self.prefetch_classic(row["alias"] for row in rows if unique(row))
-        results, missing = [], []
+        self.prefetch_classic(row["alias"] for row in rows)
+        results, missing = [], {}
         for row in rows:
             check()
-            alias = row["alias"]
-            if not unique(row):
-                missing.append(alias)
-                continue
-            try:
-                linked = self._linked(row)
-                if not unique(self._ordinary[linked["prime_id"]]) or (
-                    champion is not None and linked["prime_alias"] != champion
-                ):
-                    missing.append(alias)
-                else:
-                    results.append(linked)
-            except (
-                FileNotFoundError,
-                EOFError,
-                ValueError,
-                KeyError,
-                TypeError,
-            ) as exc:
-                if known_error_code(exc) == "unavailable":
-                    raise
-                missing.append(alias)
-        return results, list(dict.fromkeys(missing))
+            linked = self._available_link(row)
+            if linked and (champion is None or linked["prime_alias"] == champion):
+                results.append(linked)
+            else:
+                alias = row["alias"]
+                missing.setdefault(alias.casefold(), alias)
+        return results, list(missing.values())
+
+    def _available_link(self, row):
+        """名单可跳过缺件或冲突，点查保留原始错误。网络中断不能当成缺项。"""
+        try:
+            return self._linked(row)
+        except (FileNotFoundError, EOFError, ValueError, KeyError, TypeError) as exc:
+            if known_error_code(exc) == "unavailable":
+                raise
+            return None
 
     def _linked(self, row):
         # Jade_Wukong 实际使用 MonkeyKing.wad.client，不能用去前缀或 ID 偏移推断。
+        if not self._unique(row):
+            raise error("prime_champion_unverified", champion=row["alias"])
         if cached := self._links.get(row["id"]):
             return cached.copy()
         detail = self.details(row)
@@ -234,8 +238,7 @@ class Catalog(NameTable):
             prime_alias=prime["alias"],
         )
         # 批量排序、命名与交付共用这份名单，只保存本次已核实的关联。
-        if self.by_id.get(row["id"]) is row:
-            self._links[row["id"]] = linked.copy()
+        self._links[row["id"]] = linked.copy()
         return linked
 
     @cached_property
@@ -317,11 +320,8 @@ class Catalog(NameTable):
                 and not matches(self._summary(row))
             ):
                 continue
-            try:
-                results.append(self._linked(row))
-            except FileNotFoundError, ValueError:
-                # 缺资料或原英雄包的条目不加入可用名单，按别名点查仍报告原因。
-                continue
+            if linked := self._available_link(row):
+                results.append(linked)
         return results
 
     def find(self, name):
@@ -332,6 +332,8 @@ class Catalog(NameTable):
                 for h in self._classic
                 if name.casefold() in (h["alias"].casefold(), str(h["id"]))
             ]
+            if len(special) > 1:
+                raise error("prime_champion_unverified", champion=name)
             if len(special) == 1:
                 return self._linked(special[0])
         matches = [h for h in self.heroes if name.casefold() == h["alias"].casefold()]
