@@ -179,10 +179,11 @@ def mirror_index(commit, keys):
     raw = Index(GITHUB, channel, keys).previous
     require(raw, "源站没有对应渠道的清单")
     doc = manifest.verify(raw, keys, channel=channel, previous=None)
-    mirror = Mirror(Client(os.environ["LAU_CNB_MIRROR_TOKEN"]), tag, "")
+    mirror = Mirror(Client(os.environ["LAU_CNB_MIRROR_TOKEN"]), tag)
     require(
         doc["version"] == tag[1:]
         and doc["build"]["commit"] == mirror.reference.commit == commit
+        and doc["build"]["lock_sha256"] == mirror.lock_digest
         and {
             (item["filename"], item["bytes"], item["sha256"]) for item in doc["assets"]
         }

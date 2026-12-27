@@ -7,10 +7,6 @@ on:
         description: '已公开的 GitHub Server 标签，带 v'
         required: true
         type: string
-      web_version:
-        description: '仅补发三个 full 时填写 Web 版本，不带 v'
-        type: string
-        default: ''
       apply:
         description: '向镜像写入缺失内容，默认只核对'
         type: boolean
@@ -41,9 +37,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           LAU_CNB_MIRROR_TOKEN: ${{ secrets.LAU_CNB_MIRROR_TOKEN }}
           TAG: ${{ inputs.tag }}
-          WEB_VERSION: ${{ inputs.web_version }}
           APPLY: ${{ inputs.apply }}
         run: |
-          args=("$TAG" --web-version "$WEB_VERSION")
+          args=("$TAG")
           if [[ "$APPLY" == 'true' ]]; then args+=(--apply); fi
           uv run --no-project --python 3.15 python -B tools/cnb_mirror.py "${args[@]}"
