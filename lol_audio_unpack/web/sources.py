@@ -99,6 +99,27 @@ def _map(number, catalog):
     )
 
 
+def _map_entries(root, maps, locale, catalog):
+    groups = targets(Request(client=root, all_maps=True), None)
+    for number in sorted(int(x[4:]) for x in groups):
+        if not isinstance(maps, GamePath):
+            yield _map(number, catalog)
+            continue
+        name = f"Map{number}" if number else "Common"
+        voice = maps.tree.files.get((maps / f"{name}.{locale}.wad.client").path)
+        if voice is None:
+            continue
+        entry = _map(number, catalog)
+        if number:
+            # 只取清单声明的文件大小，避免为显示流量提示预读分片。
+            base = maps.tree.files.get((maps / f"{name}.wad.client").path)
+            if base and base.size and voice.size:
+                total = base.size + voice.size
+                if 0 < total < 2**53:
+                    entry["wad_bytes"] = total
+        yield entry
+
+
 def hero_entry(row, builds, source_locale=None):
     name, title = hero_text(row, source_locale, builds)
     entry = {
@@ -242,13 +263,7 @@ def open_game(root, locale, locales):
                     for row in rows
                 )
         if maps.is_dir() and any(maps.glob("*.wad.client")):
-            groups = targets(Request(client=root, all_maps=True), None)
-            for n in sorted(int(x[4:]) for x in groups):
-                if isinstance(root, GamePath):
-                    name = f"Map{n}" if n else "Common"
-                    if not (maps / f"{name}.{locale}.wad.client").is_file():
-                        continue
-                entries.append(_map(n, catalog))
+            entries.extend(_map_entries(root, maps, locale, catalog))
         name_locales = catalog.name_locales if catalog else {"source": None}
         # 同版本重装语言包后重新确认客户端时，不能沿用旧名单和详情。
         files = [(str(p), token) for p, token in name_stamps(root, locale)]
