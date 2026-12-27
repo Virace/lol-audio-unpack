@@ -190,9 +190,11 @@ def move(config, next_settings, progress):
         paths.save({**config, "moving": job})
     source, dest, plan = (Path(job[k]) for k in ("source", "destination", "plan"))
     if config.get("moving"):
-        # 断点可能来自另一台机器，或原卷已被重新挂载。
-        for path in (source, dest, plan):
-            paths.check_destination(path)
+        # 重挂载后重新检查两个库目录，断点应仍位于目标库旁。
+        for path in (source, dest):
+            directory(paths.local_path(path))
+        if plan.parent != dest.parent:
+            raise error("migration_plan_changed")
     if plan.is_symlink() or _digest(plan) != job["checksum"]:
         raise error("migration_plan_changed")
     same = source.stat().st_dev == dest.stat().st_dev

@@ -65,7 +65,7 @@ For this `en_US` example, `$probe.pcm` reports mono audio at `44,100 Hz` in `PCM
 
 ## Step 3: Preview or Export
 
-**Playing or exporting from the game client also saves the original audio to your local library.** Storage defaults to `output/` next to the executable. Keep the portable build and data off the system drive and outside your user profile. See [Saving the Current Patch](audio-and-output.md#saving-the-current-patch).
+**Playing or exporting from the game client also saves the original audio to your local library.** Storage defaults to `output/` next to the executable. The system drive and your home folder are both fine. Move the entire app folder to keep default data. Bring custom folders separately. See [Saving the Current Patch](audio-and-output.md#saving-the-current-patch).
 
 ~~~powershell
 # Play synchronously through the default system audio device

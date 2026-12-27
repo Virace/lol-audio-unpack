@@ -7,7 +7,6 @@ from tempfile import NamedTemporaryFile
 
 from ..messages import error
 from .library import directory, encode, read_json, versions
-from .portable import check_destination
 
 
 def local_path(value: str | Path) -> Path:
@@ -52,7 +51,6 @@ def config_dir():
     path = Path(os.environ.get("LAU_CONFIG_DIR", default_root().parent / "config"))
     if not path.is_absolute() or ".." in path.parts or path.drive.startswith("\\\\"):
         raise error("config_path_invalid")
-    check_destination(path)
     resolved = directory(path).resolve()
     if resolved.drive.startswith("\\\\"):
         raise error("config_network_path")
@@ -125,7 +123,6 @@ def cache_dir(*, development=False, create=False):
     root = default_root().parent / "cache"
     folders = [root, root / "dev"] if development else [root]
     target = folders[-1]
-    check_destination(target)
     resolved = root.resolve()
     # 用户可直接打开库根。只在不与受保护的目录重叠时启用可回收存储。
     # 这一次打开缓存只解析一次配置目录，下一次打开仍重新核对设置。
@@ -154,18 +151,22 @@ def _configured_root(config):
 
 def layout(root=None):
     if root is None:
-        root = _configured_root(settings())
+        return _active_layout(_configured_root(settings()))
     return _layout(root)
+
+
+def _active_layout(root):
+    """只补建随程序走的默认目录。已选外置位置失联时，等待重连或重新选择。"""
+    paths = _layout(root)
+    if root and not Path(paths["root"]).is_dir():
+        raise error("previous_storage_missing")
+    return paths
 
 
 def _layout(root, folder=None):
     value = str(root).strip().strip('"')
     root = local_path(value or default_root())
-    check_destination(root)
     library = root if (root / "library.json").is_file() else root / "library"
-    if library != root:
-        check_destination(library)
-    check_destination(root / "exports")
     if (folder or config_dir()).is_relative_to(library.resolve()):
         raise error("storage_contains_config")
     return {"root": str(root), "library": str(library), "output": str(root / "exports")}
@@ -196,13 +197,12 @@ def ensure_root(paths):
 
 def prepare_output(path, *, needs_library=False):
     """离线另存只需目标目录。需登记原件时，在创建任何导出目录前校验存储位置。"""
-    check_destination(path)
     root = _configured_root(settings())
     if not needs_library:
         configured = Path(root) if root else default_root()
         if path != configured / "exports":
             return directory(path)
-    paths = layout(root)
+    paths = _active_layout(root)
     if path == Path(paths["output"]):
         ensure_root(paths)
     return directory(path)

@@ -152,7 +152,7 @@ Windows and macOS support native folder pickers (`League of Legends.app` bundles
 
 ## Storage Layout and Backups
 
-By default, storage lives under `output/` next to the portable executable (or `output/` in the repository root when running from source). Portable builds from current source reject writes to the system volume and your home folder, including custom paths set with `LAU_CONFIG_DIR`, `--collect`, `--export`, `--wem` and `--wav`. Read-only clients and offline input libraries can stay in place. Passing an explicit output folder to `--export <dir>` against a game client only redirects the exported files — `lau` still registers raw originals in the default media library. For pure CLI workflows without a default storage folder, run `--collect <library_root>` first and then `--offline --export`.
+By default, storage lives under `output/` next to the portable executable (or `output/` in the repository root when running from source). You can use the system drive or your home folder. Choose locations outside the app folder with `LAU_CONFIG_DIR`, `--collect`, `--export`, `--wem` and `--wav`. Read-only clients and offline input libraries can stay in place. Passing an explicit output folder to `--export <dir>` against a game client only redirects the exported files — `lau` still registers raw originals in the default media library. For pure CLI workflows without a default storage folder, run `--collect <library_root>` first and then `--offline --export`.
 
 ~~~text
 output/

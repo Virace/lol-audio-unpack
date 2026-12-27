@@ -1,5 +1,6 @@
 """打包前实测反例的最小复现。只验证业务决策，不读取个人设置或改写媒体库。"""
 
+import os
 import sys
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -8,7 +9,7 @@ from threading import BoundedSemaphore, Event
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from lol_audio_unpack.app import Request, paths, portable
+from lol_audio_unpack.app import Request, paths
 from lol_audio_unpack.app.collection import compare
 from lol_audio_unpack.web import audio
 from lol_audio_unpack.web.routes import dispatch
@@ -37,25 +38,48 @@ class DeliveryTests(unittest.TestCase):
                 self.assertEqual(result["event_counts"], {"unverified": 1})
                 self.assertEqual(result["status"], "partial")
 
-    def test_explicit_offline_output_needs_no_default_store(self):
-        target = Path.cwd() / "explicit-output"
-        home = Path.cwd() / "personal"
+    def test_frozen_defaults_follow_program_without_probing_home(self):
+        home = Path.cwd().resolve() / "personal"
+        target = home / "Desktop" / "export"
         with (
             patch.object(sys, "frozen", True, create=True),
-            patch.object(
-                portable, "_protected", return_value=(set(), {home})
-            ) as protected,
-            patch.object(paths, "default_root", return_value=home / "app/output"),
-            patch.object(paths, "settings", return_value={}) as settings,
+            patch.dict(os.environ, LOCALAPPDATA=str(home)),
+            patch.object(Path, "home", side_effect=AssertionError("不应探测个人目录")),
         ):
+            os.environ.pop("LAU_CONFIG_DIR", None)
+            for base in (home / "Downloads", home / "Desktop"):
+                with patch.object(sys, "executable", str(base / "lau.exe")):
+                    self.assertEqual(paths.config_dir(), base / "config")
+                    self.assertEqual(paths.cache_dir(), base / "cache")
+                    self.assertEqual(
+                        paths.layout(),
+                        {
+                            "root": str(base / "output"),
+                            "library": str(base / "output/library"),
+                            "output": str(base / "output/exports"),
+                        },
+                    )
+                    self.assertEqual(
+                        paths.prepare_output(target, needs_library=True), target
+                    )
+                    os.environ["LAU_CONFIG_DIR"] = str(home / "settings")
+                    self.assertEqual(paths.config_dir(), home / "settings")
+                    self.assertEqual(paths.cache_dir(), base / "cache")
+                    self.assertEqual(paths.layout()["root"], str(base / "output"))
+                    del os.environ["LAU_CONFIG_DIR"]
+
+    def test_explicit_offline_output_needs_no_default_store(self):
+        target = Path.cwd() / "explicit-output"
+        missing = Path.cwd() / "disconnected-storage"
+        with patch.object(
+            paths, "settings", return_value={"root": str(missing)}
+        ) as settings:
             self.assertEqual(paths.prepare_output(target), target)
             with self.assertRaises(ValueError):
                 paths.prepare_output(target, needs_library=True)
-            settings.return_value = {"moving": {"source": "unused"}}
             with self.assertRaises(ValueError):
-                paths.prepare_output(target)
-            settings.return_value = {}
-            protected.return_value = ({Path.cwd().stat().st_dev}, set())
+                paths.layout()
+            settings.return_value = {"moving": {"source": "unused"}}
             with self.assertRaises(ValueError):
                 paths.prepare_output(target)
 

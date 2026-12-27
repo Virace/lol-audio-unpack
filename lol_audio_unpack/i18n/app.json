@@ -113,7 +113,6 @@
   "snapshot_root_required": {"zh": "指定 --snapshot 时请提供媒体库根目录。", "en": "Specify the library root folder when using --snapshot."},
   "snapshot_scope_mismatch": {"zh": "新增快照须与首次入库范围一致。", "en": "A new snapshot must use the same selection as the first archive."},
   "storage_contains_config": {"zh": "配置目录不能放在媒体库内，请另选存储位置。", "en": "The library would contain your configuration folder. Choose a different storage location."},
-  "storage_location_required": {"zh": "便携版不能写入系统卷或用户个人目录。请将程序、配置和输出放到其他可写位置。", "en": "Portable builds cannot write to the system volume or your home folder. Move the app, configuration and output to another writable location."},
   "storage_not_writable": {"zh": "无法创建存储目录，请选择可写位置 {path}。", "en": "Cannot create the storage folder {path}. Choose a writable location."},
   "wav_alternate_conflict": {"zh": "备用 WAV 文件名也已被占用，未覆盖 {path}。", "en": "The alternate WAV name is also in use. No files were replaced. Check {path}."},
   "wav_content_conflict": {"zh": "已有 WAV 与本次内容不符，拒绝覆盖 {path}。", "en": "The existing WAV has different content and was left untouched. Check {path}."},

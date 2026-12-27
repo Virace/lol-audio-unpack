@@ -9,7 +9,6 @@ from ..lookup.query import describe, display_location, query, select
 from ..lookup.resources import Client
 from ..messages import error, using_language
 from .delivery import deliver
-from .portable import check_destination
 from .report import compact, failure, has_incomplete_results, progress, relations_report
 from .request import Request, prepare
 
@@ -227,9 +226,6 @@ def _run(request, on_progress, wav_buffer, on_pcm, cli):
     )
     result = {"request": selection, "status": "ok"}
     try:
-        for path in (args.collect, args.wem, args.wav):
-            if path:
-                check_destination(path)
         if args.collect:
             from .paths import settings
 
