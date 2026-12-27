@@ -24,7 +24,7 @@
 2. **结构。** 先找已有实现。一个模块集中解决一类问题，查询、状态变更和交付相互独立。发现跨层反向导入、复制判断、同时修改多份状态或同一请求反复读取相同内容时，就近整理。质量工具列出长文件供定位，按实际职责决定是否拆分。
 3. **命名与说明。** Python 函数和变量用 `snake_case`，类型用 `PascalCase`。保留协议字段、格式标识和有业务含义的原名。跨模块的稳定接口给出明确的参数和返回含义。中文注释交代锁顺序、状态所有权、缓存寿命、单位、异常边界和必须保留的反例。
 
-在仓库根目录运行 [检查入口](tools/quality.py)。需要 PATH 中的 Ruff 和项目 uv 环境。默认检查还需要[已安装的工作台成品](docs/development.md#安装工作台页面)。Ruff 执行常规检查、格式检查和单函数圈复杂度检查（本项目上限 20）。[业务回归](tests/test_workflows.py)用标准库 unittest 检查缺失媒体、显式离线输出、试听入队与切库交错，不读个人配置、不依赖游戏文件。主仓通过[接收器](tools/workbench.py)比对工作台清单、协议范围、页面引用、许可与实际文件。页面和接口契约见[独立工作台仓库](https://github.com/Virace/lol-audio-unpack-workbench)。
+在仓库根目录运行 [检查入口](tools/quality.py)。需要 PATH 中的 Ruff 和项目 uv 环境。默认检查还需要[已安装的工作台成品](docs/development.md#安装工作台页面)。Ruff 执行常规检查、格式检查和单函数圈复杂度检查（本项目上限 20）。标准库 unittest 自动发现[业务回归](tests/)，覆盖经典名单与比较、选择和取消、跨组引用、配音路径、原件复用、显式离线输出及试听切库，不读个人配置、不依赖游戏文件。主仓通过[接收器](tools/workbench.py)比对工作台清单、协议范围、页面引用、许可与实际文件。页面和接口契约见[独立工作台仓库](https://github.com/Virace/lol-audio-unpack-workbench)。
 
 | 范围 | 检查 |
 | --- | --- |
@@ -32,6 +32,8 @@
 | 业务词表和错误 | 在主仓[导出资源并核对修订](docs/development.md#检索词与错误说明)，复核双语查找、命名与错误恢复 |
 | [文档网站](docs/doc-site.md) | 在 `docs/` 运行 `npm ci`、`npm run build`，用 `npm run preview` 检查两个版本的首页、下载、搜索和改动的页面 |
 | 跨端、版本发布前 | `uv run --locked python -B tools/quality.py` 覆盖 Python 检查、业务回归和已安装工作台校验，另做本次成品和真实入口验证 |
+
+[双清单实样复验](tools/verify_media.py)单独运行，需准备独立的事件和原件摘要表、经典关联表及实际响应目录。响应文件名为 `<ID>.manifest` 和 `<ID>.bundle-bytes=<起点>-<含尾终点>`。在仓根用 `uv run --locked python -B -m tools.verify_media --cases <摘要表> --pairs <关联表> --capture <响应目录> --output <新目录>`。可加 `--client <客户端目录>` 对照 16.24 名单并为同版亚索提供可核实的安装片。缺少必要区间时会失败，不联网补取。用 `--only cold` 单查厄加特冷读、后续选择、试听和重启复用，此时可省略关联表。成本按阶段记录在 `stages.json`，单独查看 `requests.json` 核实 Range。
 
 检查失败先找原因，保留原验收依据。不要为通过门禁放宽阈值、屏蔽诊断或取消断言。纯文档改动复核事实、链接和差异即可。网站和文档可随仓库单独更新，使用 `docs-deploy` 发布站点，无需改软件版本、打标签或重打便携包。程序功能和修复按软件发布流程交付。
 
