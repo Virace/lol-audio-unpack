@@ -14,7 +14,7 @@
 
 [简体中文](./README.md) · **English**
 
-**Lol Audio Unpack V4** lets you search, stream and export voice lines, sound effects and music from a local League of Legends client or an offline library. Listen to a single clip without unpacking the game. Our four-champion export and conversion benchmark showed a **6.8× speedup** over V3.
+**Lol Audio Unpack V4** lets you search, stream and export voice lines, sound effects and music from a local League of Legends client, Riot CDN or an offline library. Listen to a single clip without unpacking the game. Our four-champion export and conversion benchmark showed a **6.8× speedup** over V3.
 
 </div>
 
@@ -39,35 +39,31 @@ The portable builds include the Python runtime and native audio decoders. No Pyt
 
 **[Download the latest published V4 preview](https://github.com/Virace/lol-audio-unpack/releases)** · [Gitee mirror](https://gitee.com/x-item/lol-audio-unpack/releases) · [V3.11.1 stable](https://github.com/Virace/lol-audio-unpack/releases/tag/v3.11.1)
 
-Starting with the preview after pre.1, each platform gets one archive. Extract it once and run either the workbench or the CLI. The CLI works without starting the workbench. For pre.1, choose the `-full` archive to get both commands and download updates manually from Releases.
+**Using pre.1?** Choose the `-full` archive, double-click `lau-web.exe` on Windows and use the [path-first CLI syntax](docs/en/api/cli_api.md#upgrading-existing-scripts). Download updates manually from Releases.
+
+**The table and examples below apply to the current source and new builds made from it.** Extract one archive per platform to a writable folder. To launch the workbench from a Windows script, change `lau-web.exe` to `lau.exe web`.
 
 > **Used V3? Rebuild your V4 library in a new folder.** After checking the new library, keep WAVs in use, edited files and sounds missing from the current client. You can delete the remaining V3 output if you no longer need it. [What to keep](docs/en/audio-and-output.md#v3-output)
 
-| OS | Portable archive | Executables |
+| OS | Portable archive | Launchers |
 | --- | --- | --- |
-| **Windows x64** | `lol-audio-unpack-<version>-win-amd64.zip` | `lau-web.exe` / `lau.exe` |
+| **Windows x64** | `lol-audio-unpack-<version>-win-amd64.zip` | `lau.exe` / `lau-web.bat` |
 | **Linux x86_64** | `lol-audio-unpack-<version>-linux-x86_64.tar.gz` | `./lau-web` / `./lau` |
 | **macOS Apple Silicon** | `lol-audio-unpack-<version>-macos-arm64.tar.gz` | `./lau-web` / `./lau` |
 
-An earlier Windows x64 test build of Server `4.0.0-pre.2` with Web `1.2.0` produced a full archive of about 16.4 MiB. The earlier Linux x86_64 full archive with Web `1.0.0` was about 14.8 MiB. In an earlier Windows test, the time from launching the server to receiving the first audio chunk for a Yasuo voice line from CN client `16.24.8476386` was 0.50 seconds for the full build and 0.79 seconds from source. Both figures are medians of six runs and exclude page rendering and audio device latency.
-
-Extract the portable build to a writable folder, including your desktop or Downloads. Settings default to `config/` beside the executable. The library and exports default to `output/`. Builds from current source keep downloadable CDN data separately in `cache/riot-cdn/`. Check these locations yourself in pre.1. With current builds, move the entire folder to keep the defaults and bring any custom folders separately. Works with any regional League of Legends client (`en_US`, `ko_KR`, `ja_JP`, `zh_CN`, etc.) or an existing V4 offline library.
+Portable builds keep settings in `config/` and the library and exports in `output/` beside the executable. Downloadable CDN data lives in `cache/riot-cdn/`. Check your old settings and library locations before upgrading. Move the entire folder to keep default data and bring any custom folders separately.
 
 ## Quick Start
 
 ### 1. Local Audio Workbench (Web UI)
 
-Extract the portable archive and launch `lau-web`.
-
-- **Windows**: Double-click `lau-web.exe` (or run `.\lau-web.exe` in a terminal)
-- **Linux / macOS**: Run `./lau-web` from the extracted folder
+Double-click `lau-web.bat` on Windows or run `./lau-web` on Linux or macOS. You can also launch the workbench from the terminal. Press `Ctrl+C` to stop it. Add `--port 0` if port 17632 is busy.
 
 ~~~powershell
-# Listens on http://127.0.0.1:17632/ by default (press Ctrl+C to stop)
-.\lau-web.exe
+.\lau.exe web
 
-# Optionally pass a client path and audio locale; use --port 0 if the default port is busy
-.\lau-web.exe 'C:\Riot Games\League of Legends' --locale en_US
+# Start with a specific client and audio language. You can switch in the workbench.
+.\lau.exe web --game 'C:\Riot Games\League of Legends' --locale en_US
 ~~~
 
 Open the address printed in the terminal. The globe switches between English and 简体中文, starting with your browser preference. Choose game audio in the client menu. Game names follow the interface by default. Use the roster shortcut to follow game audio. Choose export names independently and check the path before confirming. Missing translations keep the original names. Existing files stay unchanged. See [language and game audio](docs/en/workbench.md#language-and-game-audio).
@@ -87,45 +83,30 @@ The workbench starts in **Hextech**. For a light or dark interface, choose **Set
 
 ### 2. Command Line (`lau`)
 
-Extract the archive and run `lau.exe` (`./lau` on Linux or macOS). Terminal messages for `lau` and `lau-web` follow the system language. In PowerShell, set `$env:LAU_CLI_LANG = 'en'` or `'zh'` to override it, or `'auto'` to restore detection. This also controls names generated by `lau`. Use `--locale` to choose the game audio pack.
-
-Scripts can read `status`, `error_code`, and `error_params` in the JSON output. The `error` field gives a human-readable explanation in the selected language.
+Run `.\lau.exe` on Windows, `./lau` on Linux or macOS, or `uv run --locked lau` from source. Running it alone shows the installed version and help offline. This PowerShell example finds a voice line for Yasuo’s ultimate on his base skin.
 
 ~~~powershell
-$client = 'C:\Riot Games\League of Legends'
+$game = 'C:\Riot Games\League of Legends'
+$sourceArgs = @('--game', $game, '--locale', 'en_US')
+.\lau.exe list skins Yasuo @sourceArgs
+.\lau.exe search Yasuo R --skin 0 @sourceArgs
+.\lau.exe list media Yasuo --skin 0 --event Play_vo_Yasuo_YasuoR_cast3D @sourceArgs
 
-# 1. Inspect the local champion roster, skins, and R-ability events (read-only)
-.\lau.exe $client --locale en_US --champions Yasuo
-.\lau.exe $client Yasuo --locale en_US --skins
-.\lau.exe $client Yasuo --locale en_US --search R
+# Use an ID from the previous step. IDs can vary by patch and language.
+.\lau.exe --champion Yasuo --skin 0 --select 133696230 --play @sourceArgs
 
-# 2. List media IDs, then preview or export a track (example IDs may vary by patch and audio language)
-.\lau.exe $client Yasuo --locale en_US --event Play_vo_Yasuo_YasuoR_cast3D
-.\lau.exe $client Yasuo --locale en_US --event Play_vo_Yasuo_YasuoR_cast3D --select 133696230 --play
-.\lau.exe $client Yasuo --locale en_US --event Play_vo_Yasuo_YasuoR_cast3D --select 133696230 --wav .\yasuo_r.wav
-
-# 3. Batch export all candidates of an event, or export multiple champions and maps at once
-.\lau.exe $client Yasuo --locale en_US --event Play_vo_Yasuo_YasuoR_cast3D --export .\Yasuo-R --format wav
-.\lau.exe $client --locale en_US --target 'Annie:*' --target 'Teemo:*' --target map:11 --export .\Clips --format wav --group-type
-
-# 4. Archive all champions, skins and local maps, then compare the same selection after a patch
-.\lau.exe $client --locale en_US --all-champions --all-maps --collect .\FullLibrary --summary --progress
-.\lau.exe $client --locale en_US --all-champions --all-maps --compare .\FullLibrary --changes-only
-
-# 5. Query and export WAVs from the offline library without the game client
-.\lau.exe .\FullLibrary Yasuo --offline --skin 0 --search R
-.\lau.exe .\FullLibrary Yasuo --offline --skin 0 --export .\Offline-Yasuo --format wav
+# Choose either command to export every clip for this event.
+.\lau.exe export Yasuo --skin 0 --event Play_vo_Yasuo_YasuoR_cast3D --format wav --output .\Clips @sourceArgs
+.\lau.exe --champion Yasuo --skin 0 --event Play_vo_Yasuo_YasuoR_cast3D --format wav --export .\Clips @sourceArgs
 ~~~
 
-In the current source build, step 4 includes standard champions, Classic champions verified against this patch’s client data, and Common resources. To archive just one mode, [select targets by internal name](docs/en/audio-and-output.md#saving-the-current-patch). For pick and ban lines and champion select sounds, add `--lobby` to both commands.
+A whole champion includes all skins and lobby audio. Use `--skin 0` for the base skin alone or `--skin 1 --category Lobby` for both skin 1 and lobby audio. Directory exports keep originals by default. Choosing `wav` converts WEMs and keeps lobby OGGs intact. Playback, single-file saves and exports also store originals in your library.
 
-Champion events can reference both the main archive and the selected language pack. For example, Urgot's first encounter with Ahri includes sound effects. Exporting by type keeps those clips in `SFX`.
+To remember the local client and language, run `.\lau.exe config set game $game --locale en_US`. You can then omit `@sourceArgs`. Without a client, run `.\lau.exe list versions` and choose `--cdn PATCH`. Use `--library PATH` to work offline with saved audio.
 
-Exit code `3` means partial completion. In a same-patch comparison on CN 16.24 (`zh_CN`) with the current source build, audio matched at all 303,742 positions across 267 targets. The comparison still left 6,224 events unverified. See `content_counts` and `event_counts` under `totals`. Roster differences appear separately in `target_changes`. Use `--audit` to check the current client alone.
+New commands print readable text by default. Add `--json` for scripts. Path-first scripts still get JSON by default. Exit code `3` means some results are incomplete or unverified.
 
-In V4, pass the client or library folder first and the champion second. `--champions` searches the roster. See the [V3 and V4 command comparison (Chinese)](docs/v3-v4.md#命令对照).
-
-For a step-by-step tutorial, multi-source selection, JSON output fields, and exit codes, see [CLI Quick Start](docs/en/cli-package.md) and [CLI Reference](docs/en/api/cli_api.md).
+[CLI Quick Start](docs/en/cli-package.md) · [Options, errors and upgrades](docs/en/api/cli_api.md) · [Batch saves and patch comparisons](docs/en/audio-and-output.md#saving-the-current-patch)
 
 ## V3 vs. V4
 
@@ -139,11 +120,11 @@ In V3, even if you only wanted to hear a single Yasuo ultimate voice line, you f
 | --- | --- | --- |
 | **Distribution & startup** | Windows-only single-file `.exe` (self-extracts to temp on every launch) | **Windows / Linux / macOS portable builds**: pre-unpacked folder starts instantly and responds faster than running from Python source |
 | **Finding one voice line** | Update index → extract audio → build event mapping → open overview | **Zero upfront unpacking**: query the client directly; Workbench receives the first audio chunk in **~0.29 s** |
-| **Graphical interface** | PySide6 desktop GUI (`unpack-gui`), browse after extraction finishes | **3-pane local browser Workbench (`lau-web`)**: streaming playback, waveform seeking into unbuffered sections, Hextech & adaptive Clean themes |
+| **Graphical interface** | PySide6 desktop GUI (`unpack-gui`), browse after extraction finishes | **3-pane local browser Workbench (`lau web`)**: streaming playback, waveform seeking into unbuffered sections, Hextech & adaptive Clean themes |
 | **Search** | Object names, IDs, and pre-generated raw event lists | **Ability slots & localized ability names** (`R`, `Last Breath`), raw event/category filters (`VO:Laugh`), item names, `id:<media_id>`, plus Chinese nicknames & pinyin |
 | **Skin & mode deduplication** | Manual inspection across base skins, Classic mode, and shared chromas | Collapses skins/chromas without dedicated audio by default, **merges matching Standard & Classic skins**, and offers **Unique audio only** in batch jobs |
 | **Multi-version offline library** | Content pool + category hardlinks + repeatedly merged global audio index | **Global SHA-256 deduplication**: multiple game patches share one raw original while keeping independent per-version event graphs for offline search & re-export |
-| **Patch diffing** | No built-in cross-patch audio & event comparison | Snapshot a patch with `--collect`, then run `--compare` after an update to inspect changed audio and event links |
+| **Patch diffing** | No built-in cross-patch audio & event comparison | Snapshot a patch with `collect`, then run `compare` after an update to inspect changed audio and event links |
 
 ### V3 vs. V4 Benchmarks
 
@@ -157,7 +138,7 @@ We measured both comparisons on a pre.2 development build with `league-tools` 3.
 | Convert 642 files to PCM16 WAV offline | 12.58 s | 2.00 s | 84.1% |
 | **Combined** | **35.03 s** | **5.16 s** | **85.3%** |
 
-**Compared with pre.1**, this build cut the total time for seven batch tasks from **13.23 s to 12.66 s**, about **4.3%**. The new version was faster in three of four rounds. We ran five CLI tasks (export, offline conversion, initial archive, repeat archive and patch comparison) and exported WAVs twice in the Workbench. A separate read-only audit of the standard roster and local maps fell from 22.28 s to 11.67 s. Searching for Yasuo’s ultimate in Chinese took 9.64 ms, down from 12.09 ms.
+**Compared with pre.1**, an earlier development build cut the total time for seven batch tasks from **13.23 s to 12.66 s**, about **4.3%**. The new version was faster in three of four rounds. We ran five CLI tasks (export, offline conversion, initial archive, repeat archive and patch comparison) and exported WAVs twice in the Workbench. A separate read-only audit of the standard roster and local maps fell from 22.28 s to 11.67 s. Searching for Yasuo’s ultimate in Chinese took 9.64 ms, down from 12.09 ms.
 
 Both comparisons ran separately from source on the same Windows 11 PC with CN client `16.24.8476386` and `zh_CN` audio. Batch results use four alternating rounds. Each total is the median of the per-round sums. V3 and V4 produced identical WEM contents and matching WAV channel counts, sample rates and frame counts. [Integer samples can differ](docs/en/audio-and-output.md#wav-files-across-platforms). [Full results and methodology (Chinese)](docs/v3-v4.md#预览版综合实测)
 
@@ -165,7 +146,7 @@ Both comparisons ran separately from source on the same Windows 11 PC with CN cl
 
 ## Documentation & Development
 
-Run `uv sync --locked` from the LAU checkout to install the dependencies. All three native libraries have prebuilt wheels for Windows x64, Linux x86_64 and Apple Silicon Macs. Use [`lau-dev` for automatic reload](docs/en/development.md#develop-with-automatic-reload). Before running `lau-web` from source, [install a matching workbench package](docs/en/development.md#install-the-workbench). The current source provides API 1.3 and has been tested with [workbench v1.2.0](https://github.com/Virace/lol-audio-unpack-workbench/releases/tag/v1.2.0). The CLI and Python API run independently.
+Run `uv sync --locked` from the LAU checkout to install the dependencies. All three native libraries have prebuilt wheels for Windows x64, Linux x86_64 and Apple Silicon Macs. Use [`lau-dev` for automatic reload](docs/en/development.md#develop-with-automatic-reload). Before running `lau web` from source, [install a matching workbench package](docs/en/development.md#install-the-workbench). The current source provides API 1.3 and has been tested with [workbench v1.2.0](https://github.com/Virace/lol-audio-unpack-workbench/releases/tag/v1.2.0). The CLI and Python API run independently.
 
 | Topic | Document |
 | --- | --- |

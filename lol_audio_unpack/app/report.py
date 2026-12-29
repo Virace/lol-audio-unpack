@@ -3,17 +3,36 @@
 from collections import Counter
 from time import monotonic
 
+from ..failures import stop_reason
 from ..lookup.events import incomplete
-from ..messages import error_fields, localized
+from ..messages import error, error_fields, known_error_code, localized
 from . import diagnostics
 
 
 def failure(result, exc):
     diagnostics.caught("target", exc)
+    batch = result.get("batch", {})
     written = (
-        "wem" in result or "wav" in result or result.get("batch", {}).get("written")
+        "wem" in result
+        or "wav" in result
+        or batch.get("completed")
+        or batch.get("merged")
+        or batch.get("written")
+        or any(row["status"] in {"ok", "partial"} for row in result.get("targets", ()))
     )
     result["status"] = "partial" if written else "failed"
+    if reason := stop_reason(exc):
+        result["stopped"] = reason
+        # 目录试写已确认用户选择的位置。底层 I/O 异常可能含临时文件名，不直接展示。
+        folders = {"originals_not_writable", "export_not_writable"}
+        if (
+            reason in {"storage_full", "storage_disconnected"}
+            and known_error_code(exc) in folders
+            and (path := exc.error_params.get("path"))
+        ):
+            exc = error(f"{reason}_at", path=path)
+        else:
+            exc = error(reason)
     result.update(error_fields(exc))
 
 
@@ -88,6 +107,7 @@ def has_incomplete_results(result, unavailable: int) -> bool:
     """已处理完的范围仍可能缺媒体或关系证据，不能只看文件是否取回。"""
     return bool(
         unavailable
+        or result.get("issues")
         or result.get("ownership_issues")
         or result.get("relation_issues")
         or result.get("missing_media")
@@ -103,6 +123,49 @@ def delivery_status(result, stats) -> str:
     if not stats["completed"] and not stats.get("merged"):
         return "failed"
     return "partial" if has_incomplete_results(result, stats["unavailable"]) else "ok"
+
+
+def exception_details(result):
+    """精简前留下声明和旧原件核对的例子。一个残缺声明只按首个原因统计。"""
+    counts = Counter(result.get("issue_counts", {}))
+    examples = list(result.get("issue_examples", ()))
+    for key in (
+        "relation_issues",
+        "missing_media",
+        "previous_relation_issues",
+        "previous_missing_media",
+    ):
+        for event in result.get(key, ()):
+            if key.endswith("missing_media"):
+                if incomplete(event):
+                    continue
+                reason = key
+            else:
+                reason = problem(event)
+                if key.startswith("previous_"):
+                    reason = "previous_" + reason
+            if key != "relation_issues":
+                counts[reason] += 1
+            if len(examples) < 3:
+                name = {
+                    k: event[k]
+                    for k in ("name", "category", "skins", "hash")
+                    if k in event
+                }
+                examples.append({"error_code": reason, **name})
+    counted = {(i.get("id"), i.get("error_code")) for i in result.get("issues", ())}
+    for row in result.get("changes", ()):
+        if row.get("content") != "unverified" or not row.get("error_code"):
+            continue
+        if (row["id"], row["error_code"]) in counted:
+            continue
+        counts[row["error_code"]] += 1
+        if len(examples) < 3:
+            examples.append(row)
+    if counts:
+        result["issue_counts"] = dict(counts)
+    if examples:
+        result["issue_examples"] = examples
 
 
 def compact(result):

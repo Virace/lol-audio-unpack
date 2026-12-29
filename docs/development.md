@@ -23,7 +23,9 @@ uv sync --locked
 uv run --locked lau --help
 ~~~
 
-[开发依赖](../tools/commands/pyproject.toml)注册三个命令。`lau` 和 `lau-web` 分别等价于 `python -m lol_audio_unpack` 和 `python -m lol_audio_unpack.web`。`lau-dev` 专供源码调试。
+[开发依赖](../tools/commands/pyproject.toml)注册三个命令。`lau` 对应 `python -m lol_audio_unpack`。`lau-web` 和 `python -m lol_audio_unpack.web` 转发给 `lau web`。`lau-dev` 专供源码调试。
+
+`uv run --locked lau` 不带参数会显示本机版本和帮助。用 `uv run --locked lau config get --show-origin --json` 查看实际默认值及来源。两条命令都无需联网或打开游戏。命令行和工作台共用 `config/settings.json`。联调配置时可在启动前设置 `LAU_CONFIG_DIR`，它只改变配置目录。
 
 ## 调试与自动刷新
 
@@ -40,7 +42,7 @@ uv run --locked lau-dev --headless --port 0
 uv run --locked lau-dev --workbench "D:\Projects\lol-audio-unpack-workbench" --port 0
 ~~~
 
-使用 `--workbench` 前，在可信的 Web 1.2.0 源码目录用 Node.js 24 和工作台指定的 aube 2.13.0 运行一次 `aube install --frozen-lockfile`。该选项会执行这个项目的 Vite 配置，直接在内存中构建和校验页面，无需预装静态包。前端改动会触发重建，失败时保留上一份可用页面。它不会改写工作台的 `dist/`、`release/` 或 LAU 已安装的页面。
+使用 `--workbench` 前，在可信的配套工作台源码目录用 Node.js 24 和工作台指定的 aube 2.13.0 运行一次 `aube install --frozen-lockfile`。该选项会执行这个项目的 Vite 配置，直接在内存中构建和校验页面，无需预装静态包。前端改动会触发重建，失败时保留上一份可用页面。它不会改写工作台的 `dist/`、`release/` 或 LAU 已安装的页面。
 
 修改 LAU 里的 Python 或 JSON 资源会重启服务。有任务、迁移或原件保存正在进行时会等它们结束。浏览器整页刷新，临时选择和播放进度可能丢失。开发配置默认在 `config/dev/`，初始存储位置为 `output/dev/`。若已设置 `LAU_CONFIG_DIR`，沿用该目录及其存储设置。
 
@@ -48,17 +50,17 @@ uv run --locked lau-dev --workbench "D:\Projects\lol-audio-unpack-workbench" --p
 
 ## 安装工作台页面
 
-**使用已构建的工作台运行和打包 LAU 都无需 Node.js。** 便携包已经带有可离线使用的工作台。从源码运行带页面的 `lau-web` 或直接运行 `lau-dev` 时，先安装一次页面。CLI、Python API、无头模式及指定了 `--workbench` 的开发命令可以跳过这一步。
+**使用已构建的工作台运行和打包 LAU 都无需 Node.js。** 便携包已经带有可离线使用的工作台。从源码运行带页面的 `lau web` 或直接运行 `lau-dev` 时，先安装一次页面。CLI、Python API、无头模式及指定了 `--workbench` 的开发命令可以跳过这一步。
 
 从[工作台发行页](https://github.com/Virace/lol-audio-unpack-workbench/releases)取同一版本的 `-manifest.json` 与 `-static.zip`，保存在同一目录，保留原文件名。本地联调时，可按[工作台仓库的交付说明](https://github.com/Virace/lol-audio-unpack-workbench/blob/main/RELEASING.md)取得这两个文件。请确认来源，清单里的摘要用于校验内容。
 
-先等任务和目录迁移结束，停止 `lau-web`。在 LAU 主仓根目录运行以下命令，把示例路径和版本改成实际值。
+先等任务和目录迁移结束，停止 `lau web`。在 LAU 主仓根目录运行以下命令，把示例路径和版本改成实际值。
 
 ~~~powershell
 $web = 'D:\Builds\release\lol-audio-unpack-workbench-1.2.0-manifest.json'
 uv run --locked python -B tools/workbench.py install $web
 uv run --locked python -B tools/workbench.py verify
-uv run --locked lau-web
+uv run --locked lau web
 ~~~
 
 [安装工具](../tools/workbench.py)先在独立目录校验版本、文件清单、大小和摘要，再切换到 `lol_audio_unpack/web/dist`。重启服务并刷新页面，在顶栏核对 Server 和 Web 版本。许可、清单和上一版备份保存在 `.cache/workbench/`，不会通过页面服务公开。
@@ -67,7 +69,7 @@ uv run --locked lau-web
 
 ### 仅运行本机接口
 
-执行 `uv run --locked lau-web --headless --port 0` 后，服务会提供 API 和试听流，直接打开首页会返回 404。在另一个 PowerShell 终端用下面的只读请求核对版本与能力。把端口改成启动时打印的值，`$origin` 末尾不要加斜杠。
+执行 `uv run --locked lau web --headless --port 0` 后，服务会提供 API 和试听流，直接打开首页会返回 404。在另一个 PowerShell 终端用下面的只读请求核对版本与能力。把端口改成启动时打印的值，`$origin` 末尾不要加斜杠。
 
 ~~~powershell
 $origin = 'http://127.0.0.1:17632'
@@ -79,6 +81,8 @@ $hello | ConvertTo-Json -Depth 6
 服务只监听 `127.0.0.1`，仍校验 Host 与 Origin，无法直接从外部网站调用。接口版本和资源格式见 [protocol.py](../lol_audio_unpack/web/protocol.py)，各操作的输入输出见下方契约包。
 
 工作台源码和接口契约由[独立工作台仓库](https://github.com/Virace/lol-audio-unpack-workbench)维护。本机服务提供 API 1.3、资源格式 1，满足[工作台 v1.2.0 的最低要求](https://github.com/Virace/lol-audio-unpack-workbench/tree/v1.2.0/contract/v1)。联调时核对 `describe` 返回的能力。`gameNames` 支持分别选择游戏名称的显示语言和导出语言，`skinArt` 支持在选肤时查看原画。
+
+当 `capabilities.features` 含 `preselection` 时，配套页面从 `POST /api/init` 读取可选的 `preselection`。每个窗口接受后，在后续初始化请求中用 `accepted_preselection` 回传该标识，避免刷新时覆盖当前选择。清单预选可向 `POST /api/inspect-manifest` 提交 `preselection_id`。首次设置仍检查 `onboarding`，先确认存储位置。
 
 `capabilities.riotCdn.manifests` 保留 API 1.1 的单 GAME 列表，`pairs` 按顺序提供 GAME 和 LCU 组合。以目标工作台的 `contract/v1/riot-cdn.md` 为准。页面同源调用 `POST /api/inspect-manifest`，再用返回的 `source_ref` 和选定的 `locale` 调用 `POST /api/open-manifest`。两份 ID 用 JSON，两侧中有文件时用表单。后续查询同时带上打开结果的 `source_stamp`。重启服务后需重新检测。[输入约束与缓存](../PROJECT_DESIGN.md#riot-cdn-清单)
 
@@ -103,7 +107,7 @@ $hello | ConvertTo-Json -Depth 6
 
 修改词表后重启 LAU 并刷新页面，无需重新构建前端。用 `uv run --locked python -B -m lol_audio_unpack.web.resources --output workbench-resources.json` 可单独导出同版资源供其他实现接入。指定一个新文件名，避免覆盖已有资源。导出的数据不含游戏文件或个人设置。
 
-可在 PowerShell 设置 `$env:LAU_CLI_LANG = 'en'`、`'zh'` 或 `'auto'` 核对两个命令的帮助、参数报错和实际查询。网页用右上角的语言菜单单独切换。
+可在 PowerShell 设置 `$env:LAU_CLI_LANG = 'en'`、`'zh'` 或 `'auto'` 核对 `lau` 和 `lau web` 的帮助、参数报错和实际查询。网页用右上角的语言菜单单独切换。
 
 ## 质量检查
 
@@ -128,15 +132,16 @@ uv sync --locked --group package @wheels
 uv run --no-sync python -B tools/package_app.py --workbench $web
 ~~~
 
-- 在 `dist/` 生成当前平台的一个便携包，含 `lau`、`lau-web`、工作台页面和依赖许可。Windows 使用 ZIP，Linux 和 macOS 使用 tar.gz。
+- 在 `dist/` 生成当前平台的一个便携包，包含一个 `lau` 程序、共享 `lib/`、工作台页面和依赖许可。Windows 使用 ZIP，Linux 和 macOS 使用 tar.gz。
+- Windows 的 `lau-web.bat` 和 Linux / macOS 的 `lau-web` 脚本从脚本所在目录调用 `lau web`，保留调用者的工作目录、参数和退出码。脚本调用优先用 `lau.exe web` 或 `./lau web`。新包的 `BUILD.json` 标记 `launcher_layout: "unified"`。
 - 已有同名文件时用 `--output` 指定新目录。`--work-dir` 可另设构建暂存目录。
-- 打包前核对三个共用原生扩展的实际加载路径和安装清单摘要。还会核对 `riotmanifest` 原生扩展与 `urllib3`，在 `BUILD.json` 中记录五项依赖。使用包内 `lau` 加载这三个扩展并检索亚索 R 事件，无需游戏文件。事件分类库的 `LICENSE`、`NOTICE` 和 `THIRD_PARTY_NOTICES` 位于 `licenses/lol-audio-event-semantics/`。
+- 打包前核对三个共用原生扩展的实际加载路径和安装清单摘要。还会核对 `riotmanifest` 原生扩展与 `urllib3`，在 `BUILD.json` 中记录这些依赖、更新校验依赖和构建环境。从另一目录运行新包的 `lau --help`，核对构建记录、扩展加载和脚本转发，无需游戏文件。事件分类库的 `LICENSE`、`NOTICE` 和 `THIRD_PARTY_NOTICES` 位于 `licenses/lol-audio-event-semantics/`。
 - 按发版标签命名时加 `--release-tag v4.0.0-pre.2`。便携包使用 Server 版本 `4.0.0-pre.2`，Python 包和锁文件中的规范版本号为 `4.0.0rc2`。
 - Linux 打包时用 `readelf`，macOS 的[发布构建](../.github/workflows/release-build.yml)用 `otool`，检查解码扩展是否意外链接了外部 Vorbis 或 Ogg。
 
 ### Apple Silicon 构建与重试
 
-[macOS ARM64 工作流](../.github/workflows/macos-arm.yml)先请求 GitHub 机器。手动运行主工作流时，`arm_queue_minutes` 可设为 1 至 60，默认 5。只有首次排队超时、确认取消且从未分配机器时，才请求一次 Codemagic M2。两处执行同一份[构建脚本](../.github/scripts/arm_build.sh)。GitHub 核对提交、SHA-256、文件集合和 ARM64 架构后再归集。已开始的编译、测试或校验失败会停止发布。
+[macOS ARM64 工作流](../.github/workflows/macos-arm.yml)先请求 GitHub 机器。手动运行主工作流时，`arm_queue_minutes` 可设为 1 至 60，默认 5。只有首次排队超时、确认取消且从未分配机器时，才请求一次 Codemagic M2。两处执行同一份[构建脚本](../.github/scripts/arm_build.sh)。GitHub 核对提交、SHA-256 和文件集合后再归集。二进制文件检查 ARM64 架构，启动脚本检查内容和可执行权限。已开始的编译、测试或校验失败会停止发布。
 
 启用时，默认分支须包含调度工作流。在 GitHub 设置环境 `macos-arm-retry` 的等待时间为 120 分钟。使用 M2 时，在 Codemagic 个人账户关联本仓的 [codemagic.yaml](../codemagic.yaml)，在 GitHub Actions 配置变量 `CODEMAGIC_APP_ID` 和密钥 `CODEMAGIC_API_TOKEN`。缺少令牌、免费分钟耗尽或 M2 排队 30 分钟仍未启动时，回到 GitHub，每隔至少两小时重试，最多三次。未配置等待时间时脚本拒绝提前重试。Codemagic 只负责编译和验证，上传权限仍在 GitHub。
 
@@ -146,9 +151,9 @@ Mac 按本次固定的工作台记录取回公开附件并核对摘要。仅试�
 
 每个平台只有一个更新目标，`package: "full"` 表示两个入口都可用。下载文件名没有包型后缀。工作台 1.4.0 的原版校验器会拒绝新名称，发版前应核对配套页面、契约摘要和实际下载入口。
 
-便携包在 `capabilities.features` 中声明 `lauUpdate`。同源 JSON POST 的五个操作为 `lau-update-status`、`check-lau-update`、`lau-update-notes`、`lau-update-settings` 和 `lau-update-reminder`。源码与开发服务不声明。CLI 和工作台将偏好、提醒、最近结果及防回退基线保存在配置目录的 `v4-updates.sqlite3`，与媒体库分开。自动检查按发起时间间隔 24 小时，手查复用同一进行中的检查。预设和自定义 HTTPS 代理会看到请求。换线后需重新检查。
+便携包在 `capabilities.features` 中声明 `lauUpdate`。同源 JSON POST 的五个操作为 `lau-update-status`、`check-lau-update`、`lau-update-notes`、`lau-update-settings` 和 `lau-update-reminder`。源码与开发服务不声明。CLI 和工作台共用 `settings.json` 中的更新偏好。`v4-updates.sqlite3` 保留提醒、已验记录和防回退基线。自动检查按发起时间间隔 24 小时。`lau update` 与工作台手动检查可复用相同条件下进行中的检查，命令行会等到结果再退出。预设和自定义 HTTPS 代理会看到请求。换线后需重新检查。
 
-本版源码已固定发行公钥。便携包只读取安装版本所属渠道的签名清单，预览版无需等待首份稳定清单。缺失、验签失败或版本回退时不给出下载链接。CNB 线路仍关闭，需另验公开清单、对应附件和大陆线路。
+本版源码已固定发行公钥。便携包按本次 `--channel`、已保存的 `update.channel`、安装渠道依次选择 `stable` 或 `preview` 清单。两个渠道的已验记录分开保存。缺失、验签失败或同渠道清单回退时不给出下载链接。预览版用户主动运行 `lau update --channel stable` 时，已核验的稳定版可能更低，终端会提示备份和兼容风险。CNB 线路仍关闭，需另验公开清单、对应附件和大陆线路。
 
 [签名工具](../tools/sign_update.py)独立使用 [uv 脚本锁](../tools/sign_update.py.lock)，不改变打包、上传或客户端行为。先在仓库根目录试验[模拟清单](../tools/examples/update-example.json)。样例仅有测试公钥，文件信息是虚构的。
 
@@ -241,7 +246,7 @@ $next = 'D:\Builds\release\lol-audio-unpack-workbench-1.0.1-manifest.json'
 uv run --no-project --offline --python 3.15 python -B tools/package_app.py --output dist/web-trial --workbench $next --web-only $previous
 ~~~
 
-试包与原包同名，保存在不同目录。`BUILD.json` 记录原包摘要与两次工作台版本。Server 版本不变，客户端不会提示本体升级。
+试包与原包同名，保存在不同目录。换页保留原有启动方式。旧双程序包沿用 `dual` 布局，缺少 `launcher_layout` 的历史记录也按旧布局校验。`BUILD.json` 记录原包摘要与两次工作台版本。Server 版本不变，客户端不会提示本体升级。
 
 手动运行 `release-build` 时选择原 Server 标签，指定已公开的 `web_version`（不带 `v`）。原发行须有三个便携包和同一份 `-workbench.json`。产物仅供验证，不追加到发行页。
 

@@ -4,15 +4,25 @@
 
 ## Open the workbench
 
-This preview has no active update feed yet. Get new versions manually from Releases. Portable builds with update checking share background results with the CLI. An offline connection, expired manifest or failed signature check leaves search, playback and export available. Downloads and installation remain manual.
+Extract the portable archive into a writable folder. New builds from current source include a `lau-web.bat` shortcut on Windows and `./lau-web` on Linux and macOS. For the published pre.1, choose the `-full` archive and open `lau-web.exe` on Windows. The pages, search terms and decoders are included for offline use with a local client or library.
 
-Extract the portable archive into a writable folder. It includes the pages, search terms and decoders for offline use. Run `lau-web.exe` on Windows or `./lau-web` on Linux and macOS. For a source checkout, [install a matching workbench package](development.md#install-the-workbench) and run `uv run --locked lau-web` from the repository root.
+You can also launch the workbench from a terminal. Choose one of these examples for a new Windows build.
+
+~~~powershell
+.\lau.exe web
+.\lau.exe web --game 'C:\Riot Games\League of Legends' --locale en_US --output .\Clips
+.\lau.exe web --cdn 16.24 --locale en_US
+~~~
+
+From source, [install a matching workbench package](development.md#install-the-workbench) and run `uv run --locked lau web` in the repository root. Portable builds with update checking can use [`lau update`](api/cli_api.md#settings-and-updates) to find a manual download link. For pre.1, use Releases.
 
 Open the URL printed in the terminal, normally `http://127.0.0.1:17632/`. Use `--port 0` to pick an available port. Keep the terminal open while you work. Press `Ctrl+C` there to stop the service. The workbench runs on this computer and can access local files. Keep the port local.
 
+With a compatible workbench, each window starts with the requested source, language and export folder once. `web DIR` is equivalent to `web --game DIR`. For an online version or [manual manifests](api/cli_api.md#sources-and-languages), check the source and language in the page. On first use without an existing library, confirm storage before continuing. You can fix a bad selection or switch to another source. Reloading keeps your new choice.
+
 - Open the game source picker to select a detected client or browse for a folder. You can also paste the full path to the game folder, its `Game` or `LeagueClient` subfolder, or `League of Legends.app` on macOS. For WSL, enter a Linux path visible to the service.
 - Pick an installed audio pack and confirm the storage location. The client button at the top lets you switch clients or audio packs later. Each client remembers its last confirmed audio language.
-- With an existing workbench library, choose **Open existing library** and select the folder containing `library.json` or its parent storage folder. The workbench opens the library in place. For a separate archive made with `lau --collect`, use [CLI offline mode](audio-and-output.md#offline-selection).
+- With an existing workbench library, choose **Open existing library** and select the folder containing `library.json` or its parent storage folder. The workbench opens the library in place. For a separate archive made with `lau collect`, use [CLI offline mode](audio-and-output.md#offline-selection).
 
 **Used V3?** Choose a new folder and use **Batch → Archive** to rebuild from the game client. [Which files should I keep?](audio-and-output.md#v3-output)
 
@@ -54,7 +64,7 @@ In the local portable build, LAU reads files directly. Choose a folder or enter 
 ## Language and game audio
 
 - **Interface language** starts with the first supported browser preference, falling back to English. The globe offers English and 简体中文. Confirm to save the choice locally. Your search, filters, playback position, selection and typed file name stay in place.
-- **Game audio** comes from the folder or manifest selected in the source menu. For a local folder you can also pass `lau-web --locale`. Changing the source stops playback and reloads the tracks. [Terminal messages](api/cli_api.md#message-language) use separate preferences.
+- **Game audio** comes from the folder or manifest selected in the source menu. For a local folder you can also pass `lau web --locale`. Changing the source stops playback and reloads the tracks. [Terminal messages](api/cli_api.md#message-language) use separate preferences.
 - **Game names** follow the interface by default. Use the roster shortcut or **Settings → Workbench** to follow game audio for champions, skins, abilities, items and maps. The shortcut hides when both choices match. Only data from the same client or saved library entry is used. A notice explains any missing translations. Original names or IDs remain visible until the preferred data becomes available.
 - **Default export names** in **Settings → Storage & export** can follow the interface or game audio independently. Override this for a single export or batch and review the [path example](audio-and-output.md#language-and-export-paths). Action labels follow the interface. Existing files stay in place, so another language may create a second copy.
 
@@ -82,7 +92,7 @@ Click the heart to save the original and mark it as a favorite. Removing a favor
 
 With nothing checked, the export button saves the current track. Otherwise it saves the checked list, even across champions or pages. Use **Selected** to review the list. In the library, distinguish the current page from all matching results.
 
-- The default is 16-bit PCM WAV, grouped under `exports/` by audio language, champion or map, skin and type. Advanced options include the original WEM or lobby OGG, both formats, other sample formats and event folders.
+- With no saved format preference, exports keep originals under `exports/`, grouped by audio language, champion or map, skin and type. WAV export converts WEMs using 16-bit PCM by default. Choosing both formats keeps WEM and WAV files. In either mode, each lobby OGG stays in its original format. To convert an individual OGG, [save it as WAV from the CLI](api/cli_api.md#playback-and-export).
 - For one track, enter a file name or leave it blank for automatic naming. **Save elsewhere** starts with a flat folder. Enable folders or a game version directory if needed. Review the path before confirming.
 - An ordinary workbench export merges identical files of the same format in that job. Saving separately by event or source keeps separate copies. Existing files are checked before reuse. Automatic names can gain a suffix to avoid a collision. A conflicting custom name prompts you to choose another.
 - Hard links for original files are off by default and require a single volume. Editing a hard-linked export in place also edits the library original. Leave hard links off when editing audio.
@@ -93,19 +103,19 @@ Use **Batch** with an open game folder or Riot CDN manifest to select whole cham
 
 If a CDN request times out, drops or hits a temporary rate limit, the local service retries that manifest or byte range up to twice. Each read has a 25-second limit including waits. Cancelling stops retries for that job. Downloads still needed by other windows continue.
 
-If one file fails, the export continues with the others. When you select both formats, a failed WAV conversion leaves the saved original in place. LAU keeps your format choice. Check the current job for the failed files and their causes, then retry only those files. Incomplete event links can also lead to a partial result, so check the file details in the report.
+If one file fails, the export continues with the others. A failure affecting the whole job, such as a full disk, stops further work and keeps completed files. When you select both formats, a failed WAV conversion leaves the saved original in place. LAU keeps your format choice. Check the current job for the failed files and their causes, then retry only those files. Incomplete event links can also lead to a partial result, so check the file details in the report.
 
 Choose **Archive** to keep originals in the library, **Export** for separate files or **Audit** for a read-only check. Choose an audio type, then decide whether to include lobby sounds or limit the job to **Unique audio only**. The export confirmation shows example paths for the first target. If that target has no matches, other targets can still run.
 
 One main job runs at a time. You can keep listening or save one track to a separate folder. Cancelling keeps completed files. Reloading reconnects to the current job. Download its full JSON report before another job replaces it or the service stops.
 
-**Task history** keeps the latest 20 jobs, including failures and cancellations. Repeat an export using the recorded selection when the originals are available. Choose a destination again for a previous Save As export. A retry of failed files keeps their scope. Running jobs, retries and repeats keep the original naming language, even after you switch the interface. To change the naming language, start a new export. Clearing history leaves the audio intact.
+**Task history** keeps the latest 20 jobs, including failures and cancellations. Repeat an export using the recorded selection when the originals are available. Choose a destination again for a previous Save As export. Repeats and retries keep the original scope and formats, including OGG-to-WAV conversion if requested by an older job. Running jobs, retries and repeats keep the original naming language, even after you switch the interface. To change the naming language, start a new export. Clearing history leaves the audio intact.
 
 ## Appearance, storage and troubleshooting
 
 Under **Settings → Workbench**, choose **Hextech** or **Clean**. Clean supports light, dark and system colors. Drag the dividers to resize the panels. Double-click a divider to reset one side, or use **Reset layout** at the top. In narrow windows the player and export controls move below the list.
 
-Back up both the configuration folder and the library. Portable builds default to `config/` and `output/` next to the executable. The workbench creates `output/` when you confirm the default location. If a custom location is missing, reconnect its drive or choose another folder. Set `LAU_CONFIG_DIR` before startup to choose another local configuration folder outside the library. Unlike pre.1, the development build only reads the selected configuration folder. To keep favorites and task history, quit the workbench, back up your configuration, point `LAU_CONFIG_DIR` to a working copy and open the matching library. The system drive, Desktop and Downloads are fine. Quit and move the entire app folder to take the default data with you. Bring custom folders separately. The read-only game client can stay where it is. Changing storage in **Settings → Storage & export** moves the workbench library and leaves previous exports in place. An interrupted move can resume.
+Back up both the configuration folder and the library. Portable builds default to `config/` and `output/` next to the executable. The workbench creates `output/` when you confirm the default location. If a custom location is missing, reconnect its drive or choose another folder. Set `LAU_CONFIG_DIR` before startup to choose another local configuration folder outside the library. Unlike pre.1, the development build only reads the selected configuration folder. The CLI and workbench share `settings.json`. Favorites and task history stay in `profile.sqlite3`. To keep them, let any storage move finish, quit the workbench, back up your configuration, point `LAU_CONFIG_DIR` to a working copy and open the matching library. The system drive, Desktop and Downloads are fine. Quit and move the entire app folder to take the default data with you. Bring custom folders separately. The read-only game client can stay where it is. Changing storage in **Settings → Storage & export** moves the workbench library and leaves previous exports in place. An interrupted move can resume.
 
 The top bar shows **Server** for the local program and **Web** for its bundled pages. Include both versions and the request ID when reporting a problem.
 

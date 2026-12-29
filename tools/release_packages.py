@@ -15,9 +15,19 @@ from hashlib import sha256
 from importlib import import_module
 from importlib.machinery import EXTENSION_SUFFIXES
 from importlib.metadata import distribution, version
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from zipfile import ZipFile
 
+from freeze.workbench import (
+    DUAL,
+    HEADER_SIZE,
+    LAUNCHERS,
+    PAGE,
+    RECORD,
+    UNIFIED,
+    check_archive,
+    check_launchers,
+)
 from workbench_package import ROOT, Bundle, parse_manifest, require
 from workbench_releases import project_version, validate_lock
 
@@ -33,9 +43,7 @@ prefix = formats.prefix
 SEMANTICS = "lol-audio-event-semantics"
 PACKAGES = ("league-tools", SEMANTICS, "pyvgmstream", "riotmanifest", "urllib3")
 VERIFY_PACKAGES = ("cryptography", "cffi", "pycparser")
-PAGE = Path("lib/lol_audio_unpack/web/dist")
 LICENSES = Path("licenses/frontend")
-RECORD = "BUILD.json"
 
 
 def server_version(tag: str | None) -> str:
@@ -165,7 +173,7 @@ def _check_installation(name: str, record: dict) -> None:
 
 
 def installed_dependencies() -> dict:
-    """冻结两个入口前核对本机依赖。只换工作台时直接核对旧包记录。"""
+    """冻结前核对本机依赖。只换工作台时直接核对旧包记录。"""
     packages = _locked_packages()
     result = {"python": platform.python_version(), "cx-freeze": version("cx-freeze")}
     for name in VERIFY_PACKAGES:
@@ -205,6 +213,12 @@ def _copy_member(parts: tuple, archive, item, target: Path) -> None:
     relative = Path(*parts)
     if _replaceable(relative) and relative != Path(RECORD):
         return
+    if (
+        isinstance(archive, tarfile.TarFile)
+        and relative.as_posix().casefold() in LAUNCHERS
+    ):
+        # WSL 挂载卷可能把所有落盘文件都标为可执行，先核实归档本身的权限。
+        require(item.mode & 0o100, f"原便携包启动器不可执行 {relative}")
     path = target / relative
     path.parent.mkdir(parents=True, exist_ok=True)
     source = (
@@ -253,6 +267,21 @@ def _restore(archive, target: Path, root: str) -> dict:
     return parse_manifest((target / RECORD).read_bytes())
 
 
+def _check_directory(target: Path, system: str, layout: str) -> None:
+    entries = {}
+    for path in target.iterdir():
+        if path.name.casefold() in LAUNCHERS:
+            require(
+                path.is_file()
+                and not path.is_symlink()
+                and (system == "win-amd64" or path.stat().st_mode & 0o100),
+                f"启动文件无效 {path.name}",
+            )
+            with path.open("rb") as stream:
+                entries[path.name] = stream.read(HEADER_SIZE)
+    check_launchers(system, layout, entries)
+
+
 def reuse_server(archive: Path, target: Path, bundle: Bundle) -> dict:
     """仅换页面时直接复用原冻结文件，校验原 Server 的提交、有效源码、锁和成品字节。"""
     suffix = ".zip" if sys.platform == "win32" else ".tar.gz"
@@ -278,6 +307,7 @@ def reuse_server(archive: Path, target: Path, bundle: Bundle) -> dict:
         "原包与构建记录不匹配",
     )
     require(lock["web"] != bundle.web, "新旧工作台版本相同")
+    _check_directory(target, system, previous.get("launcher_layout", DUAL))
     require(
         previous.get("server_payload_sha256") == _frozen_digest(target),
         "原包中的程序、业务资源或依赖已变化",
@@ -299,8 +329,12 @@ def describe_build(
         path = target / (PAGE if kind == "dist" else LICENSES) / relative
         require(path.read_bytes() == data, f"成品工作台文件不符 {name}")
     frozen = _frozen_digest(target)
+    layout = previous.get("launcher_layout", DUAL) if previous else UNIFIED
+    if not previous:
+        _check_directory(target, system_name(), layout)
     record = {
         "schema": 1,
+        "launcher_layout": layout,
         "platform": system_name(),
         "server": bundle.record["server"],
         "web": bundle.web,
@@ -321,34 +355,11 @@ def describe_build(
     )
 
 
-def read_build(path: Path) -> dict:
-    """归集各平台的便携包时读取包内记录，避免只按附件名判断版本。"""
-    suffix = ".zip" if path.name.endswith(".zip") else ".tar.gz"
-    root = PurePosixPath(path.name.removesuffix(suffix))
-    key = (root / RECORD).as_posix()
-    launchers = [
-        str(root / (name + (".exe" if suffix == ".zip" else "")))
-        for name in ("lau", "lau-web")
-    ]
-    page = (root / PAGE / "index.html").as_posix()
-    if suffix == ".zip":
-        with ZipFile(path) as archive:
-            names = archive.namelist()
-            for name in (*launchers, page, key):
-                require(
-                    names.count(name) == 1 and archive.getinfo(name).file_size > 0,
-                    f"缺件或重名 {name}",
-                )
-            return parse_manifest(archive.read(key))
-    with tarfile.open(path, "r:gz") as archive:
-        names = archive.getnames()
-        for name in (*launchers, page, key):
-            require(names.count(name) == 1, f"缺件或重名 {name}")
-            item = archive.getmember(name)
-            require(
-                item.isfile()
-                and item.size > 0
-                and (name not in launchers or item.mode & 0o111),
-                f"包内文件无效 {name}",
-            )
-        return parse_manifest(archive.extractfile(key).read())
+def read_build(path: Path, *, allow_legacy: bool = False) -> dict:
+    """新归集和签验只接收单程序包。仅换页面时按原布局核验旧版双程序。"""
+    windows = path.name.endswith(".zip")
+    root = path.name.removesuffix(".zip" if windows else ".tar.gz")
+    with ZipFile(path) if windows else tarfile.open(path, "r:gz") as archive:
+        return check_archive(
+            archive, root, parse=parse_manifest, allow_legacy=allow_legacy
+        )

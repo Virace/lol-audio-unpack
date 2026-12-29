@@ -50,8 +50,15 @@ archives=(dist/*-macos-arm64.tar.gz)
 for archive in "${archives[@]}"; do
   tar -xzf "$archive" -C "$RUNNER_TEMP"
   bundle="$RUNNER_TEMP/$(basename "$archive" .tar.gz)"
+  [[ -x "$bundle/lau" && -x "$bundle/lau-web" ]]
   lipo "$bundle/lau" -verify_arch arm64
-  lipo "$bundle/lau-web" -verify_arch arm64
+  if [[ "$(head -c 2 "$bundle/lau-web")" == '#!' ]]; then
+    /bin/sh -n "$bundle/lau-web"
+  else
+    # 旧版换页仍沿用原二进制入口，不可当作单程序包。
+    [[ -f release-input/baseline.json ]]
+    lipo "$bundle/lau-web" -verify_arch arm64
+  fi
   native=("$bundle"/lib/pyvgmstream/_native*.so)
   [[ -f "${native[0]}" ]] || { echo "::error::$archive 缺少解码器"; exit 1; }
   # 解码器静态链接 Vorbis 和 Ogg，便携包应能脱离 Homebrew 运行。

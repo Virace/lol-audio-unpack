@@ -68,8 +68,10 @@ def _candidate(install, root, release):
         return "no_match", None, None
     current = version_order(install.version)
     candidate = version_order(release["version"])
-    # 首次检查也有本机版本作下限，镜像尚未同步时不能断言已是最新。
-    if candidate < current:
+    # 仅从预览主动退回稳定版可以低于安装版本。同一渠道已验签的下限始终保留。
+    if candidate < current and not (
+        install.channel == "preview" and release["channel"] == "stable"
+    ):
         raise manifest.Rollback("渠道版本低于当前安装版本")
     if current == candidate:
         return "up_to_date", None, None
@@ -95,8 +97,12 @@ class Checker:
             raise ValueError("没有受信公钥")
         root = network.base(state["route"])
         baselines = state["baselines"]
-        # 只查当前渠道。预览首发不依赖尚未发布的稳定清单，换线路仍共享同一版本下限。
-        lane = self.install.channel
+        # 只查本次选择的渠道。切换线路不改变该渠道已接受的版本下限。
+        lane = state["channel"]
+        if not isinstance(baselines, dict) or not isinstance(
+            baselines.get(lane, ""), str
+        ):
+            raise TypeError("更新记录无效")
         previous = baselines.get(lane)
         if online:
             raw = network.fetch(network.manifest_url(root, lane))

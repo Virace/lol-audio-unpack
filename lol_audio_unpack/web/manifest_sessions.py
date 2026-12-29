@@ -25,6 +25,23 @@ def failed_ranges():
     return owner.failed if owner else {}
 
 
+def skipped_writes():
+    """只在本次请求内记住不可写的缓存库。重试和其他窗口重新核实。"""
+    owner = _current.get()
+    return owner.skipped_writes if owner else set()
+
+
+def service_health():
+    owner = _current.get()
+    if owner is None:
+        return None
+    if owner.health is None:
+        from .cdn_ranges import ServiceHealth
+
+        owner.health = ServiceHealth()
+    return owner.health
+
+
 @contextmanager
 def reading_chunks(cache):
     """读锁随本次请求或任务持有，独立使用的文件窗口只保护当前调用。"""
@@ -50,6 +67,8 @@ def check_cancelled():
     owner = _current.get()
     if owner and owner.cancelled and owner.cancelled.is_set():
         raise KeyboardInterrupt
+    if owner and owner.health and owner.health.unavailable:
+        raise error("cdn_service_unavailable")
     if owner and owner.store and owner.store.closed:
         raise unavailable()
     if owner is None or owner.connection is None:
@@ -94,6 +113,20 @@ def game_root(choice, *, reuse=False):
     ).root
 
 
+def map_wad_bytes(maps, number, locale):
+    """只统计该地图的两个有效清单声明，不预读 WAD，也不估算实际传输量。"""
+    if not number:
+        return None
+    name = f"Map{number}"
+    base = maps.tree.files.get((maps / f"{name}.wad.client").path)
+    voice = maps.tree.files.get((maps / f"{name}.{locale}.wad.client").path)
+    if base and voice and base.size and voice.size:
+        total = base.size + voice.size
+        if 0 < total < 2**53:
+            return total
+    return None
+
+
 @dataclass
 class _Source:
     choice: object
@@ -104,7 +137,7 @@ class _Source:
     touched: float = field(default_factory=monotonic)
     readers: int = 0
 
-    def describe(self):
+    def describe(self, request):
         info = self.choice
         result = {
             "source_ref": self.ref,
@@ -121,6 +154,9 @@ class _Source:
         }
         if info.lcu:
             result["lcu"] = info.lcu.describe()
+        if request.versions is not None:
+            # 已打开的清单可能来自另一次选版。本次回显同一份候选，避免再次刷新改变所选项。
+            result.update(stale=request.stale, versions=request.versions)
         return result
 
 
@@ -132,6 +168,8 @@ class _Readers:
         self.connection = connection
         self.cancelled = None
         self.failed = {}
+        self.health = None
+        self.skipped_writes = set()
         self.held = {}
         self.chunks = None
 
@@ -251,24 +289,26 @@ class ManifestStore:
             if self.closed:
                 self._expire()
 
-    def _existing(self, key):
+    def _existing(self, request):
         self._expire()
         if self.closed:
             raise error("expired")
+        key = request.reuse_key
         if key is None:
             return None
         for source in self.sources.values():
             if source.key == key and source.opened:
+                source.choice.check_patch(request.expected_patch)
                 source.touched = monotonic()
-                return source.describe()
+                return source.describe(request)
 
     def inspect(self, data):
         from .riot_cdn import inspect_manifest
 
-        request = ManifestInput.parse(data)
+        request = data if isinstance(data, ManifestInput) else ManifestInput.parse(data)
         key = request.reuse_key
         with self.lock:
-            if existing := self._existing(key):
+            if existing := self._existing(request):
                 return existing
         if not self.slots.acquire(blocking=False):
             raise unavailable()
@@ -279,7 +319,7 @@ class ManifestStore:
             root = game_root(choice, reuse=key is not None)
             with self.lock:
                 check_cancelled()
-                if existing := self._existing(key):
+                if existing := self._existing(request):
                     return existing
                 if len(self.sources) >= 8:
                     # 取消检测或候选洪泛不能挤掉已打开的来源。
@@ -296,7 +336,7 @@ class ManifestStore:
                 self.sources[source.ref] = source
                 choice = None
                 self._schedule()
-                return source.describe()
+                return source.describe(request)
         finally:
             if choice is not None:
                 choice.close()

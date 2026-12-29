@@ -2,11 +2,19 @@
 
 import os
 import sys
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 
 from ..messages import error
-from .library import directory, encode, read_json, versions
+from .library import directory, versions
+
+_session = ContextVar("lau_storage", default=None)
+
+
+def command_path(value):
+    """相对调用目录展开 ..，保留末级链接本身供写入前复核。"""
+    return Path(os.path.abspath(value))
 
 
 def local_path(value: str | Path) -> Path:
@@ -36,6 +44,33 @@ def client_root(path: Path, *, require_layout=True) -> Path:
     if len(matches) != 1:
         raise error("client_layout_invalid")
     return matches[0]
+
+
+def audio_locales(game):
+    """按基础包与配音包的配对列出语言。枚举选项不打开 WAD。"""
+    champions = game / "DATA/FINAL/Champions"
+    maps = game / "DATA/FINAL/Maps/Shipping"
+    return sorted(
+        {
+            p.name.split(".")[1]
+            for folder in (champions, maps)
+            for p in folder.glob("*.??_??.wad.client")
+            if p.is_file()
+            and folder.joinpath(p.name.split(".")[0] + ".wad.client").is_file()
+        }
+    )
+
+
+def client_locales(game):
+    """精简客户端可以只有通用包。没有任何可用基础包的目录不能确认为游戏。"""
+    locales = audio_locales(game)
+    if not locales and not any(
+        file.is_file() and file.name.count(".") == 2
+        for name in ("Champions", "Maps/Shipping")
+        for file in (game / "DATA/FINAL" / name).glob("*.wad.client")
+    ):
+        raise error("client_audio_missing")
+    return locales
 
 
 def same_directory(left: Path, right: Path) -> bool:
@@ -81,31 +116,27 @@ def _check_move(config, folder):
     # 恢复中断的迁移时，库标记可能已被移到目标目录。
     if job := config.get("moving"):
         for key in ("source", "destination"):
+            if not isinstance(job, dict) or not isinstance(job.get(key), str):
+                raise error("settings_file_invalid", file="v4-output.json")
             if folder.is_relative_to(Path(job[key]).resolve()):
                 raise error("config_inside_migration")
 
 
-def _settings(folder):
-    path = folder / "v4-output.json"
-    config = read_json(path) if path.exists() else {}
-    _check_move(config, folder)
-    return config
+def _settings(folder, *, keys=None):
+    from .preferences import Preferences
+
+    return Preferences(folder, (), keys=keys).storage()
 
 
 def settings():
     return _settings(config_dir())
 
 
-def save(config):
-    path = config_dir() / "v4-output.json"
-    _check_move(config, path.parent)
-    ensure_config(path.parent)
-    with NamedTemporaryFile(dir=path.parent, delete_on_close=False) as file:
-        file.write(encode(config))
-        file.flush()
-        os.fsync(file.fileno())
-        file.close()
-        Path(file.name).replace(path)
+def save(config, *, previous=None):
+    from .preferences import edit
+
+    with edit() as prefs:
+        prefs.save_storage(config, previous)
 
 
 def default_root():
@@ -125,10 +156,12 @@ def cache_dir(*, development=False, create=False):
     target = folders[-1]
     resolved = root.resolve()
     # 用户可直接打开库根。只在不与受保护的目录重叠时启用可回收存储。
-    # 这一次打开缓存只解析一次配置目录，下一次打开仍重新核对设置。
+    # 导出期间沿用提交时已锁定的位置。独立打开缓存时再核对当前设置。
     settings_path = config_dir()
-    configured = _configured_root(_settings(settings_path))
-    storage = _layout(configured, settings_path)
+    storage = _session.get()
+    if storage is None:
+        config = _settings(settings_path, keys={"root", "output"})
+        storage = _layout(_configured_root(config), settings_path, config.get("output"))
     for path in (
         settings_path,
         Path(storage["library"]).resolve(),
@@ -149,32 +182,71 @@ def _configured_root(config):
     return config.get("root", "")
 
 
-def layout(root=None):
+def layout(root=None, *, use_output=True):
+    """选取保存位置。单独指定的成品目录不会改变库根或迁移范围。"""
+    if root is None and use_output and (current := _session.get()) is not None:
+        return current.copy()
+    config = settings() if root is None or use_output else {}
+    output = config.get("output") if use_output else None
     if root is None:
-        return _active_layout(_configured_root(settings()))
-    return _layout(root)
+        return _active_layout(_configured_root(config), output)
+    return _layout(root, output=output)
 
 
-def _active_layout(root):
+def _active_layout(root, output=None):
     """只补建随程序走的默认目录。已选外置位置失联时，等待重连或重新选择。"""
-    paths = _layout(root)
+    paths = _layout(root, output=output)
     if root and not Path(paths["root"]).is_dir():
         raise error("previous_storage_missing")
     return paths
 
 
-def _layout(root, folder=None):
+def _layout(root, folder=None, output=None):
     value = str(root).strip().strip('"')
     root = local_path(value or default_root())
     library = root if (root / "library.json").is_file() else root / "library"
     if (folder or config_dir()).is_relative_to(library.resolve()):
         raise error("storage_contains_config")
-    return {"root": str(root), "library": str(library), "output": str(root / "exports")}
+    return {
+        "root": str(root),
+        "library": str(library),
+        "output": str(local_path(output) if output else root / "exports"),
+    }
 
 
-def validate(value, *, writable=False):
-    paths = layout(value)
-    for folder in paths.values():
+@contextmanager
+def storage_session(*, needs_library=True, output=...):
+    """一个提交只用一份位置。读锁允许并行另存和偏好更新，阻止同时迁移原件。"""
+    from .preference_store import lock
+
+    if (current := _session.get()) is not None:
+        yield current.copy()
+        return
+    folder = config_dir()
+    with lock(folder, mode="read"):
+        # 省略 output 才取默认目录。单条另存和固定快照显式传 None。
+        keys = {"root", "output"} if output is ... else {"root"}
+        config = _settings(folder, keys=keys)
+        root = _configured_root(config)
+        if output is ...:
+            output = config.get("output")
+        if needs_library:
+            current = _active_layout(root, output)
+        else:
+            # 指定固定快照或独立离线目录时，不要求工作台的原件库在线。
+            current = _layout(root, folder, output)
+        token = _session.set(current)
+        try:
+            yield current.copy()
+        finally:
+            _session.reset(token)
+
+
+def validate(value, *, writable=False, use_output=True, check_output=True):
+    paths = layout(value, use_output=use_output)
+    for key, folder in paths.items():
+        if key == "output" and not check_output:
+            continue
         path = directory(Path(folder))
         if path.exists() and not path.is_dir():
             raise error("folder_path_occupied", path=str(path))
@@ -195,14 +267,24 @@ def ensure_root(paths):
     return root
 
 
+def check_output_path(path):
+    """配置和实际提交都检查已占用的目录，不为保存偏好创建导出目录。"""
+    directory(path)
+    if path.exists() and not path.is_dir():
+        raise error("folder_path_occupied", path=str(path))
+    _check_writable(path)
+
+
 def prepare_output(path, *, needs_library=False):
     """离线另存只需目标目录。需登记原件时，在创建任何导出目录前校验存储位置。"""
-    root = _configured_root(settings())
-    if not needs_library:
-        configured = Path(root) if root else default_root()
-        if path != configured / "exports":
-            return directory(path)
-    paths = _active_layout(root)
-    if path == Path(paths["output"]):
-        ensure_root(paths)
-    return directory(path)
+    check_output_path(path)
+    current = _session.get()
+    if current is None:
+        config = settings()
+        root = _configured_root(config)
+        if not needs_library and path != Path(root or default_root()) / "exports":
+            return path
+        current = _active_layout(root, config.get("output"))
+    if path == Path(current["root"]) / "exports":
+        ensure_root(current)
+    return path

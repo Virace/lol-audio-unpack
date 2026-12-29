@@ -1,50 +1,15 @@
 """跨端口共享工作台偏好、声音收藏和导出选择。再次取用时仍须复核来源。"""
 
 import json
-import math
-import sqlite3
 from contextlib import closing, contextmanager
 
-from ..app import paths
+from ..app import diagnostics, page_settings, paths, preferences
 from ..app.library import encode, fingerprint
 from ..app.portable import connect
-from ..formats import EXPORT_FORMATS, SAMPLE_FORMATS
 from ..messages import error
 from .browse import retain
 from .positions import valid_number
 
-_FLAGS = {
-    "hardlink",
-    "dense",
-    "ignore_revision",
-    "open_browser",
-    "open_after_export",
-    "collapsed",
-    "adaptive_color",
-    "group_type",
-    "group_event",
-    "separate",
-    "hide_base",
-    "skin_preview",
-    "recent",
-    "region",
-    "muted",
-    "save_visible",
-    "save_preview",
-}
-_OPTIONS = {
-    "ui_language": ("auto", "zh", "en"),
-    "display_names": ("ui", "audio"),
-    "export_names": ("ui", "audio"),
-    "startup_source": ("game", "library", "last"),
-    "last_source": ("game", "library"),
-    "format": EXPORT_FORMATS,
-    "sample_format": SAMPLE_FORMATS,
-    "theme": ("clean", "hextech"),
-    "color_mode": ("light", "dark", "auto"),
-    "skin_preview_art": ("loading", "tile"),
-    "mode": ("once", "continuous", "list", "loop", "random"),
-}
 _TRACK_TEXT = {
     "origin",
     "owner",
@@ -62,24 +27,6 @@ _TRACK_TEXT = {
     "detail",
     "mode",
 }
-
-
-def _valid_setting(name, value):
-    if name in _FLAGS:
-        return isinstance(value, bool)
-    if name in _OPTIONS:
-        return value in _OPTIONS[name]
-    if name == "device":
-        return isinstance(value, str)
-    if name in ("left", "right") and value is None:
-        return True
-    if type(value) not in (int, float):
-        return False
-    if name == "volume":
-        return 0 <= value <= 1
-    if name == "speed":
-        return value in (0.5, 0.75, 1, 1.5)
-    return name in ("left", "right") and value > 0 and math.isfinite(value)
 
 
 def _text(value):
@@ -180,7 +127,7 @@ def _profile_file():
 
 def _appearance(settings):
     return {
-        key: settings[key] if _valid_setting(key, settings.get(key)) else default
+        key: settings[key] if page_settings.valid(key, settings.get(key)) else default
         for key, default in (("theme", "hextech"), ("color_mode", "light"))
     }
 
@@ -188,17 +135,9 @@ def _appearance(settings):
 def startup_settings(*names):
     """只读启动所需的偏好，不建库、不加载收藏。配置错误留给正常初始化流程报告。"""
     try:
-        file = _profile_file()
-        if file.is_file():
-            with closing(
-                connect(file.as_uri() + "?mode=ro", uri=True, timeout=0.1)
-            ) as db:
-                rows = db.execute(
-                    f"SELECT name, value FROM settings WHERE name IN ({','.join('?' for _ in names)})",
-                    names,
-                )
-                return {k: json.loads(v) for k, v in rows}
-    except OSError, sqlite3.Error, ValueError:
+        settings = preferences.read("profile").profile()
+        return {name: settings[name] for name in names if name in settings}
+    except OSError, ValueError:
         pass
     return {}
 
@@ -209,7 +148,7 @@ def startup_preferences() -> tuple[str, str]:
     options = _appearance(settings)
     theme = "hextech" if options["theme"] == "hextech" else options["color_mode"]
     language = settings.get("ui_language")
-    return theme, language if _valid_setting("ui_language", language) else "auto"
+    return theme, language if page_settings.valid("ui_language", language) else "auto"
 
 
 @contextmanager
@@ -217,9 +156,6 @@ def database():
     file = _profile_file()
     paths.ensure_config(file.parent)
     with closing(connect(file, timeout=15, autocommit=True)) as db:
-        db.execute(
-            "CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL)"
-        )
         db.execute(
             "CREATE TABLE IF NOT EXISTS favorites (seq INTEGER PRIMARY KEY, "
             "key TEXT UNIQUE NOT NULL, track TEXT NOT NULL)"
@@ -235,21 +171,51 @@ def database():
         db.execute("COMMIT")
 
 
+def _revisions(prefs, names):
+    return {name: prefs.revision(page_settings.key(name)) for name in names}
+
+
 def read():
-    with database() as db:
-        settings = {
-            k: json.loads(v) for k, v in db.execute("SELECT name, value FROM settings")
-        }
-        favorites = [
-            json.loads(track)
-            for (track,) in db.execute("SELECT track FROM favorites ORDER BY seq DESC")
-        ]
-    settings.update(_appearance(settings))
-    settings.setdefault("skin_preview", True)
-    settings.setdefault("skin_preview_art", "loading")
-    settings.setdefault("display_names", "ui")
-    settings.setdefault("export_names", "ui")
-    return {"settings": settings, "favorites": favorites}
+    prefs = preferences.read("profile")
+    file = _profile_file()
+    favorites = []
+    if file.is_file():
+        # 读取未设置的工作台不创建数据库。旧版打开过设置但未收藏时表可能为空。
+        with closing(connect(file.as_uri() + "?mode=ro", uri=True, timeout=15)) as db:
+            if db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='favorites'"
+            ).fetchone():
+                favorites = [
+                    json.loads(track)
+                    for (track,) in db.execute(
+                        "SELECT track FROM favorites ORDER BY seq DESC"
+                    )
+                ]
+    return {
+        "settings": prefs.profile(),
+        "settings_revision": _revisions(prefs, page_settings.NAMES),
+        "favorites": favorites,
+    }
+
+
+def _update_settings(data):
+    changes = data["settings"]
+    if not isinstance(changes, dict) or not all(
+        page_settings.valid(k, v) for k, v in changes.items()
+    ):
+        raise error("preferences_invalid")
+    previous = data.get("settings_revision")
+    if "settings_revision" in data and not isinstance(previous, dict):
+        raise error("preferences_invalid")
+    with preferences.edit() as prefs:
+        # 旧页面只提交已改变的键。支持修订的页面同时核对这些键，不阻止无关项保存。
+        if previous is not None and any(
+            previous.get(k) != v for k, v in _revisions(prefs, changes).items()
+        ):
+            raise error("setup_changed", diagnostics.Conflict)
+        if changes:
+            prefs.save(page_settings.changes(changes))
+        return {"ok": True, "settings_revision": _revisions(prefs, changes)}
 
 
 def _keep(track):
@@ -277,18 +243,9 @@ def archive(key):
 def update(data):
     if not isinstance(data, dict):
         raise error("profile_request_invalid", TypeError)
-    if data.keys() == {"settings"}:
-        changes = data["settings"]
-        if not isinstance(changes, dict) or not all(
-            _valid_setting(k, v) for k, v in changes.items()
-        ):
-            raise error("preferences_invalid")
-        with database() as db:
-            db.executemany(
-                "INSERT OR REPLACE INTO settings(name, value) VALUES (?, ?)",
-                [(k, json.dumps(v)) for k, v in changes.items()],
-            )
-    elif data.keys() == {"favorite", "active"}:
+    if "settings" in data and data.keys() <= {"settings", "settings_revision"}:
+        return _update_settings(data)
+    if data.keys() == {"favorite", "active"}:
         track = data["favorite"]
         if not _valid_track(track) or not isinstance(data["active"], bool):
             raise error("favorite_invalid")
@@ -303,6 +260,4 @@ def update(data):
             else:
                 db.execute("DELETE FROM favorites WHERE key = ?", (track["key"],))
         return {"ok": True, "favorite": track if data["active"] else None}
-    else:
-        raise error("profile_update_conflict")
-    return {"ok": True}
+    raise error("profile_update_conflict")

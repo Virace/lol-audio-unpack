@@ -2,7 +2,7 @@
 
 [Documentation Index](../README.md) · [Development setup](../development.md) · [CLI Reference](cli_api.md) · [Architecture *(Chinese)*](../../architecture.md) · [简体中文](../../api/python_api.md)
 
-Distributable Python wheels (`lol-audio-unpack`) expose `Request` and `run` from [`lol_audio_unpack.app`](../../../lol_audio_unpack/app/__init__.py) — the exact same entry point used by the CLI. The reference below reflects the current V4 source; while cross-major API stability is being finalized, pin the LAU revision and use its [lock file](../../../uv.lock) for native dependency versions.
+Distributable Python wheels (`lol-audio-unpack`) expose `Request` and `run` from [`lol_audio_unpack.app`](../../../lol_audio_unpack/app/__init__.py). The CLI and Python API share lookup and delivery logic. For the current V4 source, pin the LAU revision and use its [lock file](../../../uv.lock) for native dependency versions.
 
 ## End-to-End Example: Ability Search to First PCM Block
 
@@ -70,11 +70,11 @@ Media IDs may vary by patch or audio pack. Use the candidates returned for your 
 | Select single track | `select_ids=[media_id]`, plus `source=loc["source"]` when multiple container locations exist |
 | Play or save one track | `pcm=True` (probe), `play=True`, `wem=Path(...)`, or `wav=Path(...)`; `sample_format="pcm16"` by default |
 | Batch target selection | `all_champions=True` selects every champion returned by `champions=""` with all skins. Standard and verified Classic entries are separate targets. Add `all_maps=True` for all maps. For a specific selection, use `target=["Yasuo:0", "Jade_Wukong:*", "map:11"]` |
-| Batch export files | `export=Path("clips"), format="both", group_type=True` (always pass an explicit `Path` in Python; CLI's bare `--export` default is filled in by `__main__.py`) |
+| Batch export files | `export=Path("clips"), format="both", group_type=True` (always pass the output `Path` explicitly in Python) |
 | Audit, archive, or diff | `audit=True`, `collect=Path("Library")`, or `compare=Path(...)` (`collect` and `compare` also accept `jobs` and `snapshot`) |
 | Control verbosity | `summary=True` for media listings and batch tasks; `changes_only=True` for `compare` (mutually exclusive) |
 
-Validation rules match the [CLI Reference](cli_api.md). Always construct requests using `skin_ids`, `select_ids`, and `target` — do not pass derived response fields (`skin`, `select`, or the echoed `result["request"]` dict) directly back into `Request(...)`.
+`Request` retains its original selection rules. A single champion defaults to the base skin. Set `all_skins=True` for all skins and `lobby=True` to include lobby audio. The [new whole-champion default](cli_api.md#scope-selection) applies to the CLI. Always construct requests using `skin_ids`, `select_ids`, and `target` — do not pass derived response fields (`skin`, `select`, or the echoed `result["request"]` dict) directly back into `Request(...)`.
 
 For example, `run(replace(hero, search="大招"))` searches the same English audio pack and uses English messages. For descriptive English file names in organized folders, pass `organized=True, descriptive=True, naming_language="en"` on an export request. The local text pack is reported as `metadata_locale`, which can be `default`.
 

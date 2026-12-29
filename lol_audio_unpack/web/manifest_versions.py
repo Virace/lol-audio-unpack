@@ -13,6 +13,7 @@ from urllib3.exceptions import HTTPError
 
 from ..app import paths
 from ..app.delivery import output
+from ..messages import error
 from . import cdn_http
 from .cdn_cache import CdnCache
 from .manifest_sessions import check_cancelled
@@ -196,11 +197,13 @@ def _read(response, remaining):
     )
 
 
-def _refresh(previous):
+def _refresh(previous, on_transfer=None):
     headers = {"Accept-Encoding": "identity", "Cache-Control": "no-cache"}
     if previous and previous.etag:
         headers["If-None-Match"] = previous.etag
-    current = cdn_http.fetch_once(_URL, headers, check_cancelled, _read, timeout=8)
+    current = cdn_http.fetch_once(
+        _URL, headers, check_cancelled, _read, timeout=8, on_transfer=on_transfer
+    )
     if current is not None:
         return current
     if not previous or not previous.etag:
@@ -217,7 +220,7 @@ class ManifestVersions:
         self._snapshot = None
 
     def list_versions(self):
-        """过期且无法更新时只保留正式服。无候选时交给工作台手填。"""
+        """把刷新状态与本次候选一起返回，防止有效空表和更新失败互相混淆。"""
         with self._lock:
             check_cancelled()
             if self._snapshot is None:
@@ -225,14 +228,34 @@ class ManifestVersions:
                     self._snapshot = _load_cache(self._cache)
             previous = self._snapshot
             if previous and 0 <= int(time()) - previous.checked_at < _INTERVAL:
-                return {"pairs": previous.pairs}
+                return {"pairs": previous.pairs, "stale": False}
             try:
-                self._snapshot = _refresh(previous)
+                self._snapshot = _refresh(previous, self._cache.on_transfer)
             except ValueError, RecursionError, OSError, HTTPError:
                 check_cancelled()
                 pairs = previous.pairs if previous else []
-                return {"pairs": [pair for pair in pairs if pair["channel"] == "live"]}
+                return {
+                    "pairs": [pair for pair in pairs if pair["channel"] == "live"],
+                    "stale": True,
+                }
             # 缓存不可写时仍可在本次服务中使用已验证的列表。
             with suppress(OSError, ValueError):
                 self._snapshot.save(self._cache)
-            return {"pairs": self._snapshot.pairs}
+            return {"pairs": self._snapshot.pairs, "stale": False}
+
+    def select(self, version: str) -> tuple[dict, dict]:
+        """正式服按主次号精确选择。PBE 不参加同补丁的匹配，也不沿用过期记录。"""
+        if version != "pbe" and not _PATCH.fullmatch(version):
+            raise error("cdn_version_invalid", requested=version)
+        result = self.list_versions()
+        available = []
+        for pair in result["pairs"]:
+            value = "pbe" if pair["channel"] == "pbe" else pair["game"]["version"]
+            if value == version:
+                return pair, result
+            available.append(value)
+        raise error(
+            "cdn_versions_unavailable" if result["stale"] else "cdn_version_not_found",
+            requested=version,
+            available=available,
+        )

@@ -5,6 +5,7 @@ import sys
 from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 
 from ..cli_language import cli_language
 from ..cli_parser import add_audio_locale, command_imports, command_parser, translator
@@ -282,8 +283,41 @@ def web_parser(prog):
 
 
 def main():
-    parser = web_parser(None if __name__ == "__main__" else "lau-web")
-    run(parser, parser.parse_args())
+    """源码命令和模块入口均使用 lau web 的参数规则。"""
+    from ..__main__ import main as command
+
+    return command(["web", *sys.argv[1:]])
+
+
+def start(
+    *,
+    game=None,
+    locale=None,
+    output=None,
+    cdn=None,
+    game_manifest=None,
+    lcu_manifest=None,
+    bundle_url=None,
+    port=17632,
+    headless=False,
+):
+    """统一命令完成组合校验后再加载服务。路径和清单的可用性由窗口初次选择时核实。"""
+    args = SimpleNamespace(
+        path=game,
+        locale=locale,
+        output=output,
+        cdn=cdn,
+        game_manifest=game_manifest,
+        lcu_manifest=lcu_manifest,
+        bundle_url=bundle_url,
+        port=port,
+        headless=headless,
+    )
+    try:
+        return run(web_parser("lau web"), args)
+    except SystemExit as exc:
+        # 开发入口沿用 argparse 直接退出，统一命令将同一启动诊断的退出码交给调用方。
+        return exc.code
 
 
 def run(
@@ -301,37 +335,34 @@ def run(
         parser.error(
             text("--port 需为 0 至 65535", "--port must be between 0 and 65535")
         )
-    if args.path and args.path.is_file():
-        from ..messages import message
-
-        parser.error(message("client_folder_required", language=language))
     if assets is None:
         assets = {} if args.headless else _assets()
     if not args.headless and "/index.html" not in assets:
         if getattr(sys, "frozen", False):
             hint = text(
-                "缺少工作台页面，请重新完整解压 full 便携包。",
-                "Workbench files are missing. Extract the entire full package again.",
+                "缺少工作台页面，请重新完整解压便携包。",
+                "Workbench files are missing. Extract the entire portable package again.",
             )
         else:
             hint = text(
                 "缺少工作台页面。请运行 python -B tools/workbench.py install <清单.json>，仅用 API 可加 --headless。",
                 "Workbench missing. Run python -B tools/workbench.py install <manifest.json> or use --headless for the API only.",
             )
-        parser.error(hint)
+        parser.exit(1, hint + "\n")
 
     # 帮助和语法报错无需加载游戏格式库或打开用户配置。
     import webbrowser
     from threading import BoundedSemaphore
 
     with command_imports(parser, text):
-        from ..app import diagnostics, paths
+        from ..app import diagnostics
         from ..messages import error_fields
         from . import audio, profile
         from .cdn_cache import CdnCache
         from .jobs import Jobs
         from .manifest_sessions import ManifestStore
         from .manifest_versions import ManifestVersions
+        from .preselection import Preselection
         from .setup import PLAYBACK_SLOTS, Setup
 
     diagnostics.configure(language)
@@ -348,18 +379,8 @@ def run(
     with server:
         server.assets = assets
         server.address = f"127.0.0.1:{server.server_port}"
-        server.path = None
-        if args.path:
-            path = args.path.absolute()
-            try:
-                path = path.resolve()
-                server.path = str(paths.client_root(path))
-            except OSError, ValueError:
-                # 明确传入的目录失效时，仍允许用户在工作台重新选择。
-                server.path = str(path)
-        server.locale = args.locale
         try:
-            server.setup = Setup()
+            server.setup = Setup(Preselection.from_args(args))
         except (OSError, ValueError) as exc:
             parser.exit(1, error_fields(exc, language)["error"] + "\n")
         server.jobs = Jobs(allow_processes=True)
@@ -385,7 +406,7 @@ def run(
         if not development and getattr(sys, "frozen", False):
             from ..updates.service import launch
 
-            server.updates = launch(language)
+            server.updates = launch(None)
         if (
             open_browser
             and not args.headless
@@ -401,6 +422,7 @@ def run(
                         "未能自动打开浏览器，请手动打开上方地址。",
                         "Could not open the browser automatically. Open the address above manually.",
                     ),
+                    file=sys.stderr,
                     flush=True,
                 )
         try:
@@ -409,12 +431,14 @@ def run(
             task = server.jobs.snapshot()
             if task:
                 server.jobs.control("cancel", task["id"])
+            return 130
         finally:
             try:
                 server.previews.close()
             finally:
                 server.manifests.close()
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

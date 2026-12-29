@@ -9,7 +9,7 @@ from hashlib import sha256
 from riotmanifest import File, Manifest, ManifestError
 from riotmanifest.game import LeagueManifestError, LeagueManifestInspector
 
-from ..messages import known_error_code
+from ..messages import error, known_error_code
 from .cdn_cache import CdnCache
 from .cdn_files import VersionFiles, open_file
 from .manifest_input import ManifestInput, invalid, unavailable
@@ -87,6 +87,17 @@ class GameManifest:
         finally:
             self.game.manifest.close()
 
+    def check_patch(self, expected):
+        """选版表只给候选，实际版本由清单中的构建载体确定。"""
+        if expected is not None and _patch(self.game.version) != _patch(expected):
+            raise error(
+                "cdn_patch_mismatch",
+                role="GAME",
+                requested=expected,
+                game_version=self.game.version,
+                lcu_version=self.lcu.version if self.lcu else None,
+            )
+
 
 def _packages(manifest):
     if any(name in manifest.files for name in _LCU):
@@ -98,9 +109,12 @@ def _packages(manifest):
         if not (match := _WAD.fullmatch(name)):
             continue
         item = manifest.files[name]
-        if item.link or not item.size or not item.chunk_count:
+        if item.link or (item.size and not item.chunk_count):
             continue
         archives.append(item)
+        # 名单和全选预检要区分空包与缺包。只有非空主包和配音包才能配对。
+        if not item.size:
+            continue
         names.add(name)
         if (locale := match[2]) in _VOICE_LOCALES:
             pairs.append((match[1] + ".wad.client", locale))
@@ -166,9 +180,14 @@ def _open(stack, part, url, role, cache):
     # 上传文件始终按本次提供的字节打开。只有官方 ID 的下载可进入清单缓存。
     raw = cache.manifests.get([name]).get(name) if name else part
     download = raw is None
+    if download:
+        try:
+            raw = download_manifest(name, on_transfer=cache.on_transfer)
+        except ValueError as exc:
+            if known_error_code(exc) == "unavailable":
+                raise unavailable(role) from exc
+            raise error("cdn_manifest_download", role=role, requested=name) from exc
     try:
-        if download:
-            raw = download_manifest(name)
         manifest = stack.enter_context(
             Manifest(
                 raw,
@@ -180,10 +199,10 @@ def _open(stack, part, url, role, cache):
             )
         )
     except ManifestError as exc:
+        if name and exc.code == "version_mismatch":
+            raise error("cdn_manifest_identity", role=role, requested=name) from exc
         raise invalid(role) from exc
     except ValueError as exc:
-        if known_error_code(exc) == "unavailable":
-            raise unavailable(role) from exc
         raise invalid(role) from exc
     if role == "GAME":
         archives, locales = _packages(manifest)
@@ -210,7 +229,12 @@ def _inspect_lcu(stack, request, game, cache):
     resolver = LeagueManifestInspector()._lcu_version_resolver
     version = resolver._resolve_from_manifest(VersionFiles(manifest)).exe_version
     if _patch(version) != _patch(game.version):
-        raise invalid("GAME + LCU")
+        raise error(
+            "cdn_pair_mismatch",
+            role="GAME + LCU",
+            game_version=game.version,
+            lcu_version=version,
+        )
     return _Part(manifest, version, digest, archives)
 
 
@@ -236,6 +260,7 @@ def inspect_manifest(request: ManifestInput, *, cache=None) -> GameManifest:
                 raise invalid("LCU") from exc
             builds["lcu"] = lcu.version
         source = GameManifest(game, builds, locales, lcu)
+        source.check_patch(request.expected_patch)
         if request.reuse_key is not None:
             hints = [cache.local.positions.attach(game)]
             if lcu:

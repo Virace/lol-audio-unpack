@@ -14,6 +14,7 @@ from . import (
     items,
     library,
     picker,
+    preselection,
     profile,
     selection,
     sources,
@@ -110,7 +111,7 @@ def _request(server, route, data):
                 raise error("invalid_workbench_request")
             return server.manifest_versions.list_versions()
         case "inspect-manifest":
-            return server.manifests.inspect(data)
+            return preselection.inspect_manifest(server, data)
         case "open-manifest":
             return server.manifests.open(data, server)
         case (
@@ -163,7 +164,9 @@ def _settings(server, route, data):
             return profile.archive(data["key"])
         case "init":
             return server.setup.initial(
-                server, discover=data.get("discover") is not False
+                server,
+                discover=data.get("discover") is not False,
+                accepted=data.get("accepted_preselection"),
             )
         case "storage-preview":
             return server.setup.preview(data["root"])

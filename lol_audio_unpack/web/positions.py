@@ -44,13 +44,39 @@ def group_key(scope, stamp=None):
     return fingerprint(encode(scope if stamp is None else [scope, stamp]))
 
 
+def submitted_targets(row):
+    """同一英雄可能由编号和名称共同点选。重试沿用这批提交键，不添加查找得到的别名。"""
+    name = row["target"]
+    if not name.startswith("map-") and (inputs := row.get("inputs")):
+        return tuple(dict.fromkeys(text.partition(":")[0] for text in inputs))
+    return (name, *row.get("aliases", ()))
+
+
+def submitted_target(row):
+    """首个提交键承接合并后的一组进度、文件和名称。"""
+    return submitted_targets(row)[0]
+
+
+def merged_targets(rows):
+    """只归并这次执行实际核实为同一目标的提交键。"""
+    merged = {}
+    for row in rows:
+        primary, *others = submitted_targets(row)
+        merged.update(dict.fromkeys(others, primary))
+    return merged
+
+
 class RestoredSelection(list):
     """同号后缀和游戏专名只供恢复当时的命名，不写进来源凭据或库内原件。"""
 
-    def __init__(self, items=(), multiple_ids=None, layout_names=None):
+    def __init__(
+        self, items=(), multiple_ids=None, layout_names=None, *, keep_ogg=False
+    ):
         super().__init__(items)
         self.multiple_ids = multiple_ids or {}
         self.layout_names = layout_names or {}
+        # 只有服务从本机历史还原的选择才可沿用旧的目录转码规则。
+        self.keep_ogg = keep_ogg
 
     def remember_layout(self, scope, row, stamp=None):
         """在线选择转为库内选择后，沿用原命名，但以离线分组的身份查询。"""
@@ -80,6 +106,11 @@ class SavedSelection(RestoredSelection):
             }
             groups[group_key(scope)] = SelectionGroup(scope, scope["library"], selected)
         return groups
+
+
+def keep_ogg(items):
+    """页面提交的目录任务保留 OGG，历史重跑按原记录执行。"""
+    return not isinstance(items, RestoredSelection) or items.keep_ogg
 
 
 def group_positions(items):

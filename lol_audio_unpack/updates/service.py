@@ -1,83 +1,21 @@
-"""按安装保存本体更新偏好、已验签的历史下限和检查状态。网络操作不占用写事务。"""
+"""工作台、命令行和自动检查共用的更新操作。联网不占用配置锁或数据库写事务。"""
 
 import atexit
-import json
-import sqlite3
 import sys
-from contextlib import closing, contextmanager, suppress
+from contextlib import suppress
 from http.client import HTTPException
 from threading import Thread
-from time import time
+from time import monotonic, sleep, time
 from uuid import uuid4
 
-from ..app import diagnostics, paths, portable
-from ..messages import error, error_fields, known_error_code
-from . import network
+from ..app import diagnostics
+from ..messages import error, error_fields
+from . import history, network
 from .check import DAY, Checker, failure, installed, stamp
+from .formats import version_order
+from .history import transaction as _transaction
 
-
-def _fresh(install):
-    return {
-        "identity": install.identity,
-        "revision": "initial",
-        "auto_check": True,
-        "route": {"selected": "github", "prefix": None},
-        "reminder": {"skipped_version": None, "remind_after": None},
-        "pending": None,
-        "started": 0,
-        "expires": 0,
-        "success": 0,
-        "code": None,
-        "checked": {},
-        "baselines": {},
-    }
-
-
-def _clear(state):
-    state.update(pending=None, started=0, success=0, expires=0, code=None, checked={})
-
-
-@contextmanager
-def _transaction(install, *, timeout=1, owner=None):
-    """只锁定本机状态变更，租约过期或换线后丢弃旧检查，进程意外退出不会永久占用。"""
-    try:
-        folder = paths.config_dir()
-        paths.ensure_config(folder)
-        path = folder / "v4-updates.sqlite3"
-        if path.is_symlink() or path.is_junction():
-            raise OSError
-        with closing(portable.connect(path, timeout=timeout)) as db, db:
-            db.execute("BEGIN IMMEDIATE")
-            db.execute(
-                "CREATE TABLE IF NOT EXISTS updates(id INTEGER PRIMARY KEY, data TEXT NOT NULL)"
-            )
-            row = db.execute("SELECT data FROM updates WHERE id=1").fetchone()
-            state = json.loads(row[0]) if row else _fresh(install)
-            # 迟到的结果和退出清理都不能切换安装身份或撤销其他进程的检查。
-            if owner is not None and (
-                state["pending"] != owner or state["identity"] != install.identity
-            ):
-                yield None
-                return
-            if state["identity"] != install.identity:
-                _clear(state)
-                state.update(identity=install.identity, revision=uuid4().hex)
-            if state["pending"] and not 0 <= time() - state["started"] < 60:
-                state.update(
-                    pending=None, code="lau_update_failed", revision=uuid4().hex
-                )
-            yield state
-            data = json.dumps(state, ensure_ascii=False, separators=(",", ":"))
-            if not row or data != row[0]:
-                db.execute("INSERT OR REPLACE INTO updates VALUES (1,?)", (data,))
-    except (OSError, sqlite3.Error, KeyError, TypeError, ValueError) as exc:
-        if known_error_code(exc) in {
-            "invalid_workbench_request",
-            "lau_update_changed",
-            "lau_update_notes_failed",
-        }:
-            raise
-        raise error("lau_update_save_failed") from exc
+_fresh = history.fresh
 
 
 def _invalid():
@@ -108,9 +46,10 @@ def _validate(operation, data):
         _invalid()
     if operation == "lau-update-settings":
         if (
-            not data.keys() <= {"revision", "auto_check", "route"}
+            not data.keys() <= {"revision", "auto_check", "route", "channel"}
             or len(data) < 2
             or type(data.get("auto_check", True)) is not bool
+            or ("channel" in data and data["channel"] not in history.CHANNELS)
         ):
             _invalid()
         return _route(data["route"]) if "route" in data else None
@@ -124,15 +63,20 @@ def _validate(operation, data):
 
 
 def _settings(state, data, route):
+    changes = {}
     if route:
         selected, prefix = route
         new = {"selected": selected, "prefix": prefix or state["route"]["prefix"]}
         if new != state["route"]:
-            _clear(state)
+            history.clear(state)
             state["route"] = new
+            changes["update.route"] = new
     if "auto_check" in data:
         state["auto_check"] = data["auto_check"]
-    state["revision"] = uuid4().hex
+        changes["update.auto_check"] = data["auto_check"]
+    if "channel" in data:
+        changes["update.channel"] = data["channel"]
+    return changes
 
 
 def _changed():
@@ -143,25 +87,32 @@ class Updates:
     def __init__(self, install):
         self.install = install
         self.checker = Checker(install)
-        self._pending_token = None
+        self._owned = {}
 
     def interrupt(self):
         """正常退出时释放本进程未完成的检查。锁忙或异常退出仍由租约兜底。"""
-        token = self._pending_token
-        if token is None:
+        for token in self._owned.copy():
+            self._release(token)
+
+    def _release(self, token):
+        channel = self._owned.pop(token, None)
+        if channel is None:
             return
         with (
             suppress(OSError, ValueError),
-            _transaction(self.install, timeout=0, owner=token) as state,
+            _transaction(
+                self.install, timeout=0, owner=token, channel=channel
+            ) as state,
         ):
-            if state is not None:
-                state.update(
-                    pending=None, code="lau_update_failed", revision=uuid4().hex
-                )
+            if state is not None and state["pending"] == token:
+                history.finish(state, "lau_update_failed")
 
-    def _snapshot(self, state):
+    def _snapshot(self, state, *, allow_downgrade=False):
         checking = bool(state["pending"])
-        stale = bool(state["success"] and time() >= state["expires"])
+        success = state["success"]
+        stale = bool(
+            success and not success <= time() < min(state["expires"], success + DAY)
+        )
         result = release = asset = details = None
         notes = ""
         code = state["code"]
@@ -171,75 +122,130 @@ class Updates:
                     result, release, asset, notes = self.checker.inspect(
                         state, online=False
                     )
+                    # 旧工作台将所有 available 展示为新版。只有能明确说明降版的手查入口提供链接。
+                    if release and not allow_downgrade and self.downgrade(release):
+                        result, release, asset, notes = "no_match", None, None, ""
                 except (ValueError, TypeError, KeyError, RecursionError) as exc:
                     code = failure(exc)
             if code:
                 result = "offline" if code == "lau_update_offline" else "failed"
                 details = error_fields(error(code))
         route = state["route"]
-        revision = state["revision"] + ("-stale" if stale else "")
         return {
             "phase": "checking" if checking else "idle",
             "result": result,
-            "revision": revision,
+            "revision": history.revision(state, stale),
             "last_success_at": stamp(state["success"]),
             "stale": stale,
             "auto_check": state["auto_check"],
-            "channel": self.install.channel,
+            "channel": state["channel"],
             "platform": self.install.platform,
             "package": self.install.package,
-            "route": dict(route, options=network.options(route, self.install.channel)),
+            "route": dict(route, options=network.options(route, state["channel"])),
             "reminder": state["reminder"],
             "release": release,
             "asset": asset,
             "error": details,
         }, notes
 
+    def downgrade(self, release):
+        return version_order(release["version"]) < version_order(self.install.version)
+
+    def _save_settings(self, data, route):
+        def edit(state):
+            current = self._snapshot(state)[0]["revision"]
+            if data["revision"] != current and not history.concurrent_preferences(
+                current, data
+            ):
+                _changed()
+            return _settings(state, data, route)
+
+        try:
+            return self._snapshot(history.save_preferences(self.install, edit))[0]
+        except diagnostics.Conflict:
+            raise
+        except OSError, ValueError:
+            raise error("lau_update_save_failed") from None
+
     def request(self, operation, data):
         route = _validate(operation, data)
         if operation == "check-lau-update":
             return self.start()
+        if operation == "lau-update-settings":
+            return self._save_settings(data, route)
         with _transaction(self.install) as state:
             status, notes = self._snapshot(state)
             if operation == "lau-update-status":
                 return status
             if data["revision"] != status["revision"]:
                 _changed()
-            if operation == "lau-update-settings":
-                _settings(state, data, route)
-            else:
-                if (
-                    not status["release"]
-                    or status["release"]["version"] != data["version"]
-                ):
-                    _changed()
-                if operation == "lau-update-notes":
-                    if not notes:
-                        raise error("lau_update_notes_failed")
-                    return {"text": notes}
-                action = data["action"]
-                state["reminder"] = {
-                    "skipped_version": data["version"] if action == "skip" else None,
-                    "remind_after": stamp(time() + DAY) if action == "later" else None,
-                }
-                state["revision"] = uuid4().hex
+            if not status["release"] or status["release"]["version"] != data["version"]:
+                _changed()
+            if operation == "lau-update-notes":
+                if not notes:
+                    raise error("lau_update_notes_failed")
+                return {"text": notes}
+            action = data["action"]
+            state["reminder"] = {
+                "skipped_version": data["version"] if action == "skip" else None,
+                "remind_after": stamp(time() + DAY) if action == "later" else None,
+            }
+            state["revision"] = uuid4().hex
             return self._snapshot(state)[0]
 
-    def start(self, *, automatic=False, language=None):
-        with _transaction(self.install, timeout=0 if automatic else 1) as state:
+    def _claim(self, *, automatic=False, channel=None):
+        with _transaction(
+            self.install, timeout=0 if automatic else 1, channel=channel
+        ) as state:
             if state["pending"] or (
                 automatic
                 and (not state["auto_check"] or time() - state["started"] < DAY)
             ):
-                return self._snapshot(state)[0]
+                return None, state["pending"], self._snapshot(state)[0]
             token = uuid4().hex
             state.update(pending=token, started=int(time()), revision=token, code=None)
             status = self._snapshot(state)[0]
-            self._pending_token = token
-        Thread(target=self._run, args=(state, token, language), daemon=True).start()
+        self._owned[token] = state["channel"]
+        return state, token, status
+
+    def start(self, *, automatic=False, language=None):
+        state, token, status = self._claim(automatic=automatic)
+        if state is not None:
+            try:
+                Thread(
+                    target=self._run, args=(state, token, language), daemon=True
+                ).start()
+            except RuntimeError:
+                self._release(token)
+                raise
         return status
 
-    def _run(self, work, token, language):
+    def check(self, channel=None):
+        """终端手查等待同一渠道、线路和安装的本次结果，不读取下一次检查的链接。"""
+        work, token, status = self._claim(channel=channel)
+        try:
+            if work is not None:
+                return self._run(work, token, None, cli=True)
+            return self._wait(token, status["channel"])
+        except (OSError, ValueError) as exc:
+            # 失败仍报告最初选择的渠道，不能回退到安装渠道或中途切换的新偏好。
+            return dict(status, phase="idle", result="failed", error=error_fields(exc))
+        finally:
+            if work is not None:
+                self._release(token)
+
+    def _wait(self, token, channel):
+        deadline = monotonic() + history.LEASE
+        while monotonic() < deadline:
+            with _transaction(self.install, channel=channel) as state:
+                if state["pending"] != token:
+                    if state.get("completed") != token or state["pending"]:
+                        _changed()
+                    return self._snapshot(state, allow_downgrade=True)[0]
+            sleep(0.1)
+        raise error("lau_update_failed")
+
+    def _run(self, work, token, language, *, cli=False):
         try:
             self.checker.inspect(work, online=True)
             code = None
@@ -255,18 +261,26 @@ class Updates:
             # 网络、格式和验证器故障均不得改变业务操作或泄露服务器原文。
             code = failure(exc)
         try:
-            with _transaction(self.install, owner=token) as state:
+            with _transaction(
+                self.install, owner=token, channel=work["channel"]
+            ) as state:
                 if state is None or state["pending"] != token:
+                    self._owned.pop(token, None)
+                    if cli:
+                        _changed()
                     return
-                state.update(pending=None, code=code, revision=uuid4().hex)
+                history.finish(state, code)
                 if not code:
                     for key in ("baselines", "checked", "success", "expires"):
                         state[key] = work[key]
-                status = self._snapshot(state)[0]
-                self._pending_token = None
+                status = self._snapshot(state, allow_downgrade=cli)[0]
+            self._owned.pop(token, None)
             if language and status["auto_check"]:
                 self._notify(status, language)
+            return status
         except OSError, ValueError:
+            if cli:
+                raise
             return
 
     def _notify(self, status, language):

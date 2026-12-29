@@ -13,6 +13,7 @@ from importlib.metadata import distribution
 from pathlib import Path, PurePosixPath
 from zipfile import BadZipFile, ZipFile
 
+from freeze.workbench import write_launcher
 from release_packages import (
     LICENSES,
     PACKAGES,
@@ -30,7 +31,7 @@ from workbench_package import Bundle
 from workbench_releases import load_bundle
 
 ROOT = Path(__file__).resolve().parents[1]
-LAUNCHERS = ROOT / "tools" / "freeze"
+ENTRY = ROOT / "tools" / "freeze" / "cli.py"
 PACKAGE = Path("lol_audio_unpack")
 WEB = PACKAGE / "web"
 PROJECT = tomllib.loads((ROOT / "pyproject.toml").read_text("utf-8"))["project"]
@@ -108,7 +109,7 @@ def copy_licenses(target: Path) -> None:
             raise ValueError(f"{name} 缺少许可文件 {sorted(expected)}")
 
 
-def freeze(source: Path, target: Path, version: str) -> None:
+def freeze(source: Path, target: Path, record: dict) -> None:
     # 仅换 Web 时复用已有冻结程序，无须安装编译工具或重新构建原生依赖。
     from cx_Freeze import ConstantsModule, Executable, Freezer
     from setuptools import Distribution
@@ -122,10 +123,9 @@ def freeze(source: Path, target: Path, version: str) -> None:
             path.write_text("\n".join(lines), encoding="utf-8")
             return path
 
-    executables = [
-        Executable(LAUNCHERS / "cli.py", target_name="lau"),
-        Executable(LAUNCHERS / "workbench.py", target_name="lau-web"),
-    ]
+    version = record["server"]
+    revision = (record["server_commit"] or "")[:7]
+    executable = Executable(ENTRY, target_name="lau")
     # 只读取受信任的 ASCII 域名和指定区间，不用异步批量下载、节点发现或国际化域名。
     excludes = [
         "tkinter",
@@ -146,12 +146,13 @@ def freeze(source: Path, target: Path, version: str) -> None:
         }
     ).metadata
     Freezer(
-        executables,
+        [executable],
         metadata=metadata,
         constants_module=PortableConstants(
             metadata.version,
             constants=[
                 f"LAU_SERVER_VERSION={version!r}",
+                f"LAU_SERVER_REVISION={revision!r}",
                 "LAU_PACKAGE='full'",
                 f"LAU_PLATFORM={system_name()!r}",
             ],
@@ -172,14 +173,46 @@ def freeze(source: Path, target: Path, version: str) -> None:
     filter_metadata(target / "lib" / "library.zip")
     copy_licenses(target)
     shutil.copytree(source / LICENSES, target / LICENSES)
-    for exe in executables:
-        subprocess.run(
-            [(target / exe.target_name).resolve(), "--help"],
-            cwd=target,
-            env={**os.environ, "_LAU_VERIFY_NATIVE": "1"},
-            stdout=subprocess.DEVNULL,
-            check=True,
-        )
+    write_launcher(target, system_name())
+
+
+def check_entrypoints(target: Path, record: dict) -> None:
+    """从其他目录启动刚冻结的程序。换页时不执行原包提供的任何文件。"""
+    windows = sys.platform == "win32"
+    program = target / ("lau.exe" if windows else "lau")
+    script = target / ("lau-web.bat" if windows else "lau-web")
+    env = {
+        **os.environ,
+        "_LAU_VERIFY_NATIVE": "1",
+        "LAU_CONFIG_DIR": str(target.parent / "probe config"),
+    }
+
+    def output(*args):
+        return subprocess.check_output(args, cwd=target.parent, env=env, timeout=30)
+
+    header = output(program, "--help").partition(b"\n")[0]
+    expected = (
+        record["server"],
+        (record["server_commit"] or "")[:7],
+        record["web"],
+        (record["manifest"]["commit"] or "")[:7],
+    )
+    if not all(value.encode("ascii") in header for value in expected):
+        raise ValueError("帮助首行与冻结程序及工作台的构建记录不符")
+    direct = output(program, "web", "--help")
+    if not direct or output(script, "--port", "0", "--headless", "--help") != direct:
+        raise ValueError("启动脚本与 lau web 帮助不一致")
+    invalid = subprocess.run(
+        [script, "--port", "65536"],
+        cwd=target.parent,
+        env={**env, "ERRORLEVEL": "4"} if windows else env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=15,
+        check=False,
+    )
+    if invalid.returncode != 2:
+        raise ValueError("工作台启动脚本未正确返回参数错误码")
 
 
 def stage_server(source: Path) -> None:
@@ -208,7 +241,7 @@ def build(args: argparse.Namespace) -> None:
 
     # cx_Freeze 会清空目标目录。只向全新目录写入，成品目录只接收完成的压缩包。
     args.work_dir.mkdir(parents=True, exist_ok=True)
-    work = Path(tempfile.mkdtemp(prefix="build-", dir=args.work_dir))
+    work = Path(tempfile.mkdtemp(prefix="build lau ", dir=args.work_dir))
     target = work / path.name.removesuffix(".zip").removesuffix(".tar.gz")
     previous = None
     if args.web_only:
@@ -220,8 +253,10 @@ def build(args: argparse.Namespace) -> None:
         source = work / "src"
         stage_server(source)
         stage_workbench(source, bundle)
-        freeze(source, target, version)
+        freeze(source, target, bundle.record)
     describe_build(target, bundle, dependencies, previous, args.web_only)
+    if not args.web_only:
+        check_entrypoints(target, bundle.record)
     archive = archive_package(target)
     args.output.mkdir(parents=True, exist_ok=True)
     with archive.open("rb") as src, path.open("xb") as dest:
@@ -255,7 +290,13 @@ def main() -> None:
     args = parser.parse_args()
     try:
         build(args)
-    except (OSError, ValueError, BadZipFile, tarfile.TarError) as exc:
+    except (
+        OSError,
+        ValueError,
+        BadZipFile,
+        tarfile.TarError,
+        subprocess.SubprocessError,
+    ) as exc:
         parser.error(str(exc))
 
 

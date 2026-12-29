@@ -31,7 +31,7 @@ on:
         type: string
         default: "5"
       web_version:
-        description: '留空构建双入口包。原 Server 标签可指定已发布 Web 版本试包，不带 v，不发布'
+        description: '留空构建单程序包。原 Server 标签可指定已发布 Web 版本试包，不带 v，不发布'
         type: string
         default: ''
       allow_prerelease:
@@ -149,7 +149,7 @@ jobs:
           if [[ -n "$WEB_VERSION" ]]; then
             uv run --no-project --python 3.15 python -B tools/package_app.py "${args[@]}" --web-only "$BASE"
           else
-            # 冻结前核对实际导入和安装记录，再从两个入口分别加载各自依赖。
+            # 冻结前核对实际导入和安装记录，再从统一入口核实两类依赖及脚本转发。
             uv run --no-sync python -B tools/package_app.py "${args[@]}"
           fi
 

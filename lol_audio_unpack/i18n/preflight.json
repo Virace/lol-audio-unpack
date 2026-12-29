@@ -1,0 +1,9 @@
+{
+  "sample_format_requires_decode": {"zh": "--sample-format 需要 --format wav 或 both，或配合 --pcm、--play、--wav 使用。", "en": "Use --sample-format with --format wav or both, --pcm, --play or --wav."},
+  "library_scope_only": {"zh": "离线只读取库中已保存的内容。", "en": "Offline access is limited to saved audio."},
+  "game_metadata_unavailable": {"zh": "此目录仅有游戏资源，名单和名称可能不完整，无法读取大厅声音。", "en": "Game data only. Names and rosters may be incomplete and champion select audio is unavailable."},
+  "export_not_writable": {"zh": "无法写入导出目录 {path}。请检查权限或另选目录。", "en": "Cannot write to the export folder {path}. Check its permissions or choose another folder."},
+  "originals_not_writable": {"zh": "无法写入原件库 {path}。请检查存储位置和写入权限。", "en": "Cannot write to the original library at {path}. Check the storage location and permissions."},
+  "default_game_required": {"zh": "尚未选择游戏目录。请传入 --game 目录，或使用 lau config set game 目录 保存默认值。", "en": "Specify a game folder with --game or save a default with lau config set game DIR."},
+  "game_path_invalid": {"zh": "无法打开游戏目录 {path}。请用 --game 指定游戏根目录或 Game 子目录。", "en": "Cannot open the game folder {path}. Use --game with the installation root or its Game folder."}
+}

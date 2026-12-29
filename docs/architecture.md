@@ -26,29 +26,31 @@ Python 脚本 ─────────────┴─ Request → prepare 
                                  读取原件 → 按需解码或保存
 ~~~
 
-图中是常规游戏内音频的路径。大厅另由 [lobby.py](../lol_audio_unpack/lookup/lobby.py) 在本地资料中按英雄和用途定位 OGG。下面沿一条真实请求看各层掌握哪些信息。
+图中是常规游戏内音频的路径。大厅另由 [lobby.py](../lol_audio_unpack/lookup/lobby.py) 在当前来源的客户端资料中按英雄和用途定位 OGG。下面沿一条真实请求看各层掌握哪些信息。
 
-本机工作台可从 Riot CDN 按需读取。GAME 提供对局声音和可选配音，配套的 LCU 提供英雄与皮肤资料、图片及大厅声音。两份清单分别映射到只读的 `Game/` 和 `Plugins/` 目录，按 WAD 所需区间读取分片。查找、试听、归档和导出继续沿用上图的游戏来源流程。只有清单来源会连接 Riot。详见[会话和读取范围](../PROJECT_DESIGN.md#riot-cdn-清单)。
+[命令行](../lol_audio_unpack/cli_cdn.py)和本机工作台均可从 Riot CDN 按需读取。GAME 提供对局声音和可选配音，配套的 LCU 提供英雄与皮肤资料、图片及大厅声音。两份清单分别映射到只读的 `Game/` 和 `Plugins/` 目录，按 WAD 所需区间读取分片。查找、试听、归档和导出继续沿用上图的游戏来源流程。用户主动查询在线版本、检测或使用清单时才访问 Riot。详见[会话和读取范围](../PROJECT_DESIGN.md#riot-cdn-清单)。
 
 ## 谁负责哪一步
 
 | 层次 | 主要入口 | 负责的判断 |
 | --- | --- | --- |
-| 命令行 | [`__main__.py`](../lol_audio_unpack/__main__.py) · [`cli_language.py`](../lol_audio_unpack/cli_language.py) · [`cli_parser.py`](../lol_audio_unpack/cli_parser.py) | 提示语言、参数解析、进度流、JSON、补选提示与退出码 |
+| 命令行 | [`__main__.py`](../lol_audio_unpack/__main__.py) · [`cli_syntax.py`](../lol_audio_unpack/cli_syntax.py) · [`cli_actions.py`](../lol_audio_unpack/cli_actions.py) · [`cli_output.py`](../lol_audio_unpack/cli_output.py) | 识别新命令与[旧路径式](../lol_audio_unpack/cli_legacy.py)，校验参数、绑定来源、输出结果和退出码 |
 | 本机工作台 | [独立页面与 v1 契约](https://github.com/Virace/lol-audio-unpack-workbench) · [本机服务](../lol_audio_unpack/web/__main__.py) · [操作分发](../lol_audio_unpack/web/routes.py) | 页面负责搜索、选择与播放控制，LAU 核实来源、执行任务并保存结果 |
 | 说明与错误 | [`messages.py`](../lol_audio_unpack/messages.py) · [`i18n`](../lol_audio_unpack/i18n) | 以稳定错误码和允许公开的参数生成当前请求语言的说明，后台任务与不同页面分别确定语言 |
 | 应用层 | [`request.py`](../lol_audio_unpack/app/request.py) · [`run.py`](../lol_audio_unpack/app/run.py) · [`tasks.py`](../lol_audio_unpack/app/tasks.py) | 校验冲突、补全默认值、分发来源、合并目标、组织交付和失败处理 |
 | 资源查找 | [`query.py`](../lol_audio_unpack/lookup/query.py) · [`resources.py`](../lol_audio_unpack/lookup/resources.py) | 限定资源包，得到候选位置和延迟读取方法，核对来源身份 |
 | 事件分类与技能检索 | [`labels.py`](../lol_audio_unpack/lookup/labels.py) · [`search.py`](../lol_audio_unpack/lookup/search.py) · [`interactions.py`](../lol_audio_unpack/web/interactions.py) | `lol-audio-event-semantics` 识别原名中的动作、技能段和关联对象候选。LAU 核对本版英雄和皮肤，保留云顶地图的原有分类与分组 |
 | 格式与解码 | `league-tools` · `pyvgmstream` | 前者读取游戏格式与 Wwise 对象关系，后者把选中原件解码为 PCM |
-| 保存和核对 | [`automatic.py`](../lol_audio_unpack/app/automatic.py) · [`collection.py`](../lol_audio_unpack/app/collection.py) · [`comparison.py`](../lol_audio_unpack/app/comparison.py) · [`library.py`](../lol_audio_unpack/app/library.py) | 分别管理增量记录、`--collect` 保存的版本、版本核对、共享原件及版本目录 |
+| 保存和核对 | [`automatic.py`](../lol_audio_unpack/app/automatic.py) · [`collection.py`](../lol_audio_unpack/app/collection.py) · [`comparison.py`](../lol_audio_unpack/app/comparison.py) · [`library.py`](../lol_audio_unpack/app/library.py) | 分别管理增量记录、`collect` 保存的版本、版本核对、共享原件及版本目录 |
 | 播放与导出 | [`delivery.py`](../lol_audio_unpack/app/delivery.py) · [`layout.py`](../lol_audio_unpack/app/layout.py) · [`export.py`](../lol_audio_unpack/app/export.py) | 单条解码和播放、导出目录与文件名规则、批量写出和已有成品核对复用 |
+
+子命令和纯参数写法经过同一套检查。终端和工作台通过 [`preferences.py`](../lol_audio_unpack/app/preferences.py) 读取共享设置，显式参数只对本次生效。工作台的[启动预选](../lol_audio_unpack/web/preselection.py)由每个窗口独立接受，后续可以在页面中切换来源。
 
 [Python 调用](api/python_api.md)直接从应用层进入。`prepare` 复制请求后补全默认选择，`run` 组织执行，`execute` 为单个目标管理打开的资源。下层查找逻辑无需解析命令行，也不负责决定输出到哪个目录。
 
 ## 工作台如何取得声音
 
-工作台仓库维护页面和业务 API。LAU 的便携包 包含一份[已校验的离线页面](development.md#安装工作台页面)。启动时，浏览器从同一回环地址读取页面，调用 `POST /api/describe` 核对接口版本、能力和资源修订，再通过 `POST /api/resources` 取得对应的检索词、分类和错误说明。词表由 LAU 提供，页面更新与服务发版可以分开。仅启动 API 可用 `lau-web --headless`，仍保留回环和同源校验。
+工作台仓库维护页面和业务 API。LAU 的便携包包含一份[已校验的离线页面](development.md#安装工作台页面)。启动时，浏览器从同一回环地址读取页面，调用 `POST /api/describe` 核对接口版本、能力和资源修订，再通过 `POST /api/resources` 取得对应的检索词、分类和错误说明。词表由 LAU 提供，页面更新与服务发版可以分开。仅启动 API 可用 `lau web --headless`，仍保留回环和同源校验。
 
 1. 用户选择来源、音频语言和皮肤。页面请求目录时保留范围与凭据，按 `[id, source]` 关联事件和声音。同号的不同来源要分别展示，不能只用编号还原选择。
 2. 试听时，本机适配器提交范围、目录凭据和所选位置，取得临时播放标识。浏览器通过 `GET /preview/{key}` 读取 WAV，用 HTTP Range 跳到指定位置。切换条目后释放旧标识。
@@ -105,18 +107,22 @@ WPK 自带文件目录。按事件查找时，`WPK.find_media` 只展开指定 I
 
 批量入库与核对按来源和偏移排列位置，由请求线程顺序读 WAD。多目标任务合并同一英雄的选择，逐目标处理，分别汇报成功和失败。单个目标内的[独立文件任务](../lol_audio_unpack/app/file_jobs.py)分组处理，每组至多 48 项或 32 MiB 原始输入，超限单条单独处理。写入和增量库回读最多 12 路。核对版本时，读取当前客户端的同时最多用 4 路核实旧库，每路依次回读一个原件的完整内容。当前侧的进度不代表两侧已核对完，缺件和损坏按原位置报告。内存还包含解析数据、解码器、结果及可能超限的单条输入。
 
-请求线程按顺序登记成功的原件、汇总交付结果和发送进度。工作台合并重复内容时，先完成的线程不能抢占应由更早位置使用的文件名。独立导出的 WAV 各自打开解码器，工作台仍按顺序核对解码后的成品。取消或出错时等在途文件收尾，重跑仍核实原件内容。[性能基准](performance.md)分别记录这些路径的耗时和产物。
+请求线程按顺序登记成功的原件、汇总交付结果和发送进度。工作台合并重复内容时，先完成的线程不能抢占应由更早位置使用的文件名。独立导出的 WAV 各自打开解码器，工作台仍按顺序核对解码后的成品。取消或出错时等在途文件收尾，重跑时按保存的来源和当前文件状态核实可复用内容。[性能基准](performance.md)分别记录这些路径的耗时和产物。
 
-命令行和工作台批量导出 WAV 时都支持多进程解码，便携包和源码版使用相同规则。单个目标首次达到 512 份 WAV 时启动进程池，512 到 1,023 份最多用 4 个进程，更多时最多用 8 个。至少留一个逻辑处理器给主进程，后续目标复用同一进程池。可用逻辑处理器不足三个时不启用进程池。工作台中读取 Riot CDN 或包含大厅音频的批量任务、逐条勾选导出、试听以及直接调用 Python API 都在当前进程内解码。
+新命令和工作台按原件类型规划目录导出。WEM 可转换为 WAV，大厅 OGG 只保留一份原件。单条另存 WAV、旧路径式和历史任务按原请求处理。
 
-命令行各进程独立检查来源并分块写 WAV。工作台要按成品合并，子进程只回传 PCM 在 2 MiB 以内的 WAV 和成品摘要。同一组中先按请求顺序确定每种成品的首份，再由多个线程检查来源并写入文件，保留已有的同名文件。如果第一份写入失败，后面相同的音频仍可继续导出。超过这个大小的音频，子进程只读取首块，请求端重新打开原件分块解码。每组待合并的 PCM 至多 96 MiB，不含进程本身、原件和传输缓冲。已编辑文件仍按原规则避让，手填名称不会自动改名。
+批量导出先查[已有成品记录](../lol_audio_unpack/app/export_cache.py)，仅核对本次计划的路径。来源和原件登记、文件身份及实际输出格式都吻合时，可以复用成品，避免再次读取音频正文或解码。记录缺失或文件身份变化时，按需核实摘要和内容。缓存不含音频，也不代替媒体库的原件校验。
+
+命令行和工作台按剩余需要转码的 WEM 数量决定是否启用[解码进程池](../lol_audio_unpack/app/file_jobs.py)。单个目标首次达到 512 份时启动进程池，512 到 1,023 份最多用 4 个进程，更多时最多用 8 个。至少留一个逻辑处理器给主进程，后续目标复用同一进程池。可用逻辑处理器不足三个时不启用进程池。本地批量同时包含 OGG 时，其余 WEM 仍可并行转换。Riot CDN、工作台逐条勾选导出、试听以及直接调用 Python API 都在当前进程内解码。
+
+命令行和工作台共用 [`Products`](../lol_audio_unpack/app/products.py) 写入成品。解码子进程只接收 WEM 内容和解码选项，不接触输出路径。PCM 在 2 MiB 以内时，子进程回传完整 WAV 和摘要，超出时由请求端分块解码写入。每组待合并的 PCM 至多 96 MiB，另计原件、进程和传输缓冲。主进程核对来源，按请求顺序决定名称和写入位置。工作台自动命名遇到不同内容时按规则避让，手填名称和命令行目录导出遇到冲突时报错。
 
 同一个库把原始内容和来源记录分开保存。原件按 SHA-256 分目录，已有目标还要比较完整内容。两个 ID 可以共用相同的原件，同一个 ID 也可以有多个不同的来源和内容。写库时同组内指向同一份原件的位置依次处理，避免首次发布和并发回读相撞，每个位置仍单独核实和登记。
 
 | 写入路径 | 怎样再次找到这条声音 |
 | --- | --- |
 | 日常增量保存（`auto-*`） | 原件写入后，自动版本目录的 `media.sqlite3` 登记目标、来源位置和对应的事件关系 |
-| `--collect` 保存的版本 | 版本目录的 `targets.json` 记录范围，每个目标先写 `selection.json`，原件全部落盘后写入 `collection.json` |
-| 离线读取（`--offline` / 工作台媒体库） | 按版本和目标还原清单，根据已保存的关系筛选条目；读取原件时核对长度与 SHA-256 摘要 |
+| `collect` 保存的版本 | 版本目录的 `targets.json` 记录范围，每个目标先写 `selection.json`，原件全部落盘后写入 `collection.json` |
+| 离线读取（`--library` / 工作台媒体库） | 按版本和目标还原清单，根据已保存的关系筛选条目；读取原件时核对长度与 SHA-256 摘要 |
 
-[清单](../lol_audio_unpack/app/manifest.py)只记录选中的位置。任务中断后可以重跑，已保存的英雄和地图仍可单独读取。游戏更新后，用 [`--compare` 查看变化](audio-and-output.md#核对更新和恢复任务)。
+[清单](../lol_audio_unpack/app/manifest.py)只记录选中的位置。任务中断后可以重跑，已保存的英雄和地图仍可单独读取。游戏更新后，用 [`compare` 查看变化](audio-and-output.md#核对更新和恢复任务)。

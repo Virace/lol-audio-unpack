@@ -2,6 +2,7 @@
 
 import json
 import os
+import stat
 import sys
 from contextlib import ExitStack
 from pathlib import Path
@@ -18,7 +19,7 @@ from ..lookup.resources import Client
 from ..messages import error, known_error_code
 from . import cache
 from .manifest_input import invalid
-from .manifest_sessions import check_cancelled, manifest_root
+from .manifest_sessions import check_cancelled, manifest_root, map_wad_bytes
 from .source_stamp import client_stamp
 
 
@@ -110,13 +111,8 @@ def _map_entries(root, maps, locale, catalog):
         if voice is None:
             continue
         entry = _map(number, catalog)
-        if number:
-            # 只取清单声明的文件大小，避免为显示流量提示预读分片。
-            base = maps.tree.files.get((maps / f"{name}.wad.client").path)
-            if base and base.size and voice.size:
-                total = base.size + voice.size
-                if 0 < total < 2**53:
-                    entry["wad_bytes"] = total
+        if total := map_wad_bytes(maps, number, locale):
+            entry["wad_bytes"] = total
         yield entry
 
 
@@ -166,7 +162,10 @@ def _catalog(client, root, locale):
 def _root(path):
     if not isinstance(path, str) or not path.strip():
         raise error("client_path_required")
-    return paths.client_root(paths.local_path(path))
+    root = paths.local_path(path)
+    if not stat.S_ISDIR(root.stat().st_mode):
+        raise error("client_folder_required")
+    return paths.client_root(root)
 
 
 def edition_label(builds):
@@ -180,20 +179,6 @@ def edition_label(builds):
     return "区服未识别"
 
 
-def _locales(game):
-    champions = game / "DATA/FINAL/Champions"
-    maps = game / "DATA/FINAL/Maps/Shipping"
-    return sorted(
-        {
-            p.name.split(".")[1]
-            for folder in (champions, maps)
-            for p in folder.glob("*.??_??.wad.client")
-            if p.is_file()
-            and folder.joinpath(p.name.split(".")[0] + ".wad.client").is_file()
-        }
-    )
-
-
 def inspect_client(path):
     root = _root(path)
     game = root / "Game"
@@ -205,15 +190,15 @@ def inspect_client(path):
         "path": str(root),
         "version": build_label(builds) if builds else "版本未知",
         "edition": edition_label(builds),
-        "locales": _locales(game),
+        "locales": paths.audio_locales(game),
         "builds": builds,
     }
 
 
-def candidates(*preferred):
-    rows = {}
+def candidates(*preferred, inspected=None):
+    rows = {Path(inspected["path"]): inspected} if inspected else {}
     for path in dict.fromkeys([*preferred, *discover()]):
-        if not path:
+        if not path or Path(path) in rows:
             continue
         try:
             info = inspect_client(path)
@@ -225,7 +210,7 @@ def candidates(*preferred):
 
 def open_source(path, locale=None):
     root = _root(path)
-    source = open_game(root, locale, _locales(root / "Game"))
+    source = open_game(root, locale, paths.audio_locales(root / "Game"))
     return dict(source, scope={"client": str(root), "locale": source["locale"]})
 
 

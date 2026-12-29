@@ -2,11 +2,11 @@
 
 import argparse
 import json
-import sys
 from functools import cache
 from hashlib import sha256
 from pathlib import Path
 
+from ..cli_version import version as _server_version
 from .protocol import API_MAJOR, API_MINOR, RESOURCE_FORMAT
 
 
@@ -33,19 +33,6 @@ def bundle() -> dict:
     return {**data, "revision": sha256(_encode(data)).hexdigest()}
 
 
-@cache
-def _server_version() -> str:
-    if getattr(sys, "frozen", False):
-        from BUILD_CONSTANTS import LAU_SERVER_VERSION
-
-        return LAU_SERVER_VERSION
-    import tomllib
-
-    # 保留预览版标签的拼写，不能用安装元数据中规范化的 rc 号代替它。
-    project = Path(__file__).resolve().parents[2] / "pyproject.toml"
-    return tomllib.loads(project.read_text("utf-8"))["project"]["version"]
-
-
 def describe() -> dict:
     """只说明实现支持的能力，不扫描客户端、不申请权限或访问用户配置。"""
     from . import picker
@@ -53,6 +40,7 @@ def describe() -> dict:
     features = [
         "profile",
         "setup",
+        "preselection",
         "library",
         "favorites",
         "batch",
@@ -102,6 +90,7 @@ def describe() -> dict:
             "delivery": {
                 "targets": ["task"],
                 "formats": ["wem", "wav", "both"],
+                "keepOgg": True,
                 "samples": ["pcm16", "pcm24", "pcm32", "float", "auto"],
                 "multiple": True,
             },

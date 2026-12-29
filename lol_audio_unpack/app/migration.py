@@ -9,7 +9,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from ..messages import error, message
-from . import paths, portraits
+from . import paths, portraits, preferences
 from .delivery import output
 from .library import directory, encode, versions
 from .publish import publish_exclusive
@@ -181,21 +181,30 @@ def _transfer(old, new, length, digest, same_volume):
 
 
 def move(config, next_settings, progress):
-    job = config.get("moving")
-    if not job:
-        source = Path(paths.layout(config.get("root", ""))["library"])
-        target = paths.validate(next_settings["root"])
-        paths.ensure_root(target)
-        job = _plan(source, Path(target["library"]), next_settings, progress)
-        paths.save({**config, "moving": job})
+    with preferences.migration(config) as begin:
+        job = config.get("moving")
+        if not job:
+            source = Path(
+                paths.layout(config.get("root", ""), use_output=False)["library"]
+            )
+            target = paths.validate(next_settings["root"], check_output=False)
+            paths.ensure_root(target)
+            job = _plan(source, Path(target["library"]), next_settings, progress)
+            begin(job)
+        source, plan, folders = _resume(job, progress)
+    _cleanup(source, plan, folders)
+
+
+def _resume(job, progress):
     source, dest, plan = (Path(job[k]) for k in ("source", "destination", "plan"))
-    if config.get("moving"):
-        # 重挂载后重新检查两个库目录，断点应仍位于目标库旁。
-        for path in (source, dest):
-            directory(paths.local_path(path))
-        if plan.parent != dest.parent:
-            raise error("migration_plan_changed")
-    if plan.is_symlink() or _digest(plan) != job["checksum"]:
+    # 重挂载后重新检查两个库目录，断点应仍位于目标库旁。
+    for path in (source, dest):
+        directory(paths.local_path(path))
+    if (
+        plan.parent != dest.parent
+        or plan.is_symlink()
+        or _digest(plan) != job["checksum"]
+    ):
         raise error("migration_plan_changed")
     same = source.stat().st_dev == dest.stat().st_dev
     phase = "migration_moving" if same else "migration_copying"
@@ -211,7 +220,10 @@ def move(config, next_settings, progress):
             folders.update(parent for parent in rel.parents if parent.parts)
             progress(done=index)
     versions(dest, create=True)
-    paths.save(job["next"])
+    return source, plan, folders
+
+
+def _cleanup(source, plan, folders):
     # 只移除本次生成的断点文件和已空的库子目录，保留导出文件与用户放入的其他内容。
     try:
         plan.unlink()

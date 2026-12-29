@@ -33,7 +33,7 @@ from .delivery import (
     preview_paths,
 )
 from .manifest_sessions import manifest_root
-from .positions import failed_files
+from .positions import failed_files, submitted_target, submitted_targets
 from .source_stamp import client_stamp
 
 
@@ -107,8 +107,13 @@ def _scope(payload):
         kind = content
     # 指定大厅类别即只取选人声音，lobby 开关用于其他筛选下附带选人声音。
     args.lobby = args.category == "Lobby" or bool(
-        payload.get("lobby") and any(not n.startswith("map-") for n in groups)
+        payload.get("lobby")
+        and kind != "MUS"
+        and any(not n.startswith("map-") for n in groups)
     )
+    if args.lobby:
+        # 未选中的大厅类别即使缺失，也不能把本次交付标成部分失败。
+        args.lobby_kinds = {"VO": ("choose", "ban"), "SFX": ("sfx",)}.get(kind, ())
     return args, groups, kind
 
 
@@ -191,9 +196,11 @@ def music_skins(payload):
     return result
 
 
-def _plan(payload, capture, merge_history):
+def _plan(payload, capture, merge_history, *, retry=False):
     action = payload["action"]
     args, groups, kind = _scope(payload)
+    args.unified = args.web_selection = True
+    args.explicit_lobby = args.lobby
     products = None
     if action == "export":
         args = replace(
@@ -202,7 +209,7 @@ def _plan(payload, capture, merge_history):
             prefix_lobby=multiple_heroes(payload["targets"]),
             **export_options(payload),
         )
-        products = output_plan(payload, merge_history)
+        products = output_plan(payload, merge_history, retry=retry)
     elif action == "audit":
         args.audit = True
     elif action != "archive":
@@ -210,11 +217,12 @@ def _plan(payload, capture, merge_history):
 
     retries = {item["target"]: item for item in payload.get("retry", [])}
     if retries:
-        if not retries.keys() <= groups.keys():
+        wanted = {name for item in retries.values() for name in submitted_targets(item)}
+        if not wanted <= groups.keys():
             raise error("batch_retry_target_mismatch")
-        groups = {name: groups[name] for name in retries}
+        groups = {name: skins for name, skins in groups.items() if name in wanted}
         if all(name.startswith("map-") for name in groups):
-            args.lobby = False
+            args.lobby = args.explicit_lobby = False
 
     args.target = [
         f"map:{name[4:]}" if name.startswith("map-") else f"{name}:{skin}"
@@ -229,7 +237,7 @@ def _plan(payload, capture, merge_history):
         unique_only=bool(payload.get("unique_only")),
         capture=capture,
     )
-    return args, len(groups), executor
+    return args, len(retries or groups), executor
 
 
 def _prime_hero(products, options, target, catalog):
@@ -251,7 +259,9 @@ def preview(payload):
         _check_stamp(payload, client_stamp(root, args.locale, client))
         catalog = None
         if any(not entry.startswith("map:") for entry in args.target):
-            catalog = Catalog.for_source(client, root, args.locale)
+            catalog = Catalog.for_source(
+                client, root, args.locale, include_missing=True
+            )
         groups = targets(args, catalog)
         name, skins = ordered_targets(groups, catalog, family_order=True)[0]
         options = target_request(args, name, skins)
@@ -281,8 +291,14 @@ class _Executor:
     decoders: Decoders | None = None
 
     def process(self, options, row, elapsed, progress, catalog, version):
-        retry = self.retries.get(row["target"], {})
-        options.layout_names = self.layout_names.get(row["target"])
+        key = submitted_target(row)
+        retry = self.retries.get(key, {})
+        if self.retries and (
+            not retry or submitted_targets(row) != submitted_targets(retry)
+        ):
+            # 同批别名无法再合并时，不能退回到没有文件限制的整组任务。
+            raise error("batch_retry_target_mismatch")
+        options.layout_names = self.layout_names.get(key)
         try:
             if self.action == "audit":
                 return execute_target(options, row, elapsed, progress, catalog, version)
@@ -321,9 +337,10 @@ def execute(
     merge_history=None,
     layout_names=None,
     allow_processes=False,
+    retry=False,
 ):
     """同一客户端范围可保存原件、导出文件或只读检查事件。"""
-    args, planned, executor = _plan(payload, capture, merge_history)
+    args, planned, executor = _plan(payload, capture, merge_history, retry=retry)
     if layout_names:
         executor.layout_names = layout_names
     result = {"status": "ok"}
@@ -338,12 +355,11 @@ def execute(
 
     try:
         with ExitStack() as stack:
-            # 大厅按标题命名，可能与其他成品的避让名称冲突，整次保留原顺序。
+            # 这里仅提供解码器。实际按剩余 WEM 工作量启池，名称和发布顺序由主线程决定。
             if (
                 allow_processes
                 and not isinstance(args.client, GamePath)
                 and args.export
-                and not args.lobby
                 and args.format in {"wav", "both"}
             ):
                 executor.decoders = Decoders(stack)
@@ -360,8 +376,6 @@ def execute(
         result["status"] = "cancelled"
     except Exception as exc:  # noqa: BLE001  与应用入口一致，保留中断前完成的任务。
         failure(result, exc)
-        if any(r.get("batch", {}).get("completed") for r in result.get("targets", [])):
-            result["status"] = "partial"
 
     rows = result.get("targets", [])
     if "totals" not in result:

@@ -15,13 +15,15 @@ from .resources import audio_container, find_media
 class HeroMedia:
     """只在播放引用缺位置时补查。不同皮肤共用目录和重复内容的核对结果。"""
 
-    def __init__(self, options, client, result, references=None):
+    def __init__(self, options, client, result, references=None, *, groups=()):
         self.options = options
         self.client = client
         self.result = result
         self.references = references
+        self.groups = groups
         self.media = MediaIndex(client)
         self.scanned = set()
+        self.incomplete_paths = set()
         self.inventory = {}
         self.sources = {}
         self.locations = {}
@@ -87,14 +89,17 @@ class HeroMedia:
     def _other_skins(self):
         if self.references is not None:
             return {claims[0][3] for claims in self.references.values()}
-        paths = set()
+        # 多款点选的首个序号不一定属于当前事件。沿用已读声明，只补查其余皮肤。
+        known = {n for numbers, _ in self.groups for n in numbers}
+        paths = {p for _, units in self.groups for u in units for p in u.bank_path}
         declarations = [
             path
-            for _, path in skin_entries(
+            for number, path in skin_entries(
                 self.client.files.values(),
                 self.options.champion,
-                skip=self.options.skin,
+                skip=None if self.groups else self.options.skin,
             )
+            if number not in known
         ]
         # 只有跨组缺件才需要遍历这些 BIN。清单窗口合并相邻片，正文仍逐条解压和核验。
         self.client.prefetch(declarations)
@@ -132,9 +137,12 @@ class HeroMedia:
                 clip.span = replace(clip.span, expected=digests.pop().hex())
         return clip
 
-    def supplement(self, index, skins, missing, allowed):
+    def supplement(self, index, skins, missing, allowed, *, wanted=None):
         """优先本组声明，再查该英雄其余目录。未找到或有内容冲突的编号仍报缺口。"""
-        wanted = missing if self.options.event else None
+        if self.incomplete_paths.intersection(index.paths):
+            return sorted(missing)
+        if self.options.event and wanted is None:
+            wanted = missing
         if wanted is not None:
             # 精确查找已经检索过这些编号共同允许的全部目录。
             self.scanned.update(set.intersection(*(allowed[n] for n in missing)))
@@ -147,10 +155,13 @@ class HeroMedia:
             ]
             for n in missing
         }
-        if outside := {n for n, matches in local.items() if not matches}:
+        if not self.incomplete_paths and (
+            outside := {n for n, matches in local.items() if not matches}
+        ):
             self._complete(outside, wanted)
+        fallback = {} if self.incomplete_paths else self.inventory
         candidates = {
-            n: self._candidates(n, matches or self.inventory.get(n))
+            n: self._candidates(n, matches or fallback.get(n))
             for n, matches in local.items()
         }
         self.media.prefetch(
@@ -180,7 +191,12 @@ class HeroMedia:
     def enumerate(self, paths, scopes):
         """目录只枚举一次。先按原始声明选位置，再仅加入选中事件实际引用的文件。"""
         self.result["sources"] = []
-        find_media(self.client, paths, self.locations, None, self.result)
+        if self.options.unified:
+            self.incomplete_paths = find_media(
+                self.client, paths, self.locations, None, self.result, partial=True
+            )
+        else:
+            find_media(self.client, paths, self.locations, None, self.result)
         self.scanned.update(paths)
         self.inventory = {n: list(clips) for n, clips in self.locations.items()}
         for clips in self.locations.values():
@@ -227,6 +243,9 @@ def grouped_media(pool, groups, event_indexes=None):
     for numbers, units in groups:
         filtered = [u for u in units if not category or u.category == category]
         if not filtered:
+            if pool.options.unified:
+                # 普通分类是对已选内容的筛选，没有该分类的皮肤不产生候选。
+                continue
             raise error("skin_category_missing", skins=numbers, category=category)
         for unit in filtered:
             for path in unit.bank_path:
@@ -235,4 +254,6 @@ def grouped_media(pool, groups, event_indexes=None):
         if event_indexes is not None:
             event_indexes.append(index)
         scopes.append((numbers, index, filtered))
+    if not scopes and category:
+        raise error("category_unavailable", requested=category)
     return pool.enumerate(paths, scopes)

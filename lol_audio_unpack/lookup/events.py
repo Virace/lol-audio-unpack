@@ -5,6 +5,7 @@ from dataclasses import asdict, dataclass, replace
 
 from league_tools import BNK, EventResult, FormatError, NativeHIRC, PlaybackResult
 
+from ..failures import stop_reason
 from ..messages import error, error_fields, known_error_code
 from .resources import EVENT_BANK, ChoiceRequired, record_issue
 
@@ -183,7 +184,9 @@ class EventIndex:
         for path in self.linked:
             try:
                 bank = self.load(path)[1].banks[path]
-            except OSError, EOFError, ValueError:
+            except (OSError, EOFError, ValueError) as exc:
+                if stop_reason(exc):
+                    raise
                 # 事件读取失败由 relations 按声明报告，不影响其余事件补查。
                 return True
             if any(s.source_id not in locations for s in bank.sounds.values()):
@@ -222,7 +225,11 @@ class EventIndex:
                 event=name,
                 available=list(dict.fromkeys(d.category for d in matches)),
             )
-        declaration = matches[0]
+        return self.resolve_event(matches[0], result)
+
+    def resolve_event(self, declaration, result, *, require_complete=False):
+        """只用这条声明所属组的事件图求值，同名声明由调用方分别保留。"""
+        name = declaration.name
         result.update(category=declaration.category, event_hash=declaration.hash)
         origin, playback, allowed = self.resolve(declaration)
         resolution, play = playback.resolution, playback.play
@@ -231,15 +238,19 @@ class EventIndex:
         result["resolution"] = describe_resolution(resolution)
         result.update(action_evidence(playback))
         if result.get("unresolved_events"):
-            record_issue(result, error("play_event_unresolved", event=name))
+            exc = error("play_event_unresolved", event=name)
+            if require_complete:
+                raise exc
+            record_issue(result, exc)
         if play is not resolution:
             result["play_resolution"] = describe_resolution(play)
         if not allowed:
             raise error("event_not_playable", event=name, status=resolution.status)
         if play.status != "complete":
-            record_issue(
-                result, error("playback_unresolved", event=name, status=play.status)
-            )
+            exc = error("playback_unresolved", event=name, status=play.status)
+            if require_complete:
+                raise exc
+            record_issue(result, exc)
         banks = dict.fromkeys(declaration.banks)
         for paths in allowed.values():
             banks.update(dict.fromkeys(sorted(paths)))
@@ -278,6 +289,8 @@ class EventIndex:
                     row["missing_media"] = absent
             except (OSError, EOFError, ValueError) as exc:
                 self.client.check_active()
+                if stop_reason(exc):
+                    raise
                 # 只查曲目时不会输出事件错误，但坏片也可能使补查少返回位置。
                 if known_error_code(exc) == "unavailable":
                     self.client.retry_media = True

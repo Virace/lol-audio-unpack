@@ -15,7 +15,16 @@ from ..lookup.resources import Clip
 from ..messages import error
 from . import file_jobs, portraits
 from .catalog_labels import labels_for
-from .library import Objects, directory, encode, fingerprint, read_json, store, versions
+from .library import (
+    Objects,
+    directory,
+    encode,
+    fingerprint,
+    read_json,
+    store,
+    target_choices,
+    versions,
+)
 from .manifest import link_events, record_of, scope_of, target_name
 from .paths import ensure_root, layout
 from .portable import connect
@@ -66,16 +75,31 @@ def has_media(folder):
         )
 
 
-def _target(db, name):
+def _target(db, name, *, unified=False):
     rows = db.execute(
         "SELECT name,scope,revision,prime FROM targets WHERE revision>0 AND (? IS NULL OR name=? COLLATE NOCASE)",
         (name, name),
     ).fetchall()
+    if len(rows) == 1:
+        return rows[0]
+    params = {}
+    if unified:
+        # 与读取媒体共用已打开的版本快照，不列尚未发布原件的目标。
+        choices = (
+            rows
+            if name is None
+            else db.execute("SELECT name,scope FROM targets WHERE revision>0")
+        )
+        names = []
+        for key, scope, *_ in choices:
+            alias = (json.loads(scope).get("hero") or {}).get("alias")
+            if isinstance(alias, str) and alias.casefold() == key.casefold():
+                key = alias
+            names.append(key)
+        params["available"] = target_choices(names)
     if name is not None and not rows:
-        raise error("automatic_target_unavailable", name=name)
-    if len(rows) != 1:
-        raise error("automatic_target_required")
-    return rows[0]
+        raise error("automatic_target_unavailable", name=name, **params)
+    raise error("automatic_target_required", **params)
 
 
 def revision(folder, name):
@@ -106,10 +130,10 @@ def _events(rows):
             yield event
 
 
-def manifest(folder, name):
+def manifest(folder, name, *, unified=False):
     items = []
     with open_index(folder) as (info, db):
-        name, scope, _, prime = _target(db, name)
+        name, scope, _, prime = _target(db, name, unified=unified)
         for raw in db.execute(
             "SELECT item FROM media WHERE name=? ORDER BY number, source", (name,)
         ):
@@ -268,6 +292,30 @@ def stored(options, pairs, *, client=None, result=None):
     return None, {}
 
 
+def _registration(originals, number, clip):
+    """读取和成品复用都核对同一个位置、归属和原件身份。"""
+    item = record_of(number, clip)
+    if item.get("lobby"):
+        item.pop("skins", None)
+    elif originals.skins:
+        item.setdefault("skins", originals.skins)
+    members = set(item.get("skins", [-1]))
+    item["indexed"] = sorted(members) if originals.full or item.get("lobby") else []
+    key = (originals.name, number, item["source"])
+    origin = originals.inputs.get(item.get("wad", item["path"]).casefold())
+    row = originals.db.execute(
+        "SELECT item,origin FROM media WHERE name=? AND number=? AND source=?", key
+    ).fetchone()
+    if not row:
+        return key, item, origin, None, False
+    old = json.loads(row[0])
+    if origin != row[1] or item["bytes"] != old["bytes"]:
+        raise error("original_source_changed")
+    if clip.span and clip.span.expected and old["sha256"] != clip.span.expected:
+        raise error("original_source_changed")
+    return key, item, origin, old, members.issubset(old["indexed"])
+
+
 class Originals:
     """每个目标一次打开。原件先独占发布，短事务再登记位置及其可离线查询的事件。"""
 
@@ -341,6 +389,29 @@ class Originals:
     def read(self, number, clip):
         return self.prepare_group([(number, clip)], partial)[0]()
 
+    def registered(self, number, clip):
+        """仅返回已提交且覆盖本次关系的原件。成品命中仍须另核两侧文件。"""
+        if "recovery_issue" in clip.location:
+            return None
+        key, item, origin, old, indexed = _registration(self, number, clip)
+        if not old or not origin:
+            return None
+        if not indexed:
+            # 单事件或分类不会把整款皮肤的关系标成已知，仅比对本次用到的关联。
+            if self.full or not set(item.get("skins", ())).issubset(
+                old.get("skins", ())
+            ):
+                return None
+            if not all(
+                self.db.execute(
+                    "SELECT 1 FROM links WHERE name=? AND number=? AND source=? AND event=?",
+                    (*key, body),
+                ).fetchone()
+                for body in self._links(key)
+            ):
+                return None
+        return old["sha256"]
+
     def prepare_group(self, pairs, submit, *, buffered=None):
         """先查库，再为本批未登记的 CDN 位置准备分片。已入库的原件仍按摘要复核。"""
         if self.coverage:
@@ -351,57 +422,49 @@ class Originals:
         missing = {}
 
         def defer(*args):
-            missing[len(jobs)] = partial(self._publish, *args)
+            missing[len(jobs)] = partial(publish, *args)
 
-        publish = defer if self.remote else self._publish
+        prepare, publish = self._prepare, self._publish
+        dispatch = submit if isinstance(submit, file_jobs.Dispatch) else None
+        if dispatch:
+            # 同步 WAD 访问也服从已确认的公共故障，不能在后台停写后继续整组回源。
+            prepare = partial(submit.run, prepare)
+            publish = partial(submit.run, publish)
         for number, clip in pairs:
             jobs.append(
                 file_jobs.defer_errors(
-                    self._prepare, number, clip, schedule, publish, reads
+                    prepare,
+                    number,
+                    clip,
+                    schedule,
+                    defer if self.remote else publish,
+                    reads,
                 )
             )
         prepared = {}
-        if self.media and missing:
-            prepared = self.media.prepare(
-                ((i, pairs[i][1]) for i in missing),
-                root=self.objects.root.parent,
-                submit=submit,
-                buffered=buffered,
-            )
-        elif len(missing) > 1:
-            prefetch_media(self.client, (pairs[index] for index in missing))
+        if missing and not (dispatch and dispatch.failure is not None):
+            if self.media:
+                prepared = self.media.prepare(
+                    ((i, pairs[i][1]) for i in missing),
+                    root=self.objects.root.parent,
+                    submit=submit,
+                    buffered=buffered,
+                )
+            elif len(missing) > 1:
+                prefetch_media(self.client, (pairs[index] for index in missing))
         for index, action in missing.items():
             jobs[index] = file_jobs.defer_errors(action, prepared.get(index))
         return jobs
 
     def _prepare(self, number, clip, schedule, publish, reads):
         """在请求线程读 WAD 和查索引，独立发布原件。调用返回的函数才登记成功。"""
-        item = record_of(number, clip)
-        if "recovery_issue" in item:
+        if "recovery_issue" in clip.location:
             return clip.read
-        if item.get("lobby"):
-            item.pop("skins", None)
-        elif self.skins:
-            item.setdefault("skins", self.skins)
-        # 完整范围已核实的皮肤无需为相同位置再次遍历事件图。限定事件的查询不能作为完整记录。
-        members = set(item.get("skins", [-1]))
-        item["indexed"] = sorted(members) if self.full or item.get("lobby") else []
-        source = item["source"]
-        origin = self.inputs.get(item.get("wad", item["path"]).casefold())
-        key = (self.name, number, source)
-        row = self.db.execute(
-            "SELECT item,origin FROM media WHERE name=? AND number=? AND source=?", key
-        ).fetchone()
-        if row:
-            old = json.loads(row[0])
-            if origin != row[1] or item["bytes"] != old["bytes"]:
-                raise error("original_source_changed")
-            if clip.span and clip.span.expected and old["sha256"] != clip.span.expected:
-                raise error("original_source_changed")
+        key, item, origin, old, indexed = _registration(self, number, clip)
+        if old:
             address = old["sha256"], old["bytes"], bool(old.get("lobby"))
             if address not in reads:
                 reads[address] = cache(schedule(old["sha256"], self.objects.read, old))
-            indexed = members.issubset(old["indexed"])
             return partial(
                 self._existing,
                 reads[address],
@@ -419,19 +482,26 @@ class Originals:
             data = read()
         except FileNotFoundError:
             # 已有登记缺失文件时仍从同一位置补齐，WAD 游标只能由调用线程访问。
-            return self._publish(key, item, origin, clip, file_jobs.object_jobs())()
+            return self._publish(
+                key, item, origin, clip, file_jobs.object_jobs(), expected=digest
+            )()
         item["sha256"] = digest
         if self.coverage and clip.span and indexed:
             self.coverage.confirmed.append((clip, digest, data))
         return self._register(key, item, origin, data, None, indexed)
 
-    def _publish(self, key, item, origin, clip, schedule, prepared=None):
+    def _publish(
+        self, key, item, origin, clip, schedule, prepared=None, *, expected=None
+    ):
         data = prepared.read(self.client) if prepared else clip.read()
         self.client.check()
         if prepared and prepared.digest:
             item["sha256"] = prepared.digest
             return partial(self._register, key, item, origin, data, None, False)
         item["sha256"] = fingerprint(data)
+        if expected is not None and item["sha256"] != expected:
+            # 延迟到批量登记才发现冲突会先把另一份内容交给用户。
+            raise error("original_content_conflict")
         path = self.objects.path(item["sha256"], lobby=bool(item.get("lobby")))
         if path.is_symlink():
             raise error("library_original_link", path=str(path))
@@ -439,11 +509,7 @@ class Originals:
         proof = prepared if prepared and prepared.plan.original(data) else None
         return partial(self._register, key, item, origin, data, written, False, proof)
 
-    def _register(self, key, item, origin, data, written, indexed, proof=None):
-        created = written is not None and written()
-        self.stats["added" if created else "reused"] += 1
-        if indexed:
-            return data
+    def _links(self, key):
         if self.links is None:
             links = defaultdict(list)
             for event in link_events(self.relations, self.pairs):
@@ -456,7 +522,14 @@ class Originals:
                 for pair in targets:
                     links[pair].append(body)
             self.links = links
-        self.pending.append((key, item, origin, self.links[key[1:]], proof))
+        return self.links[key[1:]]
+
+    def _register(self, key, item, origin, data, written, indexed, proof=None):
+        created = written is not None and written()
+        self.stats["added" if created else "reused"] += 1
+        if indexed:
+            return data
+        self.pending.append((key, item, origin, self._links(key), proof))
         if len(self.pending) >= 128 or len(self.pairs) == 1:
             self.flush()
         return data
@@ -465,6 +538,8 @@ class Originals:
         if not self.pending:
             return
         db = self.db
+        # 失败时保留已落盘的原件，退出回调不再向失联或已写满的库重提同一事务。
+        committing, self.pending = self.pending, []
         self.client.check()
         with db:
             db.execute("BEGIN IMMEDIATE")
@@ -474,7 +549,7 @@ class Originals:
                 ).fetchone()[0]
             )
             before = db.total_changes
-            for key, item, origin, events, _ in self.pending:
+            for key, item, origin, events, _ in committing:
                 row = db.execute(
                     "SELECT item FROM media WHERE name=? AND number=? AND source=?", key
                 ).fetchone()
@@ -506,10 +581,9 @@ class Originals:
                     (encode(scope), self.name),
                 )
         # 只有退出上面的事务后才有已提交的原件与关系。发布中断也不能重复登记。
-        committed, self.pending = self.pending, []
         if self.coverage:
             records = [
-                (proof, item["sha256"]) for _, item, _, _, proof in committed if proof
+                (proof, item["sha256"]) for _, item, _, _, proof in committing if proof
             ]
             self.media.publish([(read.plan, digest) for read, digest in records])
             self.coverage.committed(records)

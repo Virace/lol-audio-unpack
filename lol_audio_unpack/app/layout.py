@@ -34,6 +34,16 @@ def original_format(location):
     return "ogg" if location["path"].lower().endswith(".ogg") else "wem"
 
 
+def product_formats(options, location):
+    """目录导出只转换 WEM。旧脚本和已保存的旧任务保留原定的 OGG 转码。"""
+    raw = original_format(location)
+    if raw == "ogg" and options.keep_ogg:
+        return (raw,)
+    if options.format == "both":
+        return raw, "wav"
+    return ("wav" if options.format == "wav" else raw,)
+
+
 def _reserved(name):
     return _DEVICE.fullmatch(name.partition(".")[0].rstrip())
 
@@ -77,8 +87,8 @@ def _event_groups(options, pairs, relations, unlinked):
         ]
     else:
         events = link_events(relations or (), pairs)
-    if options.include_version is not None:
-        # 同一位置可能关联多个事件。完整查询与库内重跑不保证相同的声明顺序。
+    if options.unified or options.include_version is not None:
+        # 同一位置可关联多个事件。新命令与工作台用固定顺序命名，旧路径式保留首次声明。
         events.sort(key=lambda row: (row["name"], row["category"]))
     folders = {}
     used = {unlinked.casefold()}
@@ -238,12 +248,7 @@ def destinations(
             raise error("export_media_id_invalid")
         location = clip.location
         source = location["source"]
-        raw = original_format(location)
-        formats = (
-            (raw, "wav")
-            if options.format == "both"
-            else ("wav" if options.format == "wav" else raw,)
-        )
+        formats = product_formats(options, location)
         parent = (
             _folder(options, result, names, location) if options.organized else Path()
         )

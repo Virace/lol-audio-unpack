@@ -2,7 +2,7 @@
 
 [Documentation Index](README.md) · [CLI Reference](api/cli_api.md) · [Storage Architecture *(Chinese)*](../architecture.md#保存和复用) · [简体中文](../audio-and-output.md)
 
-Use `--wav` or `--export --format wav` when you need standalone files for an editor. Keep a V4 media library when you want to retrieve raw originals after the game updates. Run `--collect` before a patch if you also want to compare what audio or event links changed between two versions.
+Use `--wav FILE` for a single WAV or `export --format wav` to convert a batch of WEMs. Keep a V4 media library when you want to retrieve raw originals after the game updates. Run `collect` before a patch if you also want to compare what audio or event links changed between two versions.
 
 ## V3 output
 
@@ -14,19 +14,23 @@ For a few clips, search the client directly. Saving a favorite or exporting a cl
 
 ## Which Operations Write Files
 
-| Request Against a Game Client | Archives Raw Originals | Additional Output |
+| CLI operation | Saves originals | Other results |
 | --- | --- | --- |
-| Roster/event/candidate/media queries or standalone `--pcm` | No | JSON on `stdout` |
-| `--audit`, `--compare` | No | Audit or diff report on `stdout` |
-| `--play` | Incremental (`auto-*`) | Synchronous audio playback |
-| `--wem`, `--wav`, `--export` | Incremental (`auto-*`) | Selected raw original(s) or WAV file(s) |
-| `--collect <library_root>` | Explicit version snapshot | Fixed-scope version & per-target manifests |
+| List names, events, media or use `--pcm` alone | No | Terminal output |
+| `audit`, `compare` | No | Audit or comparison report |
+| `--play` | Incremental | Synchronous playback |
+| `--wem`, `--wav`, `export` | Incremental | Standalone originals or WAV files |
+| `collect --to DIR` | In the chosen library | A fixed snapshot with version and target manifests |
 
-Everyday playback, favorites, and exports incrementally save the originals you touch under `versions/auto-*` (reported in `originals.version` for single-target runs). `--collect` builds a complete version snapshot for a fixed target scope so you can archive a patch or run `--compare` later. Note that raw originals may already be saved even if a subsequent transcode or file export fails — check `originals`, `error`, `export_errors`, and `batch` separately. `--offline` reads only what is already stored in the library and cannot fetch previously unarchived tracks.
+Playing, saving or exporting from a game or CDN adds originals to `versions/auto-*`. For single-target commands, `originals.version` points to that folder. Workbench favorites also save originals. Workbench playback depends on your [auto-save preference](workbench.md#listen-and-save-favorites). Use `collect` with a local game to create a fixed baseline for `compare`.
+
+An original may already be saved when conversion or export fails. Check `originals`, `error`, `export_errors` and `batch` separately. `--library` only reads saved content.
 
 ## WAV files across platforms
 
-The workbench and CLI default to PCM16 WAV. For mono and stereo Wwise Vorbis WEMs, the same input and sample format produced byte-identical WAV files on Windows x64 and Linux x86_64 in our checks. With `auto`, these tracks use Float32. Other codecs, surround sound and macOS arm64 still need separate verification.
+The workbench and new commands default to originals unless you saved another preference. For directory exports, `wav` converts WEMs to WAV and `both` keeps both formats. Both options keep lobby OGGs in their original format, once per track. To convert one OGG to WAV, [select its exact location](api/cli_api.md#multi-source-media) and use `--wav FILE`.
+
+WAV conversion defaults to PCM16. For mono and stereo Wwise Vorbis WEMs, the same input and sample format produced byte-identical WAV files on Windows x64 and Linux x86_64 in our checks. With `auto`, these tracks use Float32. Other codecs, surround sound and macOS arm64 still need separate verification.
 
 V4 uses the same `wwise-vorbis-v1` rule for these files with pyvgmstream 0.2.0 and 0.3.0. Integer samples may round differently than in V3. You can keep playing and editing your existing WAVs. For a byte-for-byte comparison, export the same originals to a new folder with V4.
 
@@ -41,9 +45,9 @@ New workbench exports use the interface language at submission for action labels
 | English | English | `zh_CN/Yasuo/Base Skin/VO/R Ability · Play_vo_Yasuo_YasuoR_cast3D - 1578307795.wav` |
 | English | 简体中文 | `zh_CN/亚索/Base Skin/VO/R Ability · Play_vo_Yasuo_YasuoR_cast3D - 1578307795.wav` |
 
-Custom names, raw event names, IDs, source suffixes and extensions stay intact. The CLI uses its [message language](api/cli_api.md#message-language) for generated names. With an explicit export directory it still uses media IDs. Set `LAU_CLI_LANG` to keep names consistent in scripts.
+Custom names, raw event names, IDs, source suffixes and extensions stay intact. The CLI uses its [message language](api/cli_api.md#message-language) for generated names. New commands use the same naming rules with an explicit directory. Set `LAU_CLI_LANG` to keep names consistent in scripts.
 
-A champion voice event can include sound effects. Event lookup checks the champion's main archive and the selected language pack. Exporting by type keeps voice clips in `VO` and effects in `SFX`. An offline library shows the links saved at the time of import. To save a new snapshot, run `--collect` against the client with a new `--snapshot` name.
+A champion voice event can include sound effects. Event lookup checks the champion's main archive and the selected language pack. Exporting by type keeps voice clips in `VO` and effects in `SFX`. An offline library shows the links saved at the time of import. To save a new snapshot, run `collect` against the client with a new `--snapshot` name.
 
 Some events use the Wwise Silence plug-in. Silent branches have no audio file, so audits do not count them as missing. You can still preview and export audio from other branches of the same event.
 
@@ -51,64 +55,64 @@ Changing languages leaves existing files and library entries in place. A new exp
 
 ## Saving the Current Patch
 
-Start with a single event to verify your paths. Replace `$client` with your game directory and choose a writable library folder (its parent directory must exist):
+This example saves the voice clips for one event on Yasuo’s base skin. Use a new portable build or replace `.\lau.exe` with `uv run --locked lau` from source. Set `$client` to your game directory. Choose a writable library folder with an existing parent.
 
 ~~~powershell
 $client = 'C:\Riot Games\League of Legends'
-$voice = @($client, 'Yasuo', '--locale', 'en_US', '--event', 'Play_vo_Yasuo_YasuoR_cast3D')
+$voice = @('Yasuo', '--game', $client, '--locale', 'en_US', '--skin', '0', '--event', 'Play_vo_Yasuo_YasuoR_cast3D')
 $library = '.\VoiceLibrary'
-$saved = .\lau.exe @voice --collect $library | ConvertFrom-Json
+$saved = .\lau.exe collect @voice --to $library --json | ConvertFrom-Json
 $saved | Select-Object status, version_dir, collection, batch, relations, error
 ~~~
 
-Note `version_dir` (identifies this patch build and target plan) and `collection` (points to the completed single-target manifest folder; multi-target runs report per-target paths under `targets[].collection`). If `status` is `partial`, inspect any missing media or unresolved relations before relying on the snapshot.
+Note `version_dir` (identifies this patch build and target plan) and `collection` (points to the completed single-target manifest folder). Multi-target runs report per-target paths under `targets[].collection`. If `status` is `partial`, inspect any missing media or unresolved relations before relying on the snapshot.
 
-You can immediately query and export WAVs from the archived target without a default storage setting or the game client:
+You can immediately query and export WAVs from the archived target without a default storage setting or the game client.
 
 ~~~powershell
 if (-not $saved.collection) { throw 'Target does not have a published collection manifest yet' }
-.\lau.exe $saved.collection --offline --events
-.\lau.exe $saved.collection --offline --export .\VoiceWav --format wav
+.\lau.exe list events --library $saved.collection
+.\lau.exe export --library $saved.collection --output .\VoiceWav --format wav
 ~~~
 
-For a large archive, use `--audit` to check target and entry counts before running `--collect`.
+For a large archive, use `audit` to check target and entry counts before running `collect`.
 
 ~~~powershell
-$all = @($client, '--locale', 'en_US', '--all-champions', '--all-maps')
-.\lau.exe @all --audit --summary
-.\lau.exe @all --collect .\FullLibrary --summary --progress
+$all = @('--game', $client, '--locale', 'en_US', '--all')
+.\lau.exe audit @all --summary
+.\lau.exe collect @all --to .\FullLibrary --json --summary --progress
 ~~~
 
-In the current source build, `--all-champions` includes every entry listed by `--champions`, including Classic champions verified against this patch’s client data. Each mode keeps its own skins, stages and chromas. `--all-maps` adds Common (`map:0`) and numbered local maps. For pick and ban lines and champion select sounds, add `--lobby` when archiving and comparing.
+`--all` is short for `--all-champions --all-maps`. It includes standard and verified Classic champions, all skins, stages and chromas, lobby audio, Common and numbered maps. Each mode keeps its own entries.
 
-To save just one mode, specify the internal name or ID. This example saves all skins for Classic Wukong. Use `MonkeyKing:*` for standard Wukong.
+For just one mode, specify the internal name or ID. The following command saves Classic Wukong. Use `MonkeyKing` for standard Wukong.
 
 ~~~powershell
-.\lau.exe $client --locale en_US --target 'Jade_Wukong:*' --collect .\ClassicLibrary --summary
+.\lau.exe collect --game $client --locale en_US --target Jade_Wukong --to .\ClassicLibrary --summary
 ~~~
 
-`--target` cannot be combined with `--all-champions` or `--all-maps`. To archive specific skins only, pass `--target` repeatedly (e.g., `--target Kayle:66 --target Kayle:67 --target Yasuo:0`).
+For specific skins without lobby audio, use `--target Kayle:66 --target Kayle:67 --target Yasuo:0`. Named targets cannot be combined with full selection.
 
 ## Offline Selection
 
-- When a library contains only one version directory (whether created by `--collect` or incremental `auto-*` saving), you can pass the library root directly; when multiple versions exist, pass the specific `version_dir`. Multi-target versions also require a champion internal name or `--map`.
-- Within the archived scope, you can query with `--skin`, `--events`, `--event`, or `--media`. Offline `--search` accepts ability slots (`Q`/`W`/`E`/`R`/`P`) and aliases such as `passive`, `大招` and `ultimate`. It never opens the game folder to look up missing ability names.
-- Do not pass `--locale`, `--category`, `--lobby`, `--ownership`, or `--all-skins` alongside `--offline`. If confirmed event relations are unavailable, browse directly with `--media`.
+`--library` accepts a library root, version folder or completed target folder. Automatic `auto-*` records containing audio also count as versions. Use `--library DIR --snapshot NAME` to open a named snapshot from the library root. If several versions are present, choose a listed path from `error_params.available` and pass it to `--library`. When a version contains several targets, specify a listed internal champion name or `--map ID`. A single target can be inferred.
 
-For example, when `.\FullLibrary` holds a single patch snapshot:
+Offline queries use the saved language and event links. Filter by skin, ability key, event or media. `--category Lobby` selects saved lobby sounds alone or together with explicit skins. A skin by itself excludes lobby audio. Other raw categories, `--locale`, `--ownership`, named batch targets and full selection do not apply. If event links are missing, use `list media` to browse saved originals.
+
+The following commands assume a single version in the library.
 
 ~~~powershell
-.\lau.exe .\FullLibrary Yasuo --offline --skin 0 --search R
-.\lau.exe .\FullLibrary --map 11 --offline --media
+.\lau.exe search Yasuo R --library .\FullLibrary --skin 0
+.\lau.exe list media --library .\FullLibrary --map 11
 ~~~
 
 ## Comparing Updates and Resuming Jobs
 
-After League of Legends updates, run `--compare` with **the exact same target selection** against the previous `version_dir`:
+After League of Legends updates, run `compare` with **the same selection** against the previous `version_dir`.
 
 ~~~powershell
 if (-not $saved.version_dir) { throw 'Specify the previously archived version directory' }
-$diff = .\lau.exe @voice --compare $saved.version_dir --changes-only | ConvertFrom-Json
+$diff = .\lau.exe compare @voice --against $saved.version_dir --changes-only --json | ConvertFrom-Json
 $diff | Select-Object status, content_counts, relation_counts, event_counts, error
 $diff.changes
 $diff.event_changes
@@ -117,54 +121,51 @@ $diff.event_changes
 | What You Want to Check | Fields to Inspect |
 | --- | --- |
 | Did the raw audio bytes change? | `content_counts` and `changes[].content` compare raw originals by media ID and container source |
-| Did event or skin links for a track change? | `relation_counts`, `relations_changed`, and `skins_changed` (multi-skin scope; `null` when relation evidence is incomplete) |
+| Did event or skin links for a track change? | `relation_counts`, `relations_changed`, and `skins_changed` (multi-skin scope, `null` when relation evidence is incomplete) |
 | Did an event's actions or targets change? | `event_counts` and `event_changes` compare actions and targets by raw event name |
 | Did the champion or map roster change? | For the selected roster, `target_changes.previous_only` lists targets found only in the archive. `current_only` lists those found only in the current client. Explicit `--target` selections skip the roster check |
 
 Full comparisons treat standard and Classic champions separately. If the archive contains only `Annie` and the current client also has `Jade_Annie`, the latter appears in `current_only` with status `skipped` in `targets`. Only Annie’s standard audio and events are compared. The roster change makes the result partial and leaves the old snapshot untouched. Both `--summary` and `--changes-only` retain roster differences.
 
-Status labels mean:
-- `same` / `changed`: verified identical or modified content;
-- `new` / `previous_only`: present only in the current client or only in the previous snapshot (renaming an internal container path can also produce a `new` + `previous_only` pair);
-- `unverified`: insufficient evidence on either side.
+`same` and `changed` describe verified audio content. `new` and `previous_only` indicate that a position appears on one side only. A renamed container can produce both. `unverified` indicates insufficient evidence. Event links can still change or remain unverified when all originals match. An exact `--event` lookup fails if that name disappears. To track added and removed events, archive entire skins or champions with `collect`.
 
-Even when all audio bytes are `same`, event links can still change or remain `unverified`. If an event name was removed in the new patch, an exact `--event` query will fail — to track added and removed events across patches, archive full skins or champions with `--media` and `--collect` ahead of time.
+`compare` leaves the old snapshot intact. Repeat `collect` to archive the new patch in the same library and reuse identical originals. If an older snapshot used a different skin or lobby selection, follow the [path-first command hint](api/cli_api.md#upgrading-existing-scripts) to compare the original scope.
 
-`--compare` is strictly read-only. To archive the new patch into the same deduplicated library, run your original `--collect` command again (identical raw files are shared automatically). To resume an interrupted `--collect` job, re-run the same command; `lau` verifies existing originals and fills in remaining targets.
-
-If another `--collect` on the same game build refuses to overwrite a record, or if you want to keep both sides of a hotfix, use `--snapshot` to save a separate record. The library reuses existing originals.
+After an interruption, check the patch, language, selection and paths before rerunning the command. LAU checks existing files and fills gaps. A hotfix or a changed default may give the same command a different scope. Use `--snapshot` to keep both sides of a hotfix or preserve a conflicting record.
 
 Use a unique name of 1–64 characters matching `[a-z0-9][a-z0-9_-]*`.
 
 ~~~powershell
-.\lau.exe @voice --collect $library --snapshot patch2
-.\lau.exe $library Yasuo --offline --snapshot patch2 --events
-.\lau.exe @voice --compare $library --snapshot patch2
+.\lau.exe collect @voice --to $library --snapshot patch2
+.\lau.exe list events Yasuo --library $library --snapshot patch2
+.\lau.exe compare @voice --against $library --snapshot patch2
 ~~~
 
 ## Adding Clients in the Workbench
 
-In the Workbench (`lau-web`), choose the game directory source and enter or paste a full local client path. If you select the `Game` subfolder, the Workbench validates the layout and resolves the client root automatically, displaying the detected region, patch version, and installed audio locales.
+In the Workbench (`lau web`), choose the game directory source and enter or paste a full local client path. If you select the `Game` subfolder, the Workbench validates the layout and resolves the client root automatically, displaying the detected region, patch version, and installed audio locales.
 
 Pick an audio locale and confirm (`进入工作台` on first launch, `应用切换` afterwards). Confirmed clients remember their last selected locale across restarts while re-checking current patch versions and available language packs. Temporarily unmounted drives are hidden without deleting saved entries.
 
-Windows and macOS support native folder pickers (`League of Legends.app` bundles can be selected directly on macOS) as well as manual text entry. Linux uses manual path entry (`输入其他目录…`) for client, storage, save-as, and re-run dialogs. Paths are resolved on the machine running `lau-web` (for example, `/mnt/d/Games/League of Legends` when running inside WSL).
+Windows and macOS support native folder pickers (`League of Legends.app` bundles can be selected directly on macOS) as well as manual text entry. Linux uses manual path entry (`输入其他目录…`) for client, storage, save-as, and re-run dialogs. Paths are resolved on the machine running `lau web` (for example, `/mnt/d/Games/League of Legends` when running inside WSL).
 
 ## Storage Layout and Backups
 
-By default, storage lives under `output/` next to the portable executable (or `output/` in the repository root when running from source). You can use the system drive or your home folder. Choose locations outside the app folder with `LAU_CONFIG_DIR`, `--collect`, `--export`, `--wem` and `--wav`. Read-only clients and offline input libraries can stay in place. Passing an explicit output folder to `--export <dir>` against a game client only redirects the exported files — `lau` still registers raw originals in the default media library. For pure CLI workflows without a default storage folder, run `--collect <library_root>` first and then `--offline --export`.
+Storage defaults to `output/` beside the portable executable or in the repository root when running from source. The system drive and your home folder are both fine. `--output` changes this export’s destination. `config set output DIR` saves a preferred destination. Both leave the original library in place. To create an independent library, use `collect --to DIR` with a local game, then export offline with `--library`.
 
 ~~~text
 output/
 ├── library/
 │   ├── library.json          Library marker
 │   ├── objects/              SHA-256 deduplicated raw WEM and lobby OGG originals
-│   └── versions/             Incremental auto-* records, --collect versions, and named snapshots
-└── exports/                  Default destination when --export omits a directory
+│   └── versions/             Incremental auto-* records, collected versions, and named snapshots
+└── exports/                  Default export destination
 ~~~
 
-When you pass `<library_root>` to `--collect`, `library.json` is created directly inside `<library_root>`. Back up a library only after active write jobs finish, and copy the entire library folder together: manifests without `objects/` contain no audio, and `objects/` without `versions/` loses patch versions and event mappings.
+`collect --to DIR` creates `library.json` directly inside `DIR`. Wait for active writes to finish and copy the whole library. The manifests need `objects/` to provide audio. Originals need `versions/` to retain their patch and event links.
 
-Single-track exports never overwrite existing files; batch exports verify and reuse matching outputs. Do not edit shared files under `objects/` or files exported with `--hardlink` in place.
+Single-file saves refuse to overwrite files. Directory exports reuse matching files and report conflicts on different content at the same path. Keep edits in a separate folder. Editing in place and restoring the original size and modification time can hide a change from reuse checks. Editing files under `objects/` or hard-linked exports changes the library itself.
 
-In the Workbench, **Open existing media library** (`打开已有媒体库`) only switches the active path reference, whereas changing the storage root in Settings migrates the V4 library file-by-file (leaving previously exported files under `exports/` untouched). Configuration preferences and remembered clients live in `config/v4-output.json` (overridable via the `LAU_CONFIG_DIR` environment variable before launch, which must point outside any media library). See [paths.py](../../lol_audio_unpack/app/paths.py) for exact resolution rules.
+In the workbench, opening an existing library switches the active source. Changing the storage location in Settings moves the library, leaving previous exports in place.
+
+The CLI and workbench share `config/settings.json`. Before launch, `LAU_CONFIG_DIR` can select a writable local configuration folder outside the library. Let any storage move finish and back up the configuration folder before upgrading. The first explicit save merges existing settings. Favorites and history remain in `profile.sqlite3` and update verification records stay in `v4-updates.sqlite3`. See [paths.py](../../lol_audio_unpack/app/paths.py).

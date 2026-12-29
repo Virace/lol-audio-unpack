@@ -1,0 +1,30 @@
+{
+  "game_metadata_invalid": {
+    "zh": "无法从 {file} 读取游戏版本。请核对客户端目录与安装文件。",
+    "en": "Could not read the game version from {file}. Check the client folder and installation files."
+  },
+  "game_archive_empty": {
+    "zh": "资源包 {archive} 是空文件，请检查游戏安装或所选清单。",
+    "en": "The archive {archive} is empty. Check your game installation or manifest."
+  },
+  "game_archive_invalid": {
+    "zh": "无法读取资源包 {archive} 的文件头或目录，请检查游戏安装或所选清单。",
+    "en": "The header or index of {archive} could not be read. Check your game installation or manifest."
+  },
+  "lobby_metadata_required": {
+    "zh": "当前来源只有对局资源，无法读取 {champion} 的选人音频。请提供配套的 LCU 资料。",
+    "en": "This source only has in-game audio. Add the matching LCU data to access champion select audio for {champion}."
+  },
+  "lobby_parts_missing": {
+    "zh": "{champion} 缺少以下选人音频（{parts}）。",
+    "en": "Some champion select audio is missing for {champion} ({parts})."
+  },
+  "skin_bin_invalid": {
+    "zh": "无法读取 {champion} 皮肤 {skin} 的音频声明。",
+    "en": "The audio declarations for {champion} skin {skin} could not be read."
+  },
+  "media_container_invalid": {
+    "zh": "无法读取音频目录 {path}，请检查对应游戏资源。",
+    "en": "The media index of {path} could not be read. Check the game files."
+  }
+}

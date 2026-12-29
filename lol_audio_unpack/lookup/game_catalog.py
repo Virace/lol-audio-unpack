@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from ..messages import error
 from .labels import label
 from .ownership import skin_entries
-from .resources import ChoiceRequired, Client
+from .resources import ChoiceRequired, Client, check_archive, open_archive
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,27 +31,36 @@ class GameCatalog:
     language = locale = None
     name_stamps = ()
 
-    def __init__(self, client, root, locale):
+    def __init__(self, client, root, locale, *, include_missing=False):
         self.archives = Client(client.stack)
         self.name_locales = {"source": None}
         self.map_rows = {}
         self.modes = {}
         self._client = client
+        self._include_missing = include_missing
         self._skins = {}
         self._packages = {}
         self.heroes = []
         folder = root / "Game/DATA/FINAL/Champions"
         for path in folder.glob("*.wad.client"):
             alias = path.name.removesuffix(".wad.client")
+            if include_missing and locale:
+                # 当前配音只剩一侧时仍可核实内部名，名单和预检另报缺包。
+                alias = alias.removesuffix(f".{locale}")
             # TFTChampion 是占位包，原皮没有英雄音频声明。
-            if not alias.isascii() or not alias.isalnum() or alias == "TFTChampion":
-                continue
             if (
-                not path.is_file()
-                or not (folder / f"{alias}.{locale}.wad.client").is_file()
+                not alias.isascii()
+                or not alias.isalnum()
+                or alias == "TFTChampion"
+                or alias in self._packages
             ):
                 continue
-            self._packages[alias] = path
+            if not path.is_file() or (
+                not include_missing
+                and not (folder / f"{alias}.{locale}.wad.client").is_file()
+            ):
+                continue
+            self._packages[alias] = folder / f"{alias}.wad.client"
             self.heroes.append({"alias": alias, "name": alias})
 
     def search(self, keyword):
@@ -71,16 +80,20 @@ class GameCatalog:
             )
         return matches[0]
 
-    def skins(self, hero):
+    def skins(self, hero, *, client=None):
         alias = hero["alias"]
         if alias not in self._skins:
             package = self._packages[alias]
             with ExitStack() as stack:
-                wad = self._client.files.get(package)
+                wad = (client or self._client).files.get(package)
                 if wad is None:
-                    # 批量任务的名单跨目标复用，单个主包的窗口只持有到取完目录。
-                    index = Client(stack)
-                    index.add(package)
+                    # 单次查询由调用方核对来源并统计读取量。跨目标的名单不长期保留主包。
+                    index = client or Client(stack)
+                    if self._include_missing:
+                        check_archive(package)
+                        open_archive(index, package)
+                    else:
+                        index.add(package)
                     wad = index.files[package]
                 skins = {n: _GameSkin(n) for n, _ in skin_entries([wad], alias)}
             if 0 not in skins:

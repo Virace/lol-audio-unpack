@@ -175,7 +175,7 @@ def download_base(plan: Plan, *, public: bool = False) -> Path:
         f"原包摘要不符 {name}",
     )
     require(
-        read_build(target)["workbench"] == baseline["workbench"],
+        read_build(target, allow_legacy=True)["workbench"] == baseline["workbench"],
         "原包工作台与初次发布不符",
     )
     return target
@@ -202,7 +202,7 @@ def check_packages(plan: Plan, folder: Path) -> dict:
     )
     for system in PLATFORMS:
         path = folder / filename(plan.server, system)
-        build = read_build(path)
+        build = read_build(path, allow_legacy=bool(plan.update))
         check_dependencies(build.get("dependencies"), system)
         require(
             build.get("workbench") == record

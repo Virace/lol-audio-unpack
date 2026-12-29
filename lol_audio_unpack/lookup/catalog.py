@@ -5,6 +5,7 @@ from collections import Counter
 from dataclasses import dataclass
 from functools import cached_property
 
+from ..failures import stop_reason
 from ..messages import error, known_error_code
 from .game_files import GamePath
 from .labels import label
@@ -19,7 +20,7 @@ from .name_tables import (
 )
 from .name_tables import label as name_label
 from .ownership import skin_entries
-from .resources import ChoiceRequired, Client
+from .resources import ChoiceRequired, Client, open_archive, remember_archive_error
 
 CLASSIC = label("classic_rift")
 _CLASSIC_EN = {label(key, "en").casefold() for key in ("classic", "classic_rift")}
@@ -28,6 +29,24 @@ _CLASSIC_EN = {label(key, "en").casefold() for key in ("classic", "classic_rift"
 def is_special_alias(name: str) -> bool:
     """只放行已知结构的内部名。实际身份须由本版名单和详情核实。"""
     return bool(re.fullmatch(r"jade_[a-z0-9]+", name, re.ASCII | re.IGNORECASE))
+
+
+def _data_folders(root):
+    for base in (root, root / "LeagueClient"):
+        folder = base / "Plugins/rcp-be-lol-game-data"
+        if folder.is_dir():
+            yield folder
+
+
+def has_metadata(root) -> bool:
+    """只在来源明确缺少资料时使用精简名单。已提供但损坏的 LCU 不能被忽略。"""
+    if isinstance(root, GamePath):
+        return root.tree.has_metadata
+    return any(
+        path.is_file()
+        for folder in _data_folders(root)
+        for path in folder.glob("*-assets*.wad")
+    )
 
 
 @dataclass(frozen=True)
@@ -81,20 +100,16 @@ class Catalog(NameTable):
     """从资料包查找名单，不将其加入对局音频的候选来源。"""
 
     @classmethod
-    def for_source(cls, client, root, locale):
-        """仅单 GAME 来源缺少客户端资料，按 WAD 和 BIN 目录提供简化名单。"""
-        if isinstance(root, GamePath) and not root.tree.has_metadata:
+    def for_source(cls, client, root, locale, *, include_missing=False):
+        """整批任务需要同版名单保留缺包英雄，单 GAME 与精简安装按现有包列举。"""
+        if (include_missing or isinstance(root, GamePath)) and not has_metadata(root):
             from .game_catalog import GameCatalog
 
-            return GameCatalog(client, root, locale)
-        return cls(client, root, locale)
+            return GameCatalog(client, root, locale, include_missing=include_missing)
+        return cls(client, root, locale, include_missing=include_missing)
 
-    def __init__(self, client, root, locale):
-        folders = [
-            p / "Plugins/rcp-be-lol-game-data"
-            for p in (root, root / "LeagueClient")
-            if (p / "Plugins/rcp-be-lol-game-data").is_dir()
-        ]
+    def __init__(self, client, root, locale, *, include_missing=False):
+        folders = list(_data_folders(root))
         if not folders:
             raise error("game_data_folder_missing")
         if len(folders) > 1:
@@ -108,10 +123,24 @@ class Catalog(NameTable):
             language = locale
         archives = client.catalog = Client(client.stack)
         archives.stamps = client.stamps
+        self._metadata_errors = {}
         for path in sorted(folder.glob(f"{language}-assets*.wad")):
-            archives.add(path)
+            if not include_missing:
+                archives.add(path)
+                continue
+            try:
+                open_archive(archives, path)
+            except (OSError, EOFError, ValueError) as exc:
+                if not remember_archive_error(
+                    archives, path, exc, self._metadata_errors
+                ):
+                    raise
         super().__init__(archives, language)
+        # 大厅可复用已核实的坏卷，后续打开的其他语言包不参与资料缺项判断。
+        self.lobby_errors = self._metadata_errors.copy()
         self._supplements = {}
+        self._skins = {} if include_missing else None
+        self._last_detail = None
         self.heroes = []
         self._classic = []
         self._links = {}
@@ -121,6 +150,31 @@ class Catalog(NameTable):
         self._aliases = Counter(
             row["alias"].casefold() for row in self.rows if row["id"] > 0
         )
+        self._index_heroes(root, locale, include_missing)
+
+    def read(self, name):
+        """分卷损坏时仍从可用包查找。必需的名单或详情缺失时保留原始路径。"""
+        try:
+            return super().read(name)
+        except FileNotFoundError as exc:
+            if (
+                not self._metadata_errors
+                or known_error_code(exc) != "wad_entry_missing"
+            ):
+                raise
+            path = data_path(self.language, name)
+            if len(self._metadata_errors) > 1:
+                # 无法核实该条目在哪一卷，不猜一个包归责。
+                raise error(
+                    "wad_entry_missing",
+                    FileNotFoundError,
+                    path=path,
+                    unreadable_archives=[p.name for p in self._metadata_errors],
+                ) from exc
+            archive, code = next(iter(self._metadata_errors.items()))
+            raise error(code, archive=archive.name, path=path) from exc
+
+    def _index_heroes(self, root, locale, include_missing):
         game = root / "Game/DATA/FINAL/Champions"
         for row in self.rows:
             alias = row["alias"]
@@ -128,9 +182,12 @@ class Catalog(NameTable):
                 continue
             if is_special_alias(alias):
                 self._classic.append(row)
-            elif alias.isalnum() and (game / f"{alias}.wad.client").is_file():
+            elif alias.isalnum():
+                if not include_missing and not (game / f"{alias}.wad.client").is_file():
+                    continue
                 if (
-                    isinstance(root, GamePath)
+                    not include_missing
+                    and isinstance(root, GamePath)
                     and locale
                     and not (game / f"{alias}.{locale}.wad.client").is_file()
                 ):
@@ -205,13 +262,15 @@ class Catalog(NameTable):
                 missing.setdefault(alias.casefold(), alias)
         return results, list(missing.values())
 
-    def _available_link(self, row):
+    def _available_link(self, row, unverified=None):
         """名单可跳过缺件或冲突，点查保留原始错误。网络中断不能当成缺项。"""
         try:
             return self._linked(row)
         except (FileNotFoundError, EOFError, ValueError, KeyError, TypeError) as exc:
-            if known_error_code(exc) == "unavailable":
+            if known_error_code(exc) == "unavailable" or stop_reason(exc):
                 raise
+            if unverified is not None:
+                unverified.append((self._summary(row), exc))
             return None
 
     def _linked(self, row):
@@ -305,7 +364,7 @@ class Catalog(NameTable):
                 result[field] = value
         return result
 
-    def search(self, keyword):
+    def search(self, keyword, *, unverified=None):
         word = keyword.casefold()
 
         def matches(row):
@@ -320,7 +379,7 @@ class Catalog(NameTable):
                 and not matches(self._summary(row))
             ):
                 continue
-            if linked := self._available_link(row):
+            if linked := self._available_link(row, unverified):
                 results.append(linked)
         return results
 
@@ -355,6 +414,9 @@ class Catalog(NameTable):
         return matches[0]
 
     def details(self, hero):
+        # 经典关联、皮肤与技能可连续取同一份详情。仅在本次名单中保留最近一份核实结果。
+        if matches(hero, self._last_detail, "alias"):
+            return self._last_detail
         data = self.read(f"champions/{hero['id']}")
         if (
             not isinstance(data, dict)
@@ -364,13 +426,26 @@ class Catalog(NameTable):
             or data["alias"].lower() != hero["alias"].lower()
         ):
             raise error("champion_details_mismatch", champion=hero["alias"])
+        if self._skins is not None:
+            self._last_detail = data
         return data
 
     def abilities(self, hero):
         return spell_names(spell_rows(self.details(hero)))
 
     def skins(self, hero):
-        return self.skin_details(hero)[0]
+        # 预检和处理共享同一来源的已核实名单，不在跨请求的全局缓存保存游戏资料。
+        if self._skins is None:
+            return self.skin_details(hero)[0]
+        key = hero["id"], hero["alias"]
+        if key not in self._skins:
+            try:
+                self._skins[key] = self.skin_details(hero)[0]
+            except (KeyError, TypeError, AttributeError) as exc:
+                raise error(
+                    "champion_details_mismatch", champion=hero["alias"]
+                ) from exc
+        return self._skins[key]
 
     def skin_details(self, hero):
         """返回已核实的序号映射，以及带原画声明的主款和阶段资料。"""

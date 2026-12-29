@@ -19,7 +19,9 @@ uv sync --locked
 uv run --locked lau --help
 ~~~
 
-The [development commands](../../tools/commands/pyproject.toml) include `lau`, `lau-web` and `lau-dev`. The first two run the same code as `python -m lol_audio_unpack` and `python -m lol_audio_unpack.web`.
+The [development commands](../../tools/commands/pyproject.toml) include `lau`, `lau-web` and `lau-dev`. `lau` runs `python -m lol_audio_unpack`. Both `lau-web` and `python -m lol_audio_unpack.web` forward to `lau web`. `lau-dev` is for source checkouts.
+
+Run `uv run --locked lau` for installed versions and help, and `uv run --locked lau config get --show-origin --json` to inspect effective settings. Neither command requires the network or a game client. The CLI and workbench share `config/settings.json`. Set `LAU_CONFIG_DIR` before launch to isolate the configuration folder.
 
 ## Develop with automatic reload
 
@@ -36,7 +38,7 @@ uv run --locked lau-dev --headless --port 0
 uv run --locked lau-dev --workbench "D:\Projects\lol-audio-unpack-workbench" --port 0
 ~~~
 
-Before using `--workbench`, run `aube install --frozen-lockfile` once in a trusted Web 1.2.0 checkout with Node.js 24 and the specified aube version, 2.13.0. LAU runs that project's Vite configuration and validates the resulting pages in memory. Changes trigger a rebuild. Failed builds leave the last working page available. This mode works without installed pages and leaves the checkout's `dist/`, `release/` and the LAU installation untouched.
+Before using `--workbench`, run `aube install --frozen-lockfile` once in a trusted checkout of the paired workbench with Node.js 24 and the specified aube version, 2.13.0. LAU runs that project's Vite configuration and validates the resulting pages in memory. Changes trigger a rebuild. Failed builds leave the last working page available. This mode works without installed pages and leaves the checkout's `dist/`, `release/` and the LAU installation untouched.
 
 Python and JSON resource changes restart the server once tasks, library moves and saves finish. The browser reloads the entire page, so temporary selections and playback progress may be lost. The development profile defaults to `config/dev/` and initially uses `output/dev/` for storage. An explicit `LAU_CONFIG_DIR` takes precedence, including its storage settings.
 
@@ -44,7 +46,7 @@ To test a local library, pass its project or wheel path with `--with`, for examp
 
 ## Install the workbench
 
-**Running and packaging LAU with prebuilt pages requires no Node.js.** Install the pages once for `lau-web` and the default `lau-dev` command. The CLI, Python API, [API-only mode](#run-the-local-api-only) and `lau-dev --workbench` can skip this step.
+**Running and packaging LAU with prebuilt pages requires no Node.js.** Install the pages once for `lau web` and the default `lau-dev` command. The CLI, Python API, [API-only mode](#run-the-local-api-only) and `lau-dev --workbench` can skip this step.
 
 For the graphical workbench, get the matching `-manifest.json` and `-static.zip` from a trusted [workbench release](https://github.com/Virace/lol-audio-unpack-workbench/releases). Keep both files together with their original names. For a local build, get the same pair of files from the [workbench handoff](https://github.com/Virace/lol-audio-unpack-workbench/blob/main/RELEASING.md#handoff-in-english). The manifest checksums verify the contents.
 
@@ -54,7 +56,7 @@ Let active jobs and library moves finish, then stop the service. Substitute the 
 $web = 'D:\Builds\release\lol-audio-unpack-workbench-1.2.0-manifest.json'
 uv run --locked python -B tools/workbench.py install $web
 uv run --locked python -B tools/workbench.py verify
-uv run --locked lau-web
+uv run --locked lau web
 ~~~
 
 The [installer](../../tools/workbench.py) checks the API version, resource format, paths, file sizes and digests in a staging directory before switching `lol_audio_unpack/web/dist`. Restart the service, refresh the page and check **Server** and **Web** in the top bar. The installer keeps licenses, manifests and backups outside the served directory in `.cache/workbench/`.
@@ -63,7 +65,7 @@ To restore the previous verified pages, stop the service, run `uv run --locked p
 
 ## Run the local API only
 
-Run `uv run --locked lau-web --headless --port 0` to serve the API and preview stream on `127.0.0.1`. The browser stays closed and the home page returns 404. In another PowerShell terminal, replace the example port with the one printed at startup. Omit the trailing slash from `$origin`.
+Run `uv run --locked lau web --headless --port 0` to serve the API and preview stream on `127.0.0.1`. The browser stays closed and the home page returns 404. In another PowerShell terminal, replace the example port with the one printed at startup. Omit the trailing slash from `$origin`.
 
 ~~~powershell
 $origin = 'http://127.0.0.1:17632'
@@ -75,6 +77,8 @@ $hello | ConvertTo-Json -Depth 6
 This read-only call shows the actual API version and capabilities. The local service checks Host and Origin and does not accept requests from an external website. See [protocol.py](../../lol_audio_unpack/web/protocol.py) for the API and resource format versions.
 
 The [workbench repository](https://github.com/Virace/lol-audio-unpack-workbench) maintains the interface and API contract. The local service provides API 1.3 and resource format 1, meeting the [minimum requirements for workbench v1.2.0](https://github.com/Virace/lol-audio-unpack-workbench/tree/v1.2.0/contract/v1). Check the capabilities returned by `describe`. With `gameNames`, users can choose separate languages for game names on screen and in exports. With `skinArt`, users can view artwork when choosing skins.
+
+When `capabilities.features` includes `preselection`, a compatible page reads the optional `preselection` in the response to `POST /api/init`. Each window sends the accepted ID as `accepted_preselection` on later initialization requests to preserve subsequent choices on reload. For manifests, send `preselection_id` to `POST /api/inspect-manifest`. Check `onboarding` to confirm storage on first use.
 
 `capabilities.riotCdn.manifests` retains the API 1.1 list of GAME manifests. The optional `pairs` list supplies ordered GAME and LCU pairs. See `contract/v1/riot-cdn.md` in the target workbench. Send a same-origin `POST /api/inspect-manifest` using JSON for two IDs or multipart form data when either input is a file. Send the returned `source_ref` and selected `locale` to `POST /api/open-manifest`. Include the returned `source_stamp` alongside both fields in later queries. Check again after a service restart. [Input limits and caching](../../PROJECT_DESIGN.md#riot-cdn-清单) (Chinese)
 
@@ -111,15 +115,17 @@ uv sync --locked --group package @wheels
 uv run --no-sync python -B tools/package_app.py --workbench $web
 ~~~
 
-The build writes one archive to `dist/` for the current platform. Both `lau` and `lau-web`, the page bundle and licenses are included. Use `--output` to choose a fresh directory and `--work-dir` to set the staging directory.
+The build writes one archive to `dist/` for the current platform. It includes a single `lau` executable, shared `lib/`, pages and licenses. Use `--output` to choose a fresh directory and `--work-dir` to set the staging directory.
+
+Windows includes `lau-web.bat`. Linux and macOS include an executable `lau-web` script. Both call the adjacent program with `web`, preserving the caller’s working directory, arguments and exit code. In scripts, use `lau.exe web` or `./lau web`. New builds record `launcher_layout: "unified"` in `BUILD.json`.
 
 Use `--release-tag v4.0.0-pre.2` to set the Server version. Its normalized Python version is `4.0.0rc2`.
 
-Before freezing, the packager checks each native extension’s actual import path and file hash against its installation record. It then runs the bundled `lau` to load the three shared extensions and search for a Yasuo R event without game files. It also checks the `riotmanifest` extension and `urllib3` and records all five dependencies in `BUILD.json`. The classifier’s `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES` are in `licenses/lol-audio-event-semantics/`.
+Before freezing, the packager checks each native extension’s actual import path and file hash against its installation record. It then runs the bundled `lau --help` from another directory to check the build record, extension loading and launcher forwarding without game files. It also checks the `riotmanifest` extension and `urllib3` and records these dependencies, the update verification libraries and the build environment in `BUILD.json`. The classifier’s `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES` are in `licenses/lol-audio-event-semantics/`.
 
 ### Apple Silicon builds and retries
 
-The [macOS ARM64 workflow](../../.github/workflows/macos-arm.yml) starts on GitHub. For manual runs, set `arm_queue_minutes` to 1–60 minutes (default 5). Only the first confirmed cancellation of a job that never acquired a runner can trigger one Codemagic M2 build. Both machines run the same [build script](../../.github/scripts/arm_build.sh). GitHub checks the source commit, SHA-256 digests, filenames and ARM64 binaries before collecting the archives. A build, test or verification failure stops the release.
+The [macOS ARM64 workflow](../../.github/workflows/macos-arm.yml) starts on GitHub. For manual runs, set `arm_queue_minutes` to 1–60 minutes (default 5). Only the first confirmed cancellation of a job that never acquired a runner can trigger one Codemagic M2 build. Both machines run the same [build script](../../.github/scripts/arm_build.sh). GitHub checks the source commit, SHA-256 digests and filenames before collecting the archives. Binary checks verify ARM64 architecture. Script checks verify the contents and executable permissions. A build, test or verification failure stops the release.
 
 Put the workflow on the default branch and set a 120-minute wait timer on the GitHub environment `macos-arm-retry`. For M2, connect the repository and its [codemagic.yaml](../../codemagic.yaml) to a personal Codemagic account. Set the Actions variable `CODEMAGIC_APP_ID` and secret `CODEMAGIC_API_TOKEN`. If the token is absent, free minutes run out or M2 waits 30 minutes without starting, GitHub retries up to three times at least two hours apart. The script rejects early retries. Release permissions stay on GitHub.
 
@@ -127,11 +133,11 @@ The Mac build restores the original workbench record and checks its public asset
 
 ### Sign and verify update manifests offline
 
-Both launchers share one download per platform. The status field `package: "full"` indicates both capabilities. Filenames omit the package suffix. The original Web 1.4.0 validator rejects the new names. Check the paired page, contract digest and download link before release.
+Each platform has one download. The status field `package: "full"` indicates both capabilities. Filenames omit the package suffix. The original Web 1.4.0 validator rejects the new names. Check the paired page, contract digest and download link before release.
 
-Portable builds advertise `lauUpdate` in `capabilities.features`. The five same-origin JSON POST operations are `lau-update-status`, `check-lau-update`, `lau-update-notes`, `lau-update-settings` and `lau-update-reminder`. Source and development servers omit this feature. The CLI and workbench share preferences, reminders, recent results and rollback baselines in `v4-updates.sqlite3` in the configuration directory. Automatic attempts are spaced 24 hours apart. Manual requests share an active check. Preset and custom HTTPS proxies see the requests. Check again after switching sources.
+Portable builds advertise `lauUpdate` in `capabilities.features`. The five same-origin JSON POST operations are `lau-update-status`, `check-lau-update`, `lau-update-notes`, `lau-update-settings` and `lau-update-reminder`. Source and development servers omit this feature. The CLI and workbench share update preferences in `settings.json`. Reminders, verified results and rollback baselines remain in `v4-updates.sqlite3`. Automatic attempts are spaced 24 hours apart. Manual requests with matching settings can share an active check. `lau update` waits for the result. Preset and custom HTTPS proxies see the requests. Check again after switching sources.
 
-The source pins the release public key. Portable builds request only their own channel's signed manifest, so previews work before the first stable manifest exists. Missing, invalid or rolled-back manifests provide no download link. The CNB route remains disabled pending verification of the public index, archives and mainland China connectivity.
+The source pins the release public key. Portable builds select a `stable` or `preview` manifest using `--channel`, then the saved `update.channel`, then the installed channel. Each channel keeps its own verified records. A missing or invalid manifest or a rollback within one channel provides no link. When a preview user runs `lau update --channel stable` explicitly, the terminal can offer a verified older stable release with a compatibility and backup warning. The CNB route remains disabled pending verification of the public index, archives and mainland China connectivity.
 
 The [signing tool](../../tools/sign_update.py) uses a [separate uv script lock](../../tools/sign_update.py.lock). It does not publish files or change normal builds or client behavior. Run the [synthetic example](../../tools/examples/update-example.json) from the repository root. The sample includes only a test public key. Its files are fictional.
 
@@ -224,7 +230,7 @@ $next = 'D:\Builds\release\lol-audio-unpack-workbench-1.0.1-manifest.json'
 uv run --no-project --offline --python 3.15 python -B tools/package_app.py --output dist/web-trial --workbench $next --web-only $previous
 ~~~
 
-The trial archive keeps the original filename in a separate directory. Its `BUILD.json` records the original digest and both Web versions. The unchanged Server version does not trigger an update.
+The trial archive keeps the original filename and launcher layout in a separate directory. Older two-executable builds use the `dual` layout. The verifier also expects `dual` when an older record omits `launcher_layout`. Its `BUILD.json` records the original digest and both Web versions. The unchanged Server version does not trigger an update.
 
 For a manual `release-build` run, select the original Server tag and set `web_version` to a published Web version without the `v` prefix. The release must include all three archives and one `-workbench.json` record. Trial builds stay in Actions artifacts and cannot be appended to the release.
 

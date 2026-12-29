@@ -4,12 +4,12 @@ from contextlib import nullcontext
 from functools import partial
 from pathlib import Path
 
+from ..failures import stop_reason
 from ..lookup.query import select
-from ..lookup.resources import ChoiceRequired, Clip, record_issue, recovery_error
-from ..lookup.search import search
-from ..messages import error, localized
+from ..lookup.resources import recovery_error
+from ..messages import error, error_fields
 from . import automatic, file_jobs
-from .comparison import compare, verify_originals
+from .comparison import check_selection, compare, verify_originals
 from .library import (
     Objects,
     begin_version,
@@ -19,6 +19,7 @@ from .library import (
     resolve_target,
     store,
     target_dir,
+    version_choices,
     versions,
 )
 from .manifest import link_events, record_of, scope_of, target_name
@@ -30,7 +31,7 @@ from .report import (
 )
 
 
-def read_manifest(root, snapshot=None, name=None, *, baseline=False):
+def read_manifest(root, snapshot=None, name=None, *, baseline=False, unified=False):
     root = root.absolute()
     if not baseline and not snapshot and (root / "library.json").is_file():
         folder = versions(root)
@@ -47,13 +48,13 @@ def read_manifest(root, snapshot=None, name=None, *, baseline=False):
             raise error(
                 "library_version_required",
                 path=str(folder),
-                available=[p.name for p in choices],
+                available=version_choices(choices, unified),
             )
     if not baseline and not snapshot and automatic.is_automatic(root):
-        data = automatic.manifest(root, name)
+        data = automatic.manifest(root, name, unified=unified)
         objects = Objects(root.parents[1] / "objects")
     else:
-        folder, info = resolve_target(root, snapshot, name)
+        folder, info = resolve_target(root, snapshot, name, unified=unified)
         data = read_json(folder / "collection.json")
         plan = read_json(folder / "selection.json")
         if (
@@ -100,85 +101,13 @@ def offline(options, result):
 
 def query_offline(options, result):
     """位置与命名所用的事件来自同一次读取，避免跨越增量库的两次修订。"""
+    from .offline import stored_locations
+
     name = options.champion if options.map is None else f"map-{options.map}"
-    manifest, objects = read_manifest(options.client, options.snapshot, name)
-    locations = _offline_locations(options, result, manifest, objects)
-    return locations, manifest["events"]
-
-
-def _offline_locations(options, result, manifest, objects):
-    scope = manifest["scope"]
-    result.update(scope=scope, versions=manifest["versions"], locale=scope["locale"])
-    events = manifest["events"]
-    items = manifest["items"]
-    if options.skin is not None:
-        requested = set(options.skin_ids)
-        available = scope.get("skins", [scope["skin"]])
-        if not requested.issubset(available):
-            raise error(
-                "offline_skin_unavailable",
-                requested=sorted(requested.difference(available)),
-                available=[skin for skin in available if skin is not None],
-            )
-        if "skins" in scope:
-            items = [i for i in items if not requested.isdisjoint(i["skins"])]
-            events = [e for e in events if not requested.isdisjoint(e["skins"])]
-    if "ownership" in manifest:
-        paths = {item["path"] for item in items}
-        result["ownership"] = {
-            **manifest["ownership"],
-            "containers": [
-                r for r in manifest["ownership"]["containers"] if r["path"] in paths
-            ],
-        }
-    if options.events is not None:
-        result["events"] = [
-            localized(e)
-            for e in events
-            if options.events.casefold() in e["name"].casefold()
-        ]
-        if options.search:
-            result["events"] = search(
-                result["events"],
-                manifest.get("prime_alias") or scope["champion"],
-                options.search,
-                result,
-            )
-        return {}
-    targets = _offline_targets(options.event, events, result) if options.event else None
-    locations = {}
-    for item in items:
-        if targets is not None and (item["id"], item["source"]) not in targets:
-            continue
-        location = dict(item)
-        if "recovery_issue" not in item:
-            path = objects.path(item["sha256"], lobby=bool(item.get("lobby")))
-            location["file"] = str(path)
-            if not path.is_file() or path.stat().st_size != item["bytes"]:
-                record_issue(result, error("offline_file_size_invalid", path=str(path)))
-        locations.setdefault(item["id"], []).append(
-            Clip(location, partial(objects.read, item))
-        )
-    if not locations:
-        raise error("offline_media_missing")
-    return locations
-
-
-def _offline_targets(name, events, result):
-    matches = [event for event in events if event["name"] == name]
-    if not matches:
-        raise ChoiceRequired("skin", "offline_event_missing", event=name)
-    if len(matches) != 1:
-        raise ChoiceRequired("skin", "offline_event_ambiguous", event=name)
-    event = result["relation"] = localized(matches[0])
-    if event.get("play_status", event["status"]) != "complete" or event.get(
-        "unresolved_events"
-    ):
-        raise error("offline_relation_unknown", status=event["status"])
-    if event.get("missing_media"):
-        result["missing_media"] = [event]
-        result["status"] = "partial"
-    return {tuple(pair) for pair in event["targets"]}
+    manifest, objects = read_manifest(
+        options.client, options.snapshot, name, unified=options.unified
+    )
+    return stored_locations(options, result, manifest, objects)
 
 
 def selection(scope):
@@ -188,19 +117,27 @@ def selection(scope):
     return scope
 
 
-def _check_selection(saved, requested):
-    if saved == requested:
-        return
-    # 只展示已知字段，避免将旧清单里的其他内容直接抄进错误信息。
-    keys = requested.keys() | {"all_skins", "lobby", "skins"}
-    missing = object()
-    fields = sorted(
-        k for k in keys if saved.get(k, missing) != requested.get(k, missing)
-    )
-    raise error("comparison_scope_mismatch", fields=fields or ["scope"])
-
-
-def selected(options, locations):
+def selected(options, locations, result=None):
+    """明确选择逐个定位。失败项保留完整候选，不能借同号的其他来源完成。"""
+    if options.unified and result is not None:
+        pairs = []
+        failure = None
+        for number in options.select_ids or locations:
+            if not options.select_ids and locations[number]:
+                pairs.extend((number, clip) for clip in locations[number])
+                continue
+            try:
+                pairs.append((number, select(locations, number, options.source)))
+            except ValueError as exc:
+                failure = failure or exc
+                result.setdefault("issues", []).append(
+                    dict(id=number, stage="selection", **error_fields(exc))
+                )
+        if failure:
+            if not pairs:
+                raise failure
+            result["status"] = "partial"
+        return pairs
     if options.select_ids:
         return [(n, select(locations, n, options.source)) for n in options.select_ids]
     if any(not clips for clips in locations.values()):
@@ -208,53 +145,113 @@ def selected(options, locations):
     return [(n, clip) for n, clips in locations.items() for clip in clips]
 
 
-def _schedule(group, hash_job, write, objects, check):
+def _schedule(group, hash_job, dispatch, objects, check, on_error=None):
     """在请求线程读 WAD 并确定分目录。只有原件写入和指定的摘要作业可并行。"""
     pending = []
     for number, clip in group:
-        data = clip.read()
-        pending.append((record_of(number, clip), data, hash_job(fingerprint, data)))
+        if dispatch.failure is not None:
+            break
+        record = record_of(number, clip)
+        try:
+            data = clip.read()
+        except (OSError, EOFError, ValueError, RuntimeError) as exc:
+            if on_error is None or stop_reason(exc):
+                raise
+            on_error(record, "read", exc)
+            continue
+        pending.append((record, data, hash_job(fingerprint, data)))
 
     tasks = []
-    schedule = file_jobs.object_jobs(write)
+    schedule = file_jobs.object_jobs(dispatch.submit)
     for record, data, digest in pending:
+        if dispatch.failure is not None:
+            break
         record["sha256"] = digest()
         finish = None
         if objects is not None:
-            path = objects.path(record["sha256"], lobby=bool(record.get("lobby")))
-            finish = schedule(record["sha256"], store, path, data, check)
+            try:
+                path = objects.path(record["sha256"], lobby=bool(record.get("lobby")))
+            except (OSError, ValueError) as exc:
+                if dispatch.stop(exc):
+                    break
+                if on_error is None:
+                    raise
+                on_error(record, "store", exc)
+                continue
+            # 同摘要的后续写入可能改由当前线程负责，领取时仍需检查整批停止信号。
+            finish = schedule(record["sha256"], dispatch.run, store, path, data, check)
         tasks.append((record, len(data), finish))
     return tasks
 
 
-def _register(available, jobs, objects, check, entries, stats, update):
+def _finish_group(tasks, dispatch, entries, stats, on_error):
+    # 同组可以有已完成的独立写入；公共故障后只收尾在途结果，未开始项单独计数。
+    failure = None
+    for record, size, finish in tasks:
+        if finish is not None:
+            try:
+                created = finish()
+            except file_jobs.NotStarted:
+                continue
+            except (OSError, RuntimeError, ValueError) as exc:
+                if dispatch.stop(exc):
+                    continue
+                if on_error is None:
+                    failure = failure or exc
+                else:
+                    on_error(record, "store", exc)
+                continue
+            stats["written" if created else "reused"] += 1
+            if created:
+                stats["written_bytes"] += size
+        entries.append(record)
+        stats["completed"] += 1
+        stats["bytes"] += size
+    if dispatch.failure is not None:
+        raise dispatch.failure
+    if failure:
+        raise failure
+
+
+def _register(
+    available, jobs, objects, check, entries, stats, update, result=None, dispatch=None
+):
+    def issue(record, stage, exc):
+        result.setdefault("issues", []).append(
+            dict(
+                id=record["id"],
+                source=record["source"],
+                stage=stage,
+                **error_fields(exc),
+            )
+        )
+        stats["unavailable"] += 1
+
+    on_error = issue if result is not None else None
     count = len(available)
     with (
         file_jobs.executor(count, jobs) as hash_job,
         file_jobs.executor(count if objects is not None else 0) as write,
     ):
+        dispatch = dispatch or file_jobs.Dispatch(write)
         for group in file_jobs.blocks(
             available, lambda pair: pair[1].location["bytes"]
         ):
-            # 同组可能已有其他原件写完，汇总实际结果后再按输入顺序报告首个错误。
-            failure = None
-            for record, size, finish in _schedule(
-                group, hash_job, write, objects, check
-            ):
-                if finish is not None:
-                    try:
-                        created = finish()
-                    except (OSError, RuntimeError, ValueError) as exc:
-                        failure = failure or exc
-                        continue
-                    stats["written" if created else "reused"] += 1
-                    if created:
-                        stats["written_bytes"] += size
-                entries.append(record)
-                stats["completed"] += 1
-                stats["bytes"] += size
-            if failure:
-                raise failure
+            try:
+                tasks = _schedule(group, hash_job, dispatch, objects, check, on_error)
+                _finish_group(tasks, dispatch, entries, stats, on_error)
+            except (Exception, KeyboardInterrupt) as exc:
+                reason = dispatch.stop(exc)
+                if (
+                    reason
+                    and stats["completed"] + stats["unavailable"] < stats["total"]
+                ):
+                    stats["unavailable"] += 1
+                if isinstance(exc, KeyboardInterrupt) or reason:
+                    stats["unstarted"] = (
+                        stats["total"] - stats["completed"] - stats["unavailable"]
+                    )
+                raise
             if update:
                 update()
 
@@ -284,15 +281,19 @@ def _begin_collection(options, client, result, version, scope, keys):
             },
             options.snapshot,
             client.check,
+            unified=options.unified,
         )
         result["version_dir"] = version.folder
+    if options.unified and result.get("issues"):
+        # 已知选择不完整时只保存可用原件。不能用残缺的成员摘要锁死后续重跑。
+        return None, version.objects
     folder = target_dir(version.folder, name, create=True)
     store(folder / "selection.json", encode(plan), client.check)
     return folder, version.objects
 
 
-def batch(options, client, locations, relations, result, on_progress, version):
-    pairs = selected(options, locations)
+def _members(options, locations, result):
+    pairs = selected(options, locations, result)
     pairs.sort(key=lambda pair: (pair[1].location["source"], pair[1].offset))
     keys = {(n, c.location["source"]) for n, c in pairs}
     if len(keys) != len(pairs):
@@ -302,38 +303,91 @@ def batch(options, client, locations, relations, result, on_progress, version):
     for number, clip in pairs:
         if "recovery_issue" in clip.location:
             if options.select_ids:
-                raise recovery_error(clip.location["recovery_issue"])
+                exc = recovery_error(clip.location["recovery_issue"])
+                if not options.unified:
+                    raise exc
+                result.setdefault("issues", []).append(
+                    dict(
+                        id=number,
+                        source=clip.location["source"],
+                        stage="read",
+                        **error_fields(exc),
+                    )
+                )
             entries.append(record_of(number, clip))
         else:
             available.append((number, clip))
     if not available:
         raise error("collection_no_media")
+    return pairs, keys, entries, available
+
+
+def _scope(options, result):
     scope = scope_of(options, result)
+    if options.unified and options.champion:
+        # 比较的是原选择。某一款失败后不能把另一个编号当作当初的完整范围。
+        if options.all_skins:
+            scope.update(skin=None, all_skins=True)
+        elif len(options.skin_ids) > 1:
+            scope.update(skin=None, skins=list(options.skin_ids))
+    return scope
+
+
+def batch(options, client, locations, relations, result, on_progress, version):
+    scope = _scope(options, result)
+    if options.compare:
+        previous, objects = read_manifest(
+            options.compare,
+            options.snapshot,
+            target_name(scope),
+            baseline=True,
+            unified=options.unified,
+        )
+        check_selection(options, selection(previous["scope"]), selection(scope))
+    pairs, keys, entries, available = _members(options, locations, result)
+    dispatch = None
     if options.collect:
         folder, objects = _begin_collection(
             options, client, result, version, scope, keys
         )
         checks = nullcontext()
     else:
-        previous, objects = read_manifest(
-            options.compare, options.snapshot, target_name(scope), baseline=True
-        )
-        _check_selection(selection(previous["scope"]), selection(scope))
-        checks = verify_originals(objects, previous["items"], entries)
+        # 同一比较任务的两侧共享停止信号，设备已失联时不再开启下一份原件。
+        dispatch = file_jobs.Dispatch(partial)
+        checks = verify_originals(objects, previous["items"], entries, dispatch)
 
-    stats = result["batch"] = batch_stats(len(pairs), unavailable=len(entries))
+    missing = sum(
+        issue.get("stage") == "selection" for issue in result.get("issues", ())
+    )
+    stats = result["batch"] = batch_stats(
+        len(pairs) + missing, unavailable=len(entries) + missing
+    )
     update = ticker(result, on_progress)
-    with checks as errors:
-        _register(
-            available,
-            options.jobs,
-            objects if options.collect else None,
-            client.check,
-            entries,
-            stats,
-            update,
-        )
-        events = link_events(relations, pairs)
+    try:
+        with checks as errors:
+            _register(
+                available,
+                options.jobs,
+                objects if options.collect else None,
+                client.check,
+                entries,
+                stats,
+                update,
+                result if options.unified else None,
+                dispatch,
+            )
+            events = link_events(relations, pairs)
+        client.check()
+    except Exception as exc:
+        if options.unified and options.compare and stop_reason(exc):
+            # 当前侧摘要只是比较的输入。旧库失联时本组尚未给出任何可用的对照结果。
+            checked = stats["completed"] + stats["unavailable"]
+            if "unstarted" not in stats and checked < stats["total"]:
+                checked += 1
+            stats.update(
+                completed=0, unavailable=checked, unstarted=stats["total"] - checked
+            )
+        raise
     snapshot = {
         "format": 3,
         "scope": scope,
@@ -351,12 +405,16 @@ def batch(options, client, locations, relations, result, on_progress, version):
                 for row in result["ownership"]["containers"]
             ],
         }
-    client.check()
     relations_report(events, result)
     if options.collect:
-        store(folder / "collection.json", encode(snapshot), client.check)
-        result["collection"] = folder
+        if options.unified and result.get("issues"):
+            result["baseline_complete"] = False
+        else:
+            store(folder / "collection.json", encode(snapshot), client.check)
+            result["collection"] = folder
         result["status"] = delivery_status(result, stats)
     else:
-        compare(errors, previous, snapshot, result)
+        compare(errors, previous, snapshot, result, unified=options.unified)
+        if options.unified and not stats["completed"]:
+            result["status"] = "failed"
         client.check()

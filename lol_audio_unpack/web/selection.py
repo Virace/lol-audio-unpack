@@ -13,7 +13,6 @@ from .delivery import (
     ExportLocation,
     export_options,
     export_selection,
-    layout_options,
     multiple_heroes,
     output_plan,
     preview_paths,
@@ -52,10 +51,9 @@ def preview(payload):
         replace(
             request,
             export=Path(layout()["output"]),
-            format=payload["format"],
             select_ids=[number],
             prefix_lobby=payload.get("prefix_lobby") is True,
-            **layout_options(payload),
+            **export_options(payload),
             layout_skin_ids=item["scope"].get("skin_ids", ()),
             preferred_events={(number, source): item.get("preferred")},
         )
@@ -112,6 +110,7 @@ def execute(
     merge_history=None,
     layout_names=None,
     capture=None,
+    retry=False,
 ):
     """每个范围独立复核，取消时保留已经交付的文件和未启动数量。"""
     if payload["action"] != "export":
@@ -121,7 +120,7 @@ def execute(
     groups = group_positions(items)
     multiple = items.multiple_ids if isinstance(items, RestoredSelection) else {}
     saved_names = items.layout_names if isinstance(items, RestoredSelection) else {}
-    products = output_plan(payload, merge_history)
+    products = output_plan(payload, merge_history, retry=retry)
     prefix_lobby, primes = _hero_names(payload, groups, products.merge)
     if payload.get("filename") and len(groups) != 1:
         raise error("export_single_position_required")
@@ -143,9 +142,9 @@ def execute(
             )
 
     cancelled = False
-    for key, retry in retries:
+    for key, failure_scope in retries:
         group = groups[key]
-        ids = (retry or {}).get("multiple_ids", multiple.get(key))
+        ids = (failure_scope or {}).get("multiple_ids", multiple.get(key))
         options["layout_multiple_ids"] = frozenset(ids) if ids is not None else None
         options["layout_names"] = (layout_names or {}).get(key, saved_names.get(key))
         name = _label(group.scope)
@@ -153,7 +152,7 @@ def execute(
         rows.append(row)
         try:
             notify({"phase": "start", "total": planned})
-            row.update(_export(group, options, retry, notify, products, primes))
+            row.update(_export(group, options, failure_scope, notify, products, primes))
             location.collect(row)
             if capture:
                 capture(row)
@@ -168,6 +167,8 @@ def execute(
             break
         except Exception as exc:  # noqa: BLE001  单个来源变化不能丢弃其他目标的结果。
             failure(row, exc)
+        if row.get("stopped"):
+            break
 
     status, summary = _summarize(payload, groups, rows, planned, cancelled)
     return {
@@ -177,6 +178,9 @@ def execute(
         "output": root,
         "targets": rows,
         "totals": summary,
+        **(
+            {"stopped": rows[-1]["stopped"]} if rows and rows[-1].get("stopped") else {}
+        ),
     }
 
 

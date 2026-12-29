@@ -84,22 +84,22 @@ V3 每写入一个新文件都会显式调用磁盘同步；V4 入库时先写�
 
 ## 在命令行里跟着试
 
-解压免安装便携包后在解压目录打开 PowerShell（若从源码环境运行，请先按[开发环境与构建](docs/development.md)安装依赖，并将下方的 `.\lau.exe` 替换为 `uv run --locked lau`）。把第一行替换为你自己的客户端根目录，对应语音包需已安装：
+解压便携包，在解压目录打开 PowerShell。把第一行换成自己的游戏目录。这个例子用简中配音和亚索原皮。从源码运行时，先[安装依赖](docs/development.md)，把下方的 `.\lau.exe` 换成 `uv run --locked lau`。
 
 ~~~powershell
 $client = 'D:\Games\League of Legends'
-$hero = @($client, '亚索', '--locale', 'zh_CN')
+$hero = @('--game', $client, '--locale', 'zh_CN', '--champion', '亚索', '--skin', '0')
 
 # 查看与大招相关的原始事件
 .\lau.exe @hero --search 大招
 
 # 查看其中一个语音事件的播放候选
 $voice = $hero + @('--event', 'Play_vo_Yasuo_YasuoR_cast3D')
-$result = .\lau.exe @voice | ConvertFrom-Json
+$result = .\lau.exe @voice --json | ConvertFrom-Json
 $result.candidates | Format-List
 ~~~
 
-下面选第一条录音，确认它只有一个来源后再试听和保存。Windows 使用默认音频设备，Linux 需要 `aplay`，macOS 使用系统自带的 `afplay`。只想保存文件时可以跳过 `--play` 那一行：
+下面选第一条录音，确认它只有一个来源后再试听和保存。Windows 使用默认音频设备，Linux 需要 `aplay`，macOS 使用系统自带的 `afplay`。只想保存文件时可以跳过 `--play` 那一行。
 
 ~~~powershell
 if ($result.status -eq 'ok' -and $result.candidates.Count -gt 0 -and $result.candidates[0].locations.Count -eq 1) {
@@ -109,4 +109,4 @@ if ($result.status -eq 'ok' -and $result.candidates.Count -gt 0 -and $result.can
 }
 ~~~
 
-已有同名文件时不会覆盖。遇到同一 ID 有多个来源或返回部分完成，请先查看返回结果里的 `locations` 和诊断信息，按[同 ID 多来源示例](docs/api/cli_api.md#同号媒体)指定 `--source`。
+已有同名文件时不会覆盖。遇到同一 ID 有多个来源或返回部分完成，请先查看返回结果里的 `locations` 和诊断信息，按[同 ID 多来源示例](docs/api/cli_api.md#同号媒体)指定 `--location`。
