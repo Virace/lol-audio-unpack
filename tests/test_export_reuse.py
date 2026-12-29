@@ -24,6 +24,7 @@ from lol_audio_unpack.app import (
     report,
     reuse,
 )
+from lol_audio_unpack.app.run import run_prepared
 from lol_audio_unpack.lookup.resources import Client, Clip
 from lol_audio_unpack.messages import error
 
@@ -241,6 +242,76 @@ class ExportReuseTests(unittest.TestCase):
         self.save(web=products.Products(merge=True, retry=True))
         self.assertEqual(self.read.call_count, 2)
         self.assertEqual(self.decode.call_count, 2)
+
+    def command(self, *, unified=True, cli=True, **changes):
+        def query(args, client, result, catalog):
+            client.track(self.wad)
+            result.update(locale="zh_CN", versions={"code": "16.24"})
+            return self.locations, ()
+
+        args = Request(
+            client=self.wad.parents[1],
+            map=11,
+            locale="zh_CN",
+            media=True,
+            unified=unified,
+            keep_ogg=True,
+            export=self.root,
+            format="both",
+            **changes,
+        )
+        with (
+            patch("lol_audio_unpack.app.target_checks.preflight", return_value=None),
+            patch("lol_audio_unpack.app.run.query", side_effect=query),
+            patch.object(
+                export, "ExportNames", return_value=SimpleNamespace(loaded={})
+            ),
+        ):
+            return run_prepared(args, None, cli=cli)
+
+    def test_command_merges_equal_wave_keeps_both_originals_and_reuses_proof(self):
+        # 安妮 1 的两个普攻 WEM 不同，完整 WAV 相同。后提交的来源不能抢占名字。
+        self.add_clip(8, b"zirst")
+        cold = self.command()
+        self.assertEqual(cold["status"], "ok", cold)
+        self.assertEqual(cold["positions"], 2)
+        self.assertEqual(cold["batch"]["written"], 3)
+        self.assertEqual(cold["batch"]["merged"], 1)
+        self.assertEqual(
+            {p.name: p.read_bytes() for p in self.root.iterdir()},
+            {"7.wem": b"first", "8.wem": b"zirst", "7.wav": b"pcm16irst"},
+        )
+        self.assertEqual(cold["files"][-1]["file"], "7.wav")
+        self.assertEqual(cold["originals"]["added"], 2)
+        self.read.reset_mock()
+        self.decode.reset_mock()
+        warm = self.command()
+        self.assertEqual(warm["batch"]["reused"], 3)
+        self.assertEqual(warm["batch"]["merged"], 1)
+        self.read.assert_not_called()
+        self.decode.assert_not_called()
+        (self.root / "7.wav").write_bytes(b"edited")
+        failed = self.command()
+        self.assertEqual(failed["status"], "partial")
+        self.assertEqual((self.root / "7.wav").read_bytes(), b"edited")
+        self.assertFalse(list(self.root.glob("7 - *.wav")))
+
+    def test_event_layout_legacy_and_embedded_deliveries_keep_copies(self):
+        self.add_clip(8, b"zirst")
+        base = self.root
+        for name, flags in (
+            ("events", {"group_event": True}),
+            ("path", {"unified": False}),
+            ("api", {"cli": False}),
+        ):
+            with self.subTest(name):
+                self.root = base / name
+                result = self.command(**flags)
+                self.assertEqual(result["status"], "ok", result)
+                self.assertEqual(result["batch"]["completed"], 4)
+                self.assertEqual(
+                    sorted(p.name for p in self.root.rglob("*.wav")), ["7.wav", "8.wav"]
+                )
 
     def test_cache_interruption_or_permission_error_does_not_overwrite(self):
         with (

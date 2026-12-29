@@ -24,7 +24,7 @@ With a compatible workbench, each window starts with the requested source, langu
 - Pick an installed audio pack and confirm the storage location. The client button at the top lets you switch clients or audio packs later. Each client remembers its last confirmed audio language.
 - With an existing workbench library, choose **Open existing library** and select the folder containing `library.json` or its parent storage folder. The workbench opens the library in place. For a separate archive made with `lau collect`, use [CLI offline mode](audio-and-output.md#offline-selection).
 
-**Used V3?** Choose a new folder and use **Batch → Archive** to rebuild from the game client. [Which files should I keep?](audio-and-output.md#v3-output)
+**Used V3?** Choose a new folder and use **Batch → Save to library only** to rebuild from the game client. [Which files should I keep?](audio-and-output.md#v3-output)
 
 ### Use a Riot CDN manifest
 
@@ -94,12 +94,12 @@ Older pages leave automatic saving off by default. Choose browsing, playback or 
 
 ## Export tracks
 
-With nothing checked, the export button saves the current track. Otherwise it saves the checked list, even across champions or pages. Use **Selected** to review the list. In the library, distinguish the current page from all matching results.
+With nothing checked, the export button saves the current track. Otherwise it saves the checked list, even across champions or pages. Use **Selected** to review the list. In the library, distinguish the current page from all matching results. Selecting all filtered results keeps that exact list, including shared tracks. It adds no lobby sounds. Quick export uses your saved format on newer pages. Older pages offer **Quick export WAV**.
 
-- With no saved format preference, exports keep originals under `exports/`, grouped by audio language, champion or map, skin and type. WAV export converts WEMs using 16-bit PCM by default. Choosing both formats keeps WEM and WAV files. In either mode, each lobby OGG stays in its original format. To convert an individual OGG, [save it as WAV from the CLI](api/cli_api.md#playback-and-export).
+- A saved format takes priority. With no preference, the new local workbench starts on WAV and older pages keep originals. Files go under `exports/`, grouped by audio language, champion or map, skin and type. WAV export converts WEMs using 16-bit PCM by default. Choosing both formats keeps WEM and WAV files. In either mode, each lobby OGG stays in its original format. To convert an individual OGG, [save it as WAV from the CLI](api/cli_api.md#playback-and-export).
 - For one track, enter a file name or leave it blank for automatic naming. **Save elsewhere** starts with a flat folder. Enable folders or a game version directory if needed. Review the path before confirming.
 - An ordinary workbench export merges identical files of the same format in that job. Saving separately by event or source keeps separate copies. Existing files are checked before reuse. Automatic names can gain a suffix to avoid a collision. A conflicting custom name prompts you to choose another.
-- Hard links for original files are off by default and require a single volume. Editing a hard-linked export in place also edits the library original. Leave hard links off when editing audio.
+- Hard links for original files are off by default and require a single volume. Editing a hard-linked export in place also edits the library original. Leave hard links off when editing audio. Set your defaults in Settings. On newer pages, cancelling discards changes made for this export. A WAV-only export leaves your original-file link preference intact.
 
 ## Batch jobs and history
 
@@ -109,7 +109,9 @@ If a CDN request times out, drops or hits a temporary rate limit, the local serv
 
 If one file fails, the export continues with the others. A failure affecting the whole job, such as a full disk, stops further work and keeps completed files. When you select both formats, a failed WAV conversion leaves the saved original in place. LAU keeps your format choice. Check the current job for the failed files and their causes, then retry only those files. Incomplete event links can also lead to a partial result, so check the file details in the report.
 
-Choose **Archive** to keep originals in the library, **Export** for separate files or **Audit** for a read-only check. Choose an audio type, then decide whether to include lobby sounds or limit the job to **Unique audio only**. The export confirmation shows example paths for the first target. If that target has no matches, other targets can still run.
+Use **Save to library only** (**Archive** on older pages) to keep originals and event links without creating exported copies, hard links or WAVs. A second save can add zero files. To check event links, run [`lau audit`](api/cli_api.md). Older pages still support **Audit** and you can read previous reports.
+
+On matching new versions of the page and service, **Unique audio only** filters in-game tracks. Including lobby audio adds all matching champion-wide sounds. For Classic Lux `#302` on the Chinese 16.24 client, you get 40 unique or 98 total tracks without lobby audio, and 43 or 101 with it. Older services can filter out shared lobby tracks too. Path examples describe the first target only. Other targets may have matches even when the first has none.
 
 One main job runs at a time. You can keep listening or save one track to a separate folder. Cancelling keeps completed files. Reloading reconnects to the current job. Download its full JSON report before another job replaces it or the service stops.
 

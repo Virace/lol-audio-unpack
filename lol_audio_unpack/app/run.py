@@ -151,6 +151,7 @@ def execute(
     wav_buffer=None,
     on_pcm=None,
     decoders=None,
+    products=None,
 ):
     # 列表和参数探测不创建媒体库。仅在取用原件时打开写入路径。
     with ExitStack() as stack:
@@ -190,6 +191,7 @@ def execute(
                     on_progress,
                     relations=relations,
                     decoders=decoders,
+                    products=products,
                 )
                 return
             if args.collect or args.compare:
@@ -286,14 +288,26 @@ def run_prepared(args, on_progress, *, wav_buffer=None, on_pcm=None, cli=False):
                 prepare_delivery(args, stack)
                 result.pop("stage")
             dispatch = execute
-            if cli and args.export and args.format in {"wav", "both"}:
-                from .file_jobs import Decoders
+            merge = False
+            if cli and args.export:
+                # 新命令与工作台普通导出按同一格式的完整成品归并。CLI 仍禁止自动改名。
+                merge = args.unified and not (args.group_event or args.filename)
+                if merge:
+                    from .products import Products
 
-                dispatch = partial(execute, decoders=Decoders(stack))
+                    dispatch = partial(
+                        dispatch, products=Products(merge=True, automatic=False)
+                    )
+                if args.format in {"wav", "both"}:
+                    from .file_jobs import Decoders
+
+                    dispatch = partial(dispatch, decoders=Decoders(stack))
             if args.multiple:
                 from .tasks import run_targets
 
-                run_targets(args, result, elapsed, dispatch, on_progress)
+                run_targets(
+                    args, result, elapsed, dispatch, on_progress, family_order=merge
+                )
             else:
                 dispatch(
                     args,

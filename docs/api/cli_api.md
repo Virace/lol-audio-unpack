@@ -100,7 +100,9 @@ if ($source -cin $locations.source) {
 - `--play` 同步播放，Linux 需要 `aplay`，macOS 使用 `afplay`。`--wem 文件` 原样保存 WEM，大厅原件的文件名用 `.ogg`。`--wav 文件` 会将指定的 WEM 或 OGG 解码为完整 WAV。这三项可以合用，两条保存路径须不同，父目录须存在，不能覆盖已有文件。 例如，`--wem` 的文件已存在时会保留它，仍会尝试写入 `--wav` 的文件。只有一项成功时退出码为 `3`。
 - `--sample-format` 也可写 `--wav-format`，用于播放、探测或转 WAV。可选 `pcm16`（默认）、`pcm24`、`pcm32`、`float`、`auto`（解码器原生格式）。保留原采样率，忽略内嵌循环标记。
 
-目录导出用 `export` 或 `--export`，默认写入存储位置下的 `exports/`。`--output 目录` 临时换位置，仍按同一规则整理和命名。默认 `--format original`（也接受 `wem`）保留原件。`wav` 把 WEM 转为 WAV，`both` 同时保留 WEM 和 WAV。**三种格式都只输出一份大厅 OGG 原件。**
+目录导出用 `export` 或 `--export`，默认写入存储位置下的 `exports/`。`--output 目录` 临时换位置，仍按同一规则整理和命名。未设置格式偏好时，`--format original`（也接受 `wem`）保留原件。`wav` 把 WEM 转为 WAV，`both` 同时保留 WEM 和 WAV。**三种格式都只输出一份大厅 OGG 原件。**
+
+同一次常规目录导出按格式合并内容完全相同的文件。两份不同的 WEM 可能转出相同的 WAV，选 `both` 时会保留两份 WEM 和一份 WAV。原件和事件关系都留在库中。已有的导出文件会保留。
 
 `--group-type` 按类型分目录，`--group-event` 按事件分目录，同时指定时先分类型。同一声音关联多个事件时分别写出。单对象只导出一条时可用 `--filename 名称`，无需后缀，不可含路径。`--hardlink` 限同卷且导出原件时使用，原地修改硬链接也会改动媒体库原件。
 

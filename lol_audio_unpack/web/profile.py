@@ -191,8 +191,12 @@ def read():
                         "SELECT track FROM favorites ORDER BY seq DESC"
                     )
                 ]
+    settings = prefs.profile()
+    # 未选择的格式交给各版页面决定。CLI、旧任务和无格式的直接请求仍按原件执行。
+    if prefs.origin("format") == "default":
+        settings.pop("format")
     return {
-        "settings": prefs.profile(),
+        "settings": settings,
         "settings_revision": _revisions(prefs, page_settings.NAMES),
         "favorites": favorites,
     }

@@ -13,6 +13,7 @@ from .delivery import (
     ExportLocation,
     export_options,
     export_selection,
+    merge_products,
     multiple_heroes,
     output_plan,
     preview_paths,
@@ -58,10 +59,12 @@ def preview(payload):
             preferred_events={(number, source): item.get("preferred")},
         )
     )
-    return preview_paths(args, keys={(number, source)}, evidence=evidence)
+    return preview_paths(
+        args, keys={(number, source)}, evidence=evidence, merge=merge_products(payload)
+    )
 
 
-def _export(group, options, retry, notify, products, primes):
+def _export(group, options, retry, notify, products, primes, decoders):
     scope, stamp, selected = group
     evidence = {}
     request = checked_request(scope, stamp, evidence)
@@ -78,6 +81,7 @@ def _export(group, options, retry, notify, products, primes):
         products=products,
         evidence=evidence,
         prime_hero=primes.get(request.champion),
+        decoders=decoders,
     )
 
 
@@ -111,6 +115,7 @@ def execute(
     layout_names=None,
     capture=None,
     retry=False,
+    decoders=None,
 ):
     """每个范围独立复核，取消时保留已经交付的文件和未启动数量。"""
     if payload["action"] != "export":
@@ -152,7 +157,11 @@ def execute(
         rows.append(row)
         try:
             notify({"phase": "start", "total": planned})
-            row.update(_export(group, options, failure_scope, notify, products, primes))
+            row.update(
+                _export(
+                    group, options, failure_scope, notify, products, primes, decoders
+                )
+            )
             location.collect(row)
             if capture:
                 capture(row)

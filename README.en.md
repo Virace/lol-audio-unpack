@@ -100,7 +100,7 @@ $sourceArgs = @('--game', $game, '--locale', 'en_US')
 .\lau.exe --champion Yasuo --skin 0 --event Play_vo_Yasuo_YasuoR_cast3D --format wav --export .\Clips @sourceArgs
 ~~~
 
-A whole champion includes all skins and lobby audio. Use `--skin 0` for the base skin alone or `--skin 1 --category Lobby` for both skin 1 and lobby audio. Directory exports keep originals by default. Choosing `wav` converts WEMs and keeps lobby OGGs intact. Playback, single-file saves and exports also store originals in your library.
+A whole champion includes all skins and lobby audio. Use `--skin 0` for the base skin alone or `--skin 1 --category Lobby` for both skin 1 and lobby audio. CLI directory exports keep originals by default. They merge identical files of the same format unless you group by event. Choosing `wav` converts WEMs and keeps lobby OGGs intact. Playback, single-file saves and exports also store originals in your library.
 
 To remember the local client and language, run `.\lau.exe config set game $game --locale en_US`. You can then omit `@sourceArgs`. Without a client, run `.\lau.exe list versions` and choose `--cdn PATCH`. Use `--library PATH` to work offline with saved audio.
 

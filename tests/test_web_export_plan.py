@@ -1,16 +1,18 @@
 """工作台目录导出按原件选择格式，历史记录与失败重试保留当时的范围。"""
 
 import errno
+import os
 import sqlite3
 import unittest
 import zlib
 from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from lol_audio_unpack.app import Request, export
+from lol_audio_unpack.app import Request, export, paths
 from lol_audio_unpack.app.export_cache import ExportCache
 from lol_audio_unpack.app.layout import destinations
 from lol_audio_unpack.app.library import encode
@@ -20,6 +22,7 @@ from lol_audio_unpack.web import (
     delivery,
     exports_history,
     jobs,
+    positions,
     profile,
     selection,
 )
@@ -91,6 +94,173 @@ def _originals():
 
 
 class ExportPlanTests(unittest.TestCase):
+    def test_retry_only_authorizes_the_failed_selection_group(self):
+        # 第一组已经交付，清单随后关闭。失败组必须重新核实，不能被第一组阻塞。
+        first, second = (dict(_scope(), champion=name) for name in ("Annie", "Akali"))
+        items = [dict(_item(), scope=scope) for scope in (first, second)]
+        key = group_key(second, "recorded")
+        retry = [
+            {
+                "group": key,
+                "export_errors": [{"id": 1, "source": _SOURCE, "file": "1.ogg"}],
+            }
+        ]
+        with TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            payload = {
+                "kind": "selection",
+                "action": "export",
+                "label": "two",
+                "items": items,
+                "output": str(root / "clips"),
+                "format": "wem",
+            }
+            queue = jobs.Jobs()
+            with (
+                patch.dict(os.environ, LAU_CONFIG_DIR=str(root / "config")),
+                patch.object(paths, "default_root", return_value=root / "out"),
+                patch.object(jobs, "Thread"),
+                patch.object(jobs, "manifest_root") as authorize,
+            ):
+                with self.assertRaises(ValueError):
+                    queue.start(dict(payload, retry=retry))
+                task = queue.start(payload)
+                self.assertEqual(authorize.call_count, 2)
+                queue.current["status"] = "partial"
+                queue.failures = retry
+                authorize.reset_mock()
+                again = queue.control("retry-failed", task["id"])
+                authorize.assert_called_once_with(second)
+                self.assertEqual(
+                    (again["count"], list(queue.progress.sources)), (1, [key])
+                )
+
+    def test_cancel_during_resolution_never_starts_a_file(self):
+        for action in ("export", "archive"):
+            with (
+                self.subTest(action=action),
+                TemporaryDirectory() as folder,
+                jobs.fork_readers() as readers,
+            ):
+                readers.cancelled = Event()
+
+                def cancel(*args):
+                    readers.cancelled.set()
+                    return {1: [_lobby()]}, []
+
+                with (
+                    patch.object(batch, "run_targets", _target),
+                    patch.object(delivery, "query", side_effect=cancel),
+                    patch.object(delivery, "Originals") as originals,
+                    patch.object(delivery, "export_files") as files,
+                ):
+                    result = batch.execute(dict(_batch(folder), action=action), None)
+                self.assertEqual(result["status"], "cancelled", result)
+                files.assert_not_called()
+                originals.assert_not_called()
+
+    def test_cancellation_between_blocks_keeps_only_completed_files(self):
+        for action in ("export", "archive"):
+            with (
+                self.subTest(action=action),
+                TemporaryDirectory() as folder,
+                jobs.fork_readers() as readers,
+            ):
+                readers.cancelled = Event()
+
+                def read():
+                    readers.cancelled.set()
+                    return b"RIFF"
+
+                def single_blocks(items, weight):
+                    for item in items:
+                        yield [item]
+
+                locations = {
+                    n: [Clip({"path": _BANK, "source": _BANK, "bytes": 4}, callback)]
+                    for n, callback in enumerate((read, _unread), 1)
+                }
+                with (
+                    patch.object(batch, "run_targets", _target),
+                    patch.object(delivery, "query", return_value=(locations, [])),
+                    patch.object(delivery, "Originals", return_value=_originals()),
+                    patch.object(export, "Originals", return_value=_originals()),
+                    patch.object(export.file_jobs, "blocks", single_blocks),
+                    patch.object(ExportCache, "load", return_value={}),
+                    patch.object(export.Reuse, "loaded", return_value=None),
+                ):
+                    result = batch.execute(
+                        dict(_batch(folder), action=action, format="wem"), None
+                    )
+                self.assertEqual(result["status"], "cancelled", result)
+                stats = result["targets"][0]["batch"]
+                self.assertEqual((stats["completed"], stats["unstarted"]), (1, 1))
+                files = [p.read_bytes() for p in Path(folder).rglob("*") if p.is_file()]
+                self.assertEqual(files, [b"RIFF"] if action == "export" else [])
+
+    def test_selection_groups_once_and_counts_only_pending_selected_wem(self):
+        # 选 512 条、重复勾第一条、附一条 OGG。目录内另有未勾选 WEM。
+        items = [dict(_item(), source=_BANK, id=n) for n in range(2, 514)]
+        items[0]["preferred"] = "A"
+        items += [dict(items[0], preferred="B"), _item()]
+        locations = {
+            n: [Clip({"path": _BANK, "source": _BANK}, _unread)] for n in range(2, 515)
+        }
+        locations[1] = [_lobby()]
+        with TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            payload = {
+                "kind": "selection",
+                "action": "export",
+                "label": "Annie",
+                "items": items,
+                "output": str(root / "clips"),
+                "format": "both",
+                "sample_format": "pcm16",
+            }
+            queue = jobs.Jobs(allow_processes=True)
+            with (
+                patch.dict(os.environ, LAU_CONFIG_DIR=str(root / "config")),
+                patch.object(paths, "default_root", return_value=root / "out"),
+                patch.object(jobs, "Thread") as thread,
+                patch.object(jobs, "manifest_root", return_value=None) as authorize,
+                patch.object(
+                    positions, "media_position", wraps=positions.media_position
+                ) as checked,
+                patch.object(
+                    selection,
+                    "checked_request",
+                    return_value=Request(
+                        client=root,
+                        champion="Annie",
+                        locale="zh_CN",
+                        offline=True,
+                    ),
+                ),
+                patch.object(delivery, "prepare", side_effect=lambda args: args),
+                patch.object(delivery, "query_offline", return_value=(locations, [])),
+                patch.object(ExportCache, "load", return_value={}),
+                patch.object(
+                    batch.Decoders, "for_target", side_effect=KeyboardInterrupt
+                ) as pool,
+            ):
+                task = queue.start(payload)
+                thread.return_value.start.assert_called_once()
+                self.assertEqual(task["count"], 513)
+                result = queue._deliver()
+                self.assertEqual(result["status"], "cancelled", result)
+                self.assertEqual(result["targets"][0]["batch"]["total"], 1025)
+                pool.assert_called_once_with(512)
+                saved, omitted = exports_history._selection(
+                    queue.payload, [], replay=False
+                )
+                self.assertEqual(
+                    (len(saved), omitted, saved[0]["preferred"]), (513, 0, "A")
+                )
+                self.assertNotIn(514, [item["id"] for item in saved])
+                self.assertEqual(checked.call_count, len(items))
+                authorize.assert_called_once_with(_scope())
+
     def test_local_mixed_batch_offers_only_wem_to_decoders(self):
         # 刚好达到现行并行门槛。定位后沿用同一批次的实际规划，在解码前取消。
         payload = _batch(Path.cwd())

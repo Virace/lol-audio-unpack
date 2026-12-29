@@ -8,7 +8,7 @@ Use `--wav FILE` for a single WAV or `export --format wav` to convert a batch of
 
 **Choose a new folder and rebuild your V4 library from the game client.**
 
-For a few clips, search the client directly. Saving a favorite or exporting a clip adds the original to the library. To save a larger selection, choose **Batch → Archive**. In a [development benchmark](../performance-comparison.md#三种配置实测) on the CN 16.24 client, the CLI took about two minutes to archive originals for the standard roster, all skins and local maps with `--collect`.
+For a few clips, search the client directly. Saving a favorite or exporting a clip adds the original to the library. To save a larger selection, open **Batch** and choose to save only to the library (**Archive** on older pages). In a [development benchmark](../performance-comparison.md#三种配置实测) on the CN 16.24 client, the CLI took about two minutes to archive originals for the standard roster, all skins and local maps with `--collect`.
 
 **Once you have checked the new library, you can delete V3 output you no longer need.** Keep WAVs used by active projects, edited files, and sounds missing from the current game client. If an editor still references the old paths, relink the files first or leave them in place.
 
@@ -28,7 +28,7 @@ An original may already be saved when conversion or export fails. Check `origina
 
 ## WAV files across platforms
 
-The workbench and new commands default to originals unless you saved another preference. For directory exports, `wav` converts WEMs to WAV and `both` keeps both formats. Both options keep lobby OGGs in their original format, once per track. To convert one OGG to WAV, [select its exact location](api/cli_api.md#multi-source-media) and use `--wav FILE`.
+Your saved format takes priority. With no saved preference, the new local workbench starts on WAV. The CLI and older pages keep originals by default. For directory exports, `wav` converts WEMs to WAV and `both` keeps both formats. Both options keep lobby OGGs in their original format, once per track. To convert one OGG to WAV, [select its exact location](api/cli_api.md#multi-source-media) and use `--wav FILE`.
 
 WAV conversion defaults to PCM16. For mono and stereo Wwise Vorbis WEMs, the same input and sample format produced byte-identical WAV files on Windows x64 and Linux x86_64 in our checks. With `auto`, these tracks use Float32. Other codecs, surround sound and macOS arm64 still need separate verification.
 

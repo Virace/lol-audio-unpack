@@ -25,6 +25,7 @@ from ..lookup.query import query, select
 from ..lookup.resources import Client
 from ..messages import current_language, error, error_fields, message
 from .browse import selected_media
+from .manifest_sessions import check_cancelled
 from .positions import RestoredSelection, keep_ogg, pack_selection
 
 
@@ -69,12 +70,16 @@ def export_options(payload):
     }
 
 
-def output_plan(payload, history, *, retry=False):
-    copies = payload.get("organized") and (
-        payload.get("separate") or payload.get("group_event")
+def merge_products(payload):
+    return not (
+        payload.get("organized")
+        and (payload.get("separate") or payload.get("group_event"))
     )
+
+
+def output_plan(payload, history, *, retry=False):
     return Products(
-        merge=not copies,
+        merge=merge_products(payload),
         history=history,
         retry=retry
         or "retry" in payload
@@ -202,32 +207,14 @@ def _archive_files(originals, client, row, pairs, update):
                 # 只收尾已拿到原件的登记，公共故障不逐件列为失败重试。
                 checkpoint()
                 raise dispatch.failure
-            if update:
-                try:
+            try:
+                check_cancelled()
+                if update:
                     update()
-                except KeyboardInterrupt:
-                    checkpoint()
-                    raise
+            except KeyboardInterrupt:
+                checkpoint()
+                raise
     checkpoint()
-
-
-def _shared_lobby(client, clip, prime_id):
-    """经典选人音频只与普通版同类别、同语言的 OGG 比较。"""
-    location = clip.location
-    if not prime_id or not location.get("lobby"):
-        return False
-    if location["asset_id"] == prime_id:
-        return True
-    folder = location["path"].rsplit("/", 1)[0]
-    entry = client.lobby.unique(f"{folder}/{prime_id}.ogg")
-    if not entry.record.size:
-        raise error("standard_lobby_missing")
-    if entry.record.size != location["bytes"]:
-        return False
-    data = entry.read()
-    if len(data) != entry.record.size or not data.startswith(b"OggS"):
-        raise error("standard_lobby_incomplete")
-    return clip.read() == data
 
 
 def _select_pairs(locations, row, offline, keys, kind, retry_files, archive):
@@ -342,12 +329,8 @@ def _resolve(
             row.pop(field, None)
     if unique_only and args.champion:
         before = len(pairs)
-        prime = row.get("champion", {}).get("prime_id")
-        pairs = [
-            (n, clip)
-            for n, clip in exclusive_pairs(args, client, row, pairs, catalog)
-            if not _shared_lobby(client, clip, prime)
-        ]
+        # 独有只筛对局音频。大厅已按本次选择和类型取齐，共用台词随成品归并。
+        pairs = exclusive_pairs(args, client, row, pairs, catalog)
         client.check()
         row["shared_positions"] = before - len(pairs)
         if keys and row["shared_positions"]:
@@ -369,6 +352,7 @@ def preview_paths(
     keys=None,
     evidence=None,
     prime_hero=None,
+    merge=False,
 ):
     """按交付次序为第一个有效位置规划文件名，不解码、不登记原件或创建目录。"""
     with ExitStack() as stack:
@@ -382,7 +366,7 @@ def preview_paths(
         if not pairs:
             return []
         # 路径取决于同号位置和完整事件声明，只缩小命名范围，不裁剪查询证据。
-        names = ExportNames(args, row, prime=prime_hero, catalog=catalog)
+        names = ExportNames(args, row, prime=prime_hero, catalog=catalog, merge=merge)
         first = min(pairs, key=export_order)
         paths = destinations(
             args,
@@ -442,6 +426,8 @@ def deliver(
             statistics=catalog is not None,
             evidence=evidence,
         )
+        # 本机 WAD 没有清单窗口的中断回调，解析期间取消也不能开始入库或发布。
+        check_cancelled()
         missing = len(row.get("archive_errors" if archive else "export_errors", ()))
         if not pairs:
             if missing:
@@ -461,7 +447,12 @@ def deliver(
                     {n for n, _ in pairs if needs_source_suffix(args, locations, n)}
                 )
             names = ExportNames(
-                args, row, prime=prime_hero, catalog=catalog, for_library=True
+                args,
+                row,
+                prime=prime_hero,
+                catalog=catalog,
+                for_library=True,
+                merge=bool(products and products.merge and not products.retry),
             )
             row["_layout_names"] = names.snapshot
             export_files(
@@ -477,6 +468,7 @@ def deliver(
                 products=products,
                 names=names,
                 decoders=decoders,
+                check_active=check_cancelled,
             )
         row["wad_bytes"] = client.bytes_read + row.pop("range_bytes", 0)
         if (
@@ -497,6 +489,7 @@ def export_selection(
     products=None,
     evidence=None,
     prime_hero=None,
+    decoders=None,
 ):
     """在单个对象内重新定位每一条勾选的来源，再交由批量导出逻辑命名和校验。"""
     args = prepare(request)
@@ -520,6 +513,7 @@ def export_selection(
             products=products,
             evidence=evidence,
             prime_hero=prime_hero,
+            decoders=decoders,
         )
     except KeyboardInterrupt:
         row["status"] = "cancelled"

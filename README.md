@@ -109,7 +109,7 @@ $sourceArgs = @('--game', $game, '--locale', 'zh_CN')
 .\lau.exe --champion Yasuo --skin 0 --event Play_vo_Yasuo_YasuoR_cast3D --format wav --export .\Clips @sourceArgs
 ~~~
 
-不指定皮肤会选整位英雄，包括所有皮肤和大厅声音。`--skin 0` 只选原皮，`--skin 1 --category Lobby` 同时选皮肤 1 和大厅。目录导出默认保留原件，选 `wav` 时只转换 WEM，大厅 OGG 保留原件。试听、另存和导出都会把原件存进媒体库。
+不指定皮肤会选整位英雄，包括所有皮肤和大厅声音。`--skin 0` 只选原皮，`--skin 1 --category Lobby` 同时选皮肤 1 和大厅。命令行未设格式时保留原件，选 `wav` 时只转换 WEM，大厅 OGG 保留原件。常规目录导出按格式合并内容完全相同的文件，按事件分目录时分别保存。试听、另存和导出都会把原件存进媒体库。
 
 想记住本地目录和配音，运行 `.\lau.exe config set game $game --locale zh_CN`，以后可省略 `@sourceArgs`。没有安装游戏时用 `.\lau.exe list versions` 查看可选版本，再用 `--cdn 版本号` 选择。已有媒体库可用 `--library 路径` 离线读取。
 

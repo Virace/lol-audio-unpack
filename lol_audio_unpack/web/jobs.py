@@ -1,7 +1,7 @@
 """主任务互斥。单条另存独立反馈，不能占用主任务的进度、重试和报告。"""
 
 from collections import OrderedDict
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import datetime
 from pathlib import Path
 from threading import Event, Lock, Thread
@@ -23,7 +23,15 @@ from ..messages import (
 from . import batch, exports_history, selection, task_report
 from .delivery import bind_formats
 from .manifest_sessions import fork_readers, manifest_root
-from .positions import SavedSelection, group_key, submitted_target, submitted_targets
+from .positions import (
+    RestoredSelection,
+    SavedSelection,
+    SubmittedSelection,
+    group_positions,
+    retry_groups,
+    submitted_target,
+    submitted_targets,
+)
 from .progress import Progress
 
 
@@ -93,9 +101,8 @@ def _writes_library(payload):
         return False
     retry = {entry["group"] for entry in payload.get("retry", ())}
     return any(
-        "library" not in item["scope"]
-        and (not retry or group_key(item["scope"], item["stamp"]) in retry)
-        for item in items
+        "library" not in group.scope and (not retry or key in retry)
+        for key, group in group_positions(items).items()
     )
 
 
@@ -260,12 +267,17 @@ class Jobs:
             raise error("task_action_invalid")
         label = payload["label"]
         # 提交回执仍按页面原文判重，首次受理补全的来源凭据仅随执行和重试保留。
-        accepted = batch.bind_source(payload) if payload["kind"] == "batch" else payload
-        if payload["kind"] == "selection" and not isinstance(
-            payload["items"], SavedSelection
-        ):
-            for item in payload["items"]:
-                manifest_root(item["scope"])
+        if payload["kind"] == "batch":
+            accepted = batch.bind_source(payload)
+        else:
+            items = payload["items"]
+            if not isinstance(items, (SubmittedSelection, RestoredSelection)):
+                items = SubmittedSelection(items)
+            accepted = dict(payload, items=items)
+            if not isinstance(items, SavedSelection):
+                groups = group_positions(items)
+                for key, _ in retry_groups(groups, payload.get("retry")):
+                    manifest_root(groups[key].scope)
         progress = Progress(accepted)
         if payload["action"] == "export":
             naming = payload.get("naming_language", current_language())
@@ -276,7 +288,7 @@ class Jobs:
             accepted = dict(bind_formats(accepted), naming_language=naming)
             paths.prepare_output(
                 paths.local_path(payload["output"]),
-                needs_library=_writes_library(payload),
+                needs_library=_writes_library(accepted),
             )
         library = paths.layout()["library"] if payload["action"] != "audit" else None
         if retry_of and library != self.library:
@@ -426,7 +438,16 @@ class Jobs:
                     allow_processes=self.allow_processes,
                     **options,
                 )
-            return selection.execute(self.payload, self._progress, **options)
+            with ExitStack() as stack:
+                if self.allow_processes and self.payload.get("format") in {
+                    "wav",
+                    "both",
+                }:
+                    from ..app.file_jobs import Decoders
+
+                    # 只提供按需启动的解码器。每组先扣除 OGG、已核实的成品和未勾选位置。
+                    options["decoders"] = Decoders(stack)
+                return selection.execute(self.payload, self._progress, **options)
 
     def _run(self, task_id, request_id):
         diagnostics.task(task_id, "started", request_id)

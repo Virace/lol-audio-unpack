@@ -14,7 +14,7 @@ from lol_audio_unpack import cli_config
 from lol_audio_unpack.__main__ import main
 from lol_audio_unpack.app import diagnostics, migration, paths, preferences
 from lol_audio_unpack.app.library import versions
-from lol_audio_unpack.web import profile
+from lol_audio_unpack.web import delivery, profile
 
 
 class PreferenceTests(unittest.TestCase):
@@ -29,7 +29,9 @@ class PreferenceTests(unittest.TestCase):
     def test_read_is_passive_and_unset_does_not_reimport_legacy(self):
         values = cli_config.execute("get")["config"]
         self.assertEqual(values["output"], str(self.base / "output/exports"))
-        self.assertEqual(profile.read()["settings"]["format"], "wem")
+        self.assertNotIn("format", profile.read()["settings"])
+        self.assertEqual(values["format"], "original")
+        self.assertEqual(delivery.bind_formats({})["format"], "wem")
         self.assertFalse(self.config.exists())
 
         # pre.1 保存的三份配置与后来加入的更新状态。收藏和检查结果不能流入偏好。
@@ -98,8 +100,42 @@ class PreferenceTests(unittest.TestCase):
             cli_config.execute("get", "format", show_origin=True)["origins"]["format"],
             "default",
         )
-        self.assertEqual(profile.read()["settings"]["format"], "wem")
+        self.assertNotIn("format", profile.read()["settings"])
+        self.assertEqual(delivery.bind_formats({})["format"], "wem")
         self.assertEqual({p: p.read_bytes() for p in original}, original)
+
+    def test_page_uses_saved_formats_only_and_does_not_change_cli_defaults(self):
+        profile.update({"settings": {"theme": "clean", "sample_format": "pcm24"}})
+        document = profile.read()
+        self.assertNotIn("format", document["settings"])
+        self.assertIn("format", document["settings_revision"])
+        self.assertEqual(document["settings"]["sample_format"], "pcm24")
+        self.assertEqual(preferences.read().values["format"], "original")
+        self.assertEqual(delivery.bind_formats({})["format"], "wem")
+        for fmt, expected in (("original", "wem"), ("wav", "wav"), ("both", "both")):
+            cli_config.execute("set", "format", fmt)
+            self.assertEqual(profile.read()["settings"]["format"], expected)
+            self.assertEqual(delivery.bind_formats({})["format"], expected)
+        profile.update({"settings": {"format": "wem"}})
+        self.assertEqual(preferences.read().values["format"], "original")
+        self.assertEqual(profile.read()["settings"]["format"], "wem")
+        cli_config.execute("unset", "format")
+        self.assertNotIn("format", profile.read()["settings"])
+        self.assertEqual(profile.read()["settings"]["sample_format"], "pcm24")
+
+    def test_legacy_explicit_wem_survives_passive_page_load(self):
+        self.config.mkdir()
+        file = self.config / "profile.sqlite3"
+        with closing(sqlite3.connect(file)) as db, db:
+            db.execute(
+                "CREATE TABLE settings(name TEXT PRIMARY KEY, value TEXT NOT NULL)"
+            )
+            db.execute("INSERT INTO settings VALUES (?,?)", ("format", '"wem"'))
+        before = file.read_bytes()
+        self.assertEqual(profile.read()["settings"]["format"], "wem")
+        self.assertEqual(cli_config.execute("get")["config"]["format"], "original")
+        self.assertEqual(file.read_bytes(), before)
+        self.assertFalse((self.config / "settings.json").exists())
 
     def test_original_export_skips_bad_sample_but_saving_still_checks_it(self):
         self.config.mkdir()
@@ -199,7 +235,8 @@ class PreferenceTests(unittest.TestCase):
                 }
             )
         self.assertEqual(profile.read()["settings"]["theme"], "hextech")
-        self.assertEqual(profile.read()["settings"]["format"], "wem")
+        self.assertNotIn("format", profile.read()["settings"])
+        self.assertEqual(preferences.read().values["format"], "original")
         with preferences.edit() as prefs:
             prefs.save({"log.level": "debug"})
         with self.assertRaises(diagnostics.Conflict):

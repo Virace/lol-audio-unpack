@@ -252,16 +252,25 @@ def _write_group(writer, group, result, dispatch):
         raise dispatch.failure
 
 
-def _write(writer, paths, result, update):
+def _write(writer, paths, result, update, check_active):
     try:
+        if check_active:
+            check_active()
         with file_jobs.executor(len(paths)) as submit:
             dispatch = file_jobs.Dispatch(submit)
             for group in writer.reuse.blocks(paths):
                 _write_group(writer, group, result, dispatch)
                 if len(writer.reuse.pending) >= 1024:
                     writer.checkpoint()
-                if update:
-                    update()
+                # 取消不能等下一次定时进度。已完成的一组仍需提交原件关系和成品凭据。
+                try:
+                    if check_active:
+                        check_active()
+                    if update:
+                        update()
+                except KeyboardInterrupt:
+                    writer.checkpoint()
+                    raise
         writer.checkpoint()
     finally:
         if writer.originals:
@@ -282,6 +291,7 @@ def export_files(
     products=None,
     names=None,
     decoders=None,
+    check_active=None,
 ):
     # 精确勾选一个同号位置时仍按完整目录命名，避免与同号的其他来源冲突。
     if pairs is None:
@@ -295,7 +305,9 @@ def export_files(
     ):
         # 在线查询的关系迭代器还要供增量入库消费。离线清单已有完整的事件列表。
         relations = list(relations)
-    names = names or ExportNames(options, result, for_library=True)
+    names = names or ExportNames(
+        options, result, for_library=True, merge=bool(products and products.merge)
+    )
     paths = destinations(
         options, locations, pairs, relations, retry_files, result, names=names
     )
@@ -306,7 +318,7 @@ def export_files(
     if products is not None:
         stats.update(merged=0, renamed=0, decoded=0)
     else:
-        # CLI 只接受本次规划的确切路径，不能默默改名或合并同内容的不同文件。
+        # 路径式脚本、独立 API 和明确要求分别保存的命令只接受本次规划的确切路径。
         products = Products(merge=False, automatic=False)
         if options.unified:
             stats["decoded"] = 0
@@ -336,7 +348,7 @@ def export_files(
         ):
             pool = decoders.for_target(remaining)
         writer = _Writer(reuse, client, elapsed, pool)
-        _write(writer, paths, result, update)
+        _write(writer, paths, result, update, check_active)
     except (Exception, KeyboardInterrupt) as exc:
         if isinstance(exc, KeyboardInterrupt) or stop_reason(exc):
             stats["unstarted"] = (

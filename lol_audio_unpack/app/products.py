@@ -205,7 +205,8 @@ class Products:
             scheduled.add(key)
             row["decodes"] = 1
             return PendingWave(ready, partial(submit.run, self.save, *args))
-        if not self.automatic:
+        # 需要按内容合并时，不能让并发写出的顺序决定最终名称。自动避让重名是另一项选择。
+        if not self.automatic and not self.merge:
             return submit(self.save, *args)
         # WEM 自动名末尾是媒体编号或来源后缀，与避让编辑版的 12 位摘要不同。
         if row["format"] != "wem" or options.filename:

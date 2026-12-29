@@ -225,6 +225,8 @@ def _stats(result, text):
             + text("失败", "Failed")
             + f" {batch['unavailable']}"
         )
+        if batch.get("merged"):
+            yield text("已合并重复项", "Duplicates merged") + f"  {batch['merged']}"
         if batch.get("unstarted"):
             yield text("未开始文件", "Files not started") + f"  {batch['unstarted']}"
     if result.get("baseline_complete") is False:

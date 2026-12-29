@@ -87,6 +87,14 @@ class RestoredSelection(list):
             self.layout_names[key] = row["_layout_names"]
 
 
+class SubmittedSelection(list):
+    """本次请求的原始行供统计，进度、交付与历史共享同一份按来源核实的选择。"""
+
+    def __init__(self, items):
+        super().__init__(items)
+        self.by_scope = group_positions(items)
+
+
 class SavedSelection(RestoredSelection):
     """批量重跑按当时的位置取用，不重新展开整位英雄或后来入库的声音。"""
 
@@ -115,6 +123,8 @@ def keep_ogg(items):
 
 def group_positions(items):
     """同一查询内每个位置只交付一次，以首次勾选的事件命名。"""
+    if isinstance(items, SubmittedSelection):
+        return items.by_scope
     if isinstance(items, SavedSelection):
         return items.groups()
     groups = {}
