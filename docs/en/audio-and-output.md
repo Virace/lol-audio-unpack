@@ -28,7 +28,7 @@ An original may already be saved when conversion or export fails. Check `origina
 
 ## WAV files across platforms
 
-Your saved format takes priority. With no saved preference, the new local workbench starts on WAV. The CLI and older pages keep originals by default. For directory exports, `wav` converts WEMs to WAV and `both` keeps both formats. Both options keep lobby OGGs in their original format, once per track. To convert one OGG to WAV, [select its exact location](api/cli_api.md#multi-source-media) and use `--wav FILE`.
+Your saved format takes priority. With no saved preference, the local workbench starts on WAV when connected to the new service. The CLI keeps originals by default. For directory exports, `wav` converts WEMs to WAV and `both` keeps both formats. Both options keep lobby OGGs in their original format, once per track. To convert one OGG to WAV, [select its exact location](api/cli_api.md#multi-source-media) and use `--wav FILE`.
 
 WAV conversion defaults to PCM16. For mono and stereo Wwise Vorbis WEMs, the same input and sample format produced byte-identical WAV files on Windows x64 and Linux x86_64 in our checks. With `auto`, these tracks use Float32. Other codecs, surround sound and macOS arm64 still need separate verification.
 
