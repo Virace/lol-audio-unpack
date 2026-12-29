@@ -86,7 +86,11 @@ Switching between your game source and **Library** clears the search and keeps s
 
 Click a row to play it. Use ↑ and ↓ to move between tracks and Space to pause or resume. Seek on the waveform even while a long track is loading. The player shows duration, sample rate, channels and source details. Select a playback speed or play order. Under **Settings → Player**, you can enable A/B looping or choose an audio device where supported. Looping leaves exports at full length.
 
-Click the heart to save the original and mark it as a favorite. Removing a favorite keeps the original. By default, browsing and listening alone leave the library unchanged. You can enable automatic saving in **Settings → Storage & export**. Saving while browsing long lists may use substantial disk space.
+Click the heart to save the original and mark it as a favorite. Removing a favorite keeps the original.
+
+Newer pages that support saving complete WEM files keep them as you browse or listen. Seeing a duration alone does not guarantee that the original is available offline. Favorite or export a clip to make sure you can use it offline. If saving fails, you can still listen to audio already loaded. Browsing long lists can use substantial disk space and CDN traffic.
+
+Older pages leave automatic saving off by default. Choose browsing, playback or both in **Settings → Storage & export**. An upgrade keeps your saved choice, including off.
 
 ## Export tracks
 

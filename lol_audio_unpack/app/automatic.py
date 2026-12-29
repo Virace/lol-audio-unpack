@@ -4,6 +4,7 @@ import json
 import re
 from collections import defaultdict
 from contextlib import closing, contextmanager
+from dataclasses import replace
 from functools import cache, partial
 from pathlib import Path
 from threading import Lock
@@ -412,7 +413,7 @@ class Originals:
                 return None
         return old["sha256"]
 
-    def prepare_group(self, pairs, submit, *, buffered=None):
+    def prepare_group(self, pairs, submit, *, buffered=None, ready=None):
         """先查库，再为本批未登记的 CDN 位置准备分片。已入库的原件仍按摘要复核。"""
         if self.coverage:
             self.coverage.finish_group()
@@ -439,28 +440,48 @@ class Originals:
                     schedule,
                     defer if self.remote else publish,
                     reads,
+                    buffered.get(len(jobs)) if buffered else None,
                 )
             )
         prepared = {}
         if missing and not (dispatch and dispatch.failure is not None):
             if self.media:
-                prepared = self.media.prepare(
-                    ((i, pairs[i][1]) for i in missing),
-                    root=self.objects.root.parent,
-                    submit=submit,
-                    buffered=buffered,
+                # 可见行把同次已核的分片和完整字节一起带来，不能再规划或预读一次。
+                prepared = ready or {}
+                remaining = (
+                    [i for i in missing if i not in prepared] if prepared else missing
                 )
+                if remaining:
+                    planned = self.media.prepare(
+                        ((i, pairs[i][1]) for i in remaining),
+                        root=self.objects.root.parent,
+                        submit=submit,
+                        buffered=buffered,
+                    )
+                    prepared = prepared | planned if prepared else planned
             elif len(missing) > 1:
-                prefetch_media(self.client, (pairs[index] for index in missing))
+                # 手填地址等非索引来源也只准备缺口，已交给写库的原件不再回源。
+                absent = (
+                    [i for i in missing if i not in buffered] if buffered else missing
+                )
+                if len(absent) > 1:
+                    prefetch_media(self.client, (pairs[index] for index in absent))
         for index, action in missing.items():
             jobs[index] = file_jobs.defer_errors(action, prepared.get(index))
         return jobs
 
-    def _prepare(self, number, clip, schedule, publish, reads):
+    def _prepare(self, number, clip, schedule, publish, reads, buffered=None):
         """在请求线程读 WAD 和查索引，独立发布原件。调用返回的函数才登记成功。"""
         if "recovery_issue" in clip.location:
             return clip.read
         key, item, origin, old, indexed = _registration(self, number, clip)
+        if buffered is not None:
+            # 探测和试听的原件由持有读取权的调用方提供。先比对已存证据，禁止错件补关系。
+            if clip.span:
+                clip.span.checked(buffered)
+            if old and fingerprint(buffered) != old["sha256"]:
+                raise error("original_content_conflict")
+            clip = replace(clip, load=lambda: buffered)
         if old:
             address = old["sha256"], old["bytes"], bool(old.get("lobby"))
             if address not in reads:

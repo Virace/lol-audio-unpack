@@ -68,7 +68,9 @@
 
 [打包器](tools/package_app.py)只用明确选定的工作台清单或构建记录。发布准备按协议版本、资源格式和渠道选择一次，记录 Server 提交、有效源码与锁文件摘要、Web 来源及摘要。平台任务复用同一份输入，按 `uv.lock` 核对 `league-tools`、`lol-audio-event-semantics` 和 `pyvgmstream` 的发行文件，另核对 `riotmanifest` 和 `urllib3`。五项依赖在三平台均已锁定 wheel。若语义库缺少 macOS arm64 wheel，可从锁内源码包构建并记录原始来源。打包前核对实际导入和安装清单，同一包内的命令行加载三库并执行语义检索，工作台加载页面和清单依赖。仅试换页面时[核对并复用旧冻结程序](tools/release_packages.py)，替换页面、工作台许可和 BUILD.json，试包另存，原发行每平台仅一件。文档站使用主仓独立的品牌图标。
 
-页面状态、交互与组件见[工作台界面实现](https://github.com/Virace/lol-audio-unpack-workbench/blob/main/PROJECT_DESIGN.md)。游戏目录的常规探测与试听优先复用内存结果，缺项从当前游戏文件按位置取。不为普通试听扫描库或写入索引。批量探测先校验每行的媒体 ID 和来源，再合并重复位置读取，按原顺序返回各行结果。开启自动保存时只登记已核实的位置。
+页面状态、交互与组件见[工作台界面实现](https://github.com/Virace/lol-audio-unpack-workbench/blob/main/PROJECT_DESIGN.md)。批量探测先校验每行的媒体 ID 和来源，再合并重复位置读取，按原顺序返回各行结果。旧只读请求不写库，旧 `save:true` 仍可主动补取原件。
+
+支持 `retainWem` 的本机端接受参数与试听请求的 `save:false, retain_wem:true`。[读取](lol_audio_unpack/web/media_reads.py)按当前库、来源与位置合并在途请求。参数命中直接返回，缺项依次查短缓存、已登记且能复核的原件和当前来源。[保存](lol_audio_unpack/web/loaded_wem.py)只接收本次取得的完整 WEM，沿用同批分片证明。大厅 OGG、预载前缀不触发保存。参数的 `retention` 与时长分开，试听沿用 `preview-save`。只有复核到库中原件或位置和事件提交成功才报 `saved`，仅有时长时回 `skipped`，失败回 `failed` 和排查编号。切库后不再沿用旧库的读写结果。
 
 - [封面](lol_audio_unpack/web/artwork.py) 从默认资料包按单款皮肤或地图唯一的默认模式读取原画或组队背景。地图图标按同一模式取默认与选中两态。服务端按资料包文件身份缓存一份地图图标集和至多 8 张封面，每张图片不超过 4 MiB。素材缺失时保留地图编号、隐藏封面。
 - 工作台 API 1.0 的 `skinArt` 能力在 `cover` 上增加可选的 `skin_art`。用名单中的英雄内部别名和单个皮肤序号，按当前客户端声明取居中原画、加载图或方形图。离线、身份不符或缺图时返回 204。炫彩取自身 PNG。经典炫彩的图片条目缺失时，只有英雄和炫彩的关联 ID、内容 ID 均吻合才读取同客户端普通模式的同款炫彩。跨包同路径需逐字节相同，仍限制每张 4 MiB。最近 8 位英雄按默认资料包身份缓存位置，未压缩图片按区间读取，压缩图片交回格式库。仅在请求期间持有文件。预览栏开关和预览图类型通过 `profile` 保存，不参与声音查询或导出。

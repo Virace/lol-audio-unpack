@@ -56,6 +56,7 @@ def describe() -> dict:
         "gameNames",
         "parameters",
         "autoSave",
+        "retainWem",
         "sharing",
         "family",
         "classicChampions",

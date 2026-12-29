@@ -1,8 +1,7 @@
 """按用户选中的来源读取原件，复用已核实的目录、事件与探测结果。"""
 
 import sqlite3
-from contextlib import ExitStack, contextmanager
-from dataclasses import replace
+from contextlib import ExitStack, contextmanager, nullcontext
 from functools import partial
 from pathlib import Path
 
@@ -14,8 +13,8 @@ from ..lookup.game_files import GamePath
 from ..lookup.query import query, select
 from ..lookup.resources import Client, identity
 from ..messages import error, error_fields
-from . import cache
-from .manifest_sessions import check_cancelled
+from . import cache, loaded_wem
+from .manifest_sessions import check_cancelled, library_generation
 from .media_scope import (
     active_supplement,
     checked_request,
@@ -117,24 +116,31 @@ def _media(args):
 
 def _generation(args):
     media = _media(args)
-    return media.cache.library_generation if media else None
+    return media.cache.library_generation if media else library_generation()
 
 
-def _selection(args, evidence, stamp, scope, keys, client, save):
+def _selection(
+    args, evidence, stamp, scope, keys, client, save, capture=None, *, linking=False
+):
     """按原选择核对位置。登记事件时还必须有同一来源已解析的完整关系。"""
     positions = cache.positions.get(scope) or {}
-    linked = cache.relations.get(scope) if save else None
-    if (not save or linked is not None) and all(positions.get(k) for k in keys):
+    linked = cache.relations.get(scope) if save or capture is not None else None
+    if (not (save or linking) or linked is not None) and all(
+        positions.get(k) for k in keys
+    ):
         client.stamps.update(evidence["client"].stamps)
         reads = ranges.Reads(client.stack, client.stamps)
         clips = {p: reads.clip(positions[p], p[0]) for p in keys}
-        if not save:
+        if linked is None:
             return clips, {}, None
         result = {**evidence["result"], **linked.context}
         relations = linked.rows
         errors = {}
     else:
         locations, relations, result = _lookup(args, client, stamp, scope)
+        if (save or capture is not None) and not result.get("unresolved"):
+            relations = tuple(relations)
+            remember_links(scope, locations, relations, result)
         clips, errors = {}, {}
         for pair in keys:
             try:
@@ -145,10 +151,12 @@ def _selection(args, evidence, stamp, scope, keys, client, save):
     if save and clips:
         pairs = [(n, clip) for (n, _), clip in clips.items()]
         store = automatic.Originals(args, client, result, pairs, relations)
+    if capture is not None:
+        capture.bind(client, result, clips, relations)
     return clips, errors, store
 
 
-def _loads(args, client, group, store, buffers):
+def _loads(args, client, group, store, buffers, capture=None):
     """按同一批位置规划，错误仍由各位置按请求顺序领取。"""
     if store:
         pairs = []
@@ -156,36 +164,34 @@ def _loads(args, client, group, store, buffers):
         for pair, clip in group:
             if (data := buffers.get(pair)) is not None:
                 buffered[len(pairs)] = data
-                clip = replace(clip, load=lambda raw=data: raw)
             pairs.append((pair[0], clip))
         return store.prepare_group(pairs, partial, buffered=buffered)
     media = _media(args)
     reads = media.prepare(group) if media else {}
+    if capture is not None:
+        capture.planned.update(reads)
     return [
         partial(reads[pair].read, client) if pair in reads else clip.read
         for pair, clip in group
     ]
 
 
-def _registered(args, evidence, keys, save, generation):
-    """保存和离线读必须查库。官方清单允许在试听时只读查找已有位置。"""
+def _registered(args, evidence, keys, save, generation, *, reuse=False):
+    """旧目录只读不查库。新页面和已核实的官方清单可按目标、输入与位置复用。"""
+    if not keys:
+        return None, {}
     if save or args.offline:
         return automatic.stored(args, keys, **evidence)
-    if generation is not None:
+    if reuse or (generation is not None and _media(args)):
         try:
             return automatic.stored(args, keys, **evidence)
-        except OSError, sqlite3.Error, ValueError:
+        except OSError, sqlite3.Error, ValueError, KeyError, TypeError:
             # 只读探测时未能取得位置就继续查目标清单。已找到的原件仍须通过内容校验。
             pass
     return None, {}
 
 
-@contextmanager
-def _audio(args, evidence, stamp, keys, *, save, payload=None):
-    """本地游戏目录保留原读取约束。只有已核实的 CDN 会话可只读复用当前库。"""
-    scope = scope_key(args, stamp)
-    generation = _generation(args)
-    folder, hits = _registered(args, evidence, keys, save, generation)
+def _verified_hits(args, scope, hits):
     if proof := active_supplement(args):
         # 必须先按当前选择找回已核实的位置，不能让旧版登记绕过这次来源复核。
         hits = {k: v for k, v in hits.items() if k[0] not in proof.ids}
@@ -202,27 +208,104 @@ def _audio(args, evidence, stamp, keys, *, save, payload=None):
                 or span.expected == clip.location["sha256"]
             )
         }
+    return hits
+
+
+def _buffers(keys, scope, generation, save, payload, sharing):
+    buffers = {}
+    probed = {}
+    for pair in keys:
+        # 后台保存持有本次试听的同一份字节，不受探测缓存淘汰影响。
+        if payload is not None:
+            buffers[pair] = payload
+        elif prior := (sharing and sharing[pair].result) or cache.probes.get(
+            (scope, generation, *pair)
+        ):
+            if save:
+                buffers[pair] = prior[0]
+            else:
+                probed[pair] = prior
+    return buffers, probed
+
+
+def _read_hit(args, clip, *, local_fallback):
+    try:
+        return clip.read()
+    except FileNotFoundError:
+        if args.offline:
+            raise
+    except ValueError, OSError:
+        # 明确打开的本机目录仍可独立播放。损坏原件不能当成命中，也不能覆盖。
+        if not local_fallback or isinstance(args.client, GamePath) or args.offline:
+            raise
+    return None
+
+
+def _shared_read(read, slots, hits, scope, generation, capture, number, source):
+    pair = number, source
+    result = read(number, source)
+    check_cancelled()
+    # 短缓存只保存字节。另一次请求不能沿用之前的入库结论。
+    if slots[pair].users > 1:
+        slots[pair].result = tuple(result)
+    if pair in hits:
+        cache.probes.put((scope, generation, *pair), tuple(result))
+    if capture is not None:
+        capture.add(pair, result[0], result[1])
+    return result
+
+
+def _commit(capture, args, evidence, stamp, scope, keys, client):
+    check_cancelled()
+    try:
+        if capture.context is None:
+            _selection(
+                args,
+                evidence,
+                stamp,
+                scope,
+                keys,
+                client,
+                False,
+                capture,
+                linking=True,
+            )
+        capture.commit(args)
+    except Exception as exc:  # noqa: BLE001  保留时长，保存错误单独交给页面。
+        check_cancelled()
+        capture.failed(capture.pending, exc)
+    finally:
+        capture.pending.clear()
+        capture.planned.clear()
+
+
+@contextmanager
+def _audio(
+    args, evidence, stamp, keys, *, save, payload=None, capture=None, sharing=None
+):
+    """先查本次有权读取的字节。普通只读和显式保存保留各自的来源校验。"""
+    scope = scope_key(args, stamp)
+    generation = _generation(args)
     with ExitStack() as stack:
         client = Client(stack)
         loads = {}
-        buffers = {}
-        probed = {}
         selected = errors = originals = None
-        for pair in keys:
-            # 后台保存持有本次试听的同一份字节，不受探测缓存淘汰影响。
-            if payload is not None:
-                buffers[pair] = payload
-            elif prior := cache.probes.get((scope, generation, *pair)):
-                if save:
-                    buffers[pair] = prior[0]
-                else:
-                    probed[pair] = prior
+        buffers, probed = _buffers(keys, scope, generation, save, payload, sharing)
+
+        lookup = [p for p in keys if p not in probed] if sharing else keys
+        folder, hits = _registered(
+            args, evidence, lookup, save, generation, reuse=bool(sharing)
+        )
+        hits = _verified_hits(args, scope, hits)
 
         def prepare_group(first):
             nonlocal selected, errors, originals
+            # 沿用 file_jobs 的输入预算，超大音乐不在同批保留多份。
+            if selected is not None and capture is not None and capture.pending:
+                _commit(capture, args, evidence, stamp, scope, keys, client)
             if selected is None:
                 selected, errors, originals = _selection(
-                    args, evidence, stamp, scope, keys, client, save
+                    args, evidence, stamp, scope, keys, client, save, capture
                 )
             if first in errors:
                 raise errors[first]
@@ -234,23 +317,25 @@ def _audio(args, evidence, stamp, keys, *, save, payload=None):
             group = next(
                 file_jobs.blocks(remaining, lambda row: row[1].location["bytes"])
             )
-            jobs = _loads(args, client, group, originals, buffers)
+            jobs = _loads(args, client, group, originals, buffers, capture)
             for (pair, clip), job in zip(group, jobs, strict=True):
                 loads[pair] = job, clip.location
                 selected.pop(pair)
 
         def read(number, source):
             pair = number, source
-            if clip := hits.get(pair):
-                try:
-                    return (
-                        clip.read(),
-                        clip.location,
-                        folder.name if save or args.offline else generation,
-                    )
-                except FileNotFoundError:
-                    if args.offline:
-                        raise
+            if (clip := hits.get(pair)) and (
+                data := _read_hit(args, clip, local_fallback=bool(sharing))
+            ):
+                if sharing and loaded_wem.complete(data, clip.location):
+                    if capture is not None:
+                        capture.verified.add(pair)
+                    return loaded_wem.LibraryRead(data, clip.location, generation)
+                return (
+                    data,
+                    clip.location,
+                    folder.name if save or args.offline else generation,
+                )
             if args.offline:
                 raise error("library_track_missing")
             key = scope, generation, number, source
@@ -268,19 +353,35 @@ def _audio(args, evidence, stamp, keys, *, save, payload=None):
             cache.probes.put(key, result)
             return result
 
-        yield read
+        if sharing:
+            yield partial(_shared_read, read, sharing, hits, scope, generation, capture)
+        else:
+            yield read
         client.check()
         if not args.offline:
             evidence["client"].check()
+        if capture is not None and capture.pending:
+            _commit(capture, args, evidence, stamp, scope, keys, client)
 
 
 def _single(item, *, save, payload=None):
     evidence = {}
     args = prepare(checked_request(item["scope"], item["stamp"], evidence))
     pair = (item["id"], item["source"])
-    with _audio(
-        args, evidence, item["stamp"], [pair], save=save, payload=payload
-    ) as read:
+    shared = loaded_wem.requested(item) and not args.offline
+    scope = scope_key(args, item["stamp"]), _generation(args)
+    with (
+        loaded_wem.sharing(scope, [pair]) if shared else nullcontext() as slots,
+        _audio(
+            args,
+            evidence,
+            item["stamp"],
+            [pair],
+            save=save,
+            payload=payload,
+            sharing=slots if not save else None,
+        ) as read,
+    ):
         result = read(*pair)
         if payload is not None and result[0] != payload:
             raise error("preview_original_mismatch")
@@ -331,53 +432,71 @@ def _probe_error(exc, save_error):
 
 def parameters(data):
     """同一批可见行只查一次目录。读取原件的流信息，不解码 PCM。"""
-    from pyvgmstream import DecodeConfig, PyVGMStreamError
-
     items = data["items"]
     if not isinstance(items, list) or not 1 <= len(items) <= 16:
         raise error("probe_count_invalid")
     evidence = {}
     args = prepare(checked_request(data["scope"], data["stamp"], evidence))
     save = data.get("save") is True and not args.offline
+    capture = (
+        loaded_wem.LoadedWems()
+        if loaded_wem.requested(data) and not args.offline
+        else None
+    )
     scope = scope_key(args, data["stamp"]), _generation(args)
     # 先验证再查缓存，避免布尔值或浮点数命中同值的整数 ID。
     values = [None] * len(items)
-    pending = {}
-    known = {}
+    groups = {}
     for index, item in enumerate(items):
         try:
             pair = media_position(item)
         except ValueError as exc:
             values[index] = _probe_error(exc, save)
+            if capture:
+                values[index]["retention"] = {"status": "skipped"}
             continue
-        if pair not in known:
-            known[pair] = cache.parameters.get((scope, *pair))
-        if known[pair] and not save:
-            values[index] = known[pair]
-        else:
-            pending.setdefault(pair, []).append(index)
-    if not pending:
-        return values
-    config = DecodeConfig(ignore_loop=True)
-    with _audio(args, evidence, data["stamp"], pending, save=save) as read:
-        for pair, indices in pending.items():
+        groups.setdefault(pair, []).append(index)
+    with loaded_wem.sharing(scope, groups) if capture else nullcontext() as slots:
+        known = {pair: cache.parameters.get((scope, *pair)) for pair in groups}
+        pending = [pair for pair in groups if save or not known[pair]]
+        if pending:
+            with _audio(
+                args,
+                evidence,
+                data["stamp"],
+                pending,
+                save=save,
+                capture=capture,
+                sharing=slots,
+            ) as read:
+                _probe_pending(read, pending, known, save)
             check_cancelled()
-            available = False
-            try:
-                raw, location, _ = read(*pair)
-                available = True
-                value = known[pair] or _probe_info(raw, location, pair[0], config)
-            except (OSError, EOFError, ValueError, PyVGMStreamError) as exc:
-                check_cancelled()
-                value = _probe_error(exc, save and not available)
+            for pair in pending:
+                if "error" not in known[pair]:
+                    cache.parameters.put((scope, *pair), known[pair])
+        for pair, indices in groups.items():
+            value = known[pair]
+            if capture:
+                value = capture.report(pair, value)
             for index in indices:
                 values[index] = value
-    check_cancelled()
-    for pair, indices in pending.items():
-        value = values[indices[0]]
-        if "error" not in value:
-            cache.parameters.put((scope, *pair), value)
     return values
+
+
+def _probe_pending(read, pending, known, save):
+    from pyvgmstream import DecodeConfig, PyVGMStreamError
+
+    config = DecodeConfig(ignore_loop=True)
+    for pair in pending:
+        check_cancelled()
+        available = False
+        try:
+            raw, location, _ = read(*pair)
+            available = True
+            known[pair] = known[pair] or _probe_info(raw, location, pair[0], config)
+        except (OSError, EOFError, ValueError, PyVGMStreamError) as exc:
+            check_cancelled()
+            known[pair] = _probe_error(exc, save and not available)
 
 
 def _probe_info(raw, location, number, config):

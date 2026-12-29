@@ -19,6 +19,14 @@ from .manifest_input import ManifestInput, invalid, unavailable
 _current = ContextVar("manifest_request", default=None)
 
 
+def library_generation():
+    """同一服务内，目录和清单请求随当前媒体库一起失效。"""
+    owner = _current.get()
+    if owner and owner.store:
+        return owner.store.cache.library_generation
+    return None
+
+
 def failed_ranges():
     """重复读取的失败预算仅在当前请求或后台任务中共享。"""
     owner = _current.get()
