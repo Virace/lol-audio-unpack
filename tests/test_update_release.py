@@ -2,6 +2,7 @@
 
 import errno
 import json
+import os
 import sys
 import unittest
 from base64 import b64encode
@@ -11,6 +12,7 @@ from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
+from urllib.error import HTTPError
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
@@ -21,9 +23,44 @@ TOOLS = Path(__file__).resolve().parents[1] / "tools"
 with patch.object(sys, "path", [str(TOOLS), *sys.path]):
     import release_plan
     import release_update
+    import workbench_releases as web
 
 
 class UpdateReleaseTests(unittest.TestCase):
+    def test_ci_waits_once_for_public_release_list_before_locking(self):
+        url = "https://api.github.com/repos/Virace/lol-audio-unpack-workbench/releases?per_page=100&page=1"
+        headers = {"X-RateLimit-Reset": "1100", "X-RateLimit-Remaining": "0"}
+        limited = HTTPError(url, 403, "Forbidden", headers, None)
+        with (
+            patch.dict(os.environ, GITHUB_ACTIONS="true"),
+            patch("time.time", return_value=1000),
+            patch("time.sleep") as sleep,
+            patch.object(web, "build_opener") as build,
+        ):
+            opening = build.return_value.open
+            response = MagicMock(status=200)
+            response.read.return_value = b"[]"
+            opening.side_effect = [limited, nullcontext(response)]
+            self.assertEqual(web.download_public(url, 32), b"[]")
+            sleep.assert_called_once()
+            self.assertGreater(sleep.call_args.args[0], 100)
+            self.assertEqual(
+                [c.args[0].full_url for c in opening.call_args_list], [url, url]
+            )
+            opening.side_effect = [limited, limited]
+            with self.assertRaisesRegex(ValueError, "限流"):
+                web.download_public(url, 32)
+            sleep.reset_mock()
+            opening.side_effect = limited
+            with self.assertRaisesRegex(ValueError, "限流"):
+                web.download_public("https://github.com/example.zip", 32)
+            with (
+                patch.dict(os.environ, GITHUB_ACTIONS="false"),
+                self.assertRaisesRegex(ValueError, "限流"),
+            ):
+                web.download_public(url, 32)
+            sleep.assert_not_called()
+
     def setUp(self):
         self.key = Ed25519PrivateKey.generate()
         self.public = self.key.public_key().public_bytes_raw()
