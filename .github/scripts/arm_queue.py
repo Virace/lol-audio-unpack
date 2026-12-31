@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 import time
 from datetime import datetime
 
@@ -22,14 +23,19 @@ def api(path: str, payload: dict | None = None) -> dict:
     ]
     if payload is not None:
         command.extend(["--method", "POST", "--input", "-"])
-    result = subprocess.run(
-        command,
-        text=True,
-        check=True,
-        stdout=subprocess.PIPE,
-        timeout=30,
-        input=json.dumps(payload) if payload is not None else None,
-    )
+    try:
+        result = subprocess.run(
+            command,
+            text=True,
+            check=True,
+            capture_output=True,
+            timeout=30,
+            input=json.dumps(payload) if payload is not None else None,
+        )
+    except subprocess.CalledProcessError as exc:
+        if exc.stderr:
+            print(exc.stderr.rstrip(), file=sys.stderr)
+        raise
     return json.loads(result.stdout.strip() or "{}")
 
 
@@ -78,13 +84,25 @@ def arm_job(path: str) -> dict | None:
     return active[0]
 
 
+def dispatched_run(path: str) -> dict:
+    """刚派发的运行可能暂时不可见。只重读同一编号，不重复派发。"""
+    for delay in (1, 2, 4):
+        try:
+            return api(path)
+        except subprocess.CalledProcessError as exc:
+            if "(HTTP 404)" not in (exc.stderr or ""):
+                raise
+            time.sleep(delay)
+    return api(path)
+
+
 def wait_for_arm(run_id: str, queue_seconds: int) -> bool:
     """仅本次主动取消且确认全程未分配机器时返回 False。"""
     path = f"runs/{run_id}"
     waiting_since = time.monotonic()
     cancelled_job = None
+    run = dispatched_run(path)
     while True:
-        run = api(path)
         if (
             run["head_sha"] != os.environ["GITHUB_SHA"]
             or run["run_attempt"] != 1
@@ -126,6 +144,7 @@ def wait_for_arm(run_id: str, queue_seconds: int) -> bool:
             cancelled_job = job["id"]
             waiting_since = time.monotonic()
         time.sleep(10)
+        run = api(path)
 
 
 def main() -> None:
