@@ -104,7 +104,9 @@ Directory exports use `export` or `--export` and default to `exports/` under the
 
 A regular directory export merges identical files of the same format within that job. If two different WEMs produce identical WAVs, `both` keeps both WEMs and one WAV. The library keeps the originals and their event links. Previous exports stay on disk.
 
-`--group-type` groups by audio type and `--group-event` by event, with type first when combined. A sound linked to multiple events is written under each event. For a single recording, set `--filename NAME` without a path. LAU adds the extension. `--hardlink` works for originals on the same volume. Editing a hard link in place changes the library original too.
+`--group-type` groups by audio type and `--group-event` by event, with type first when combined. A sound linked to multiple events is written under each event. For a single recording, set `--filename NAME` without a path. LAU adds the extension.
+
+The CLI exports originals as separate copies by default. With `--hardlink`, both folders must be on the same volume and the file system must support hard links. In-place edits change the library original too. When switching between copies and hard links, the CLI keeps the existing file and reports a name conflict even if the content matches. Choose another folder with `--output` or a different name for a single recording.
 
 Previewing, saving or exporting from a game or CDN also saves the originals. See [Media Library and Exports](../audio-and-output.md).
 

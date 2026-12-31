@@ -164,7 +164,7 @@ output/
 
 `collect --to DIR` creates `library.json` directly inside `DIR`. Wait for active writes to finish and copy the whole library. The manifests need `objects/` to provide audio. Originals need `versions/` to retain their patch and event links.
 
-Single-file saves refuse to overwrite files. Directory exports reuse matching files and report conflicts on different content at the same path. Keep edits in a separate folder. Editing in place and restoring the original size and modification time can hide a change from reuse checks. Editing files under `objects/` or hard-linked exports changes the library itself.
+Single-file saves refuse to overwrite files. Directory exports reuse matching files. The CLI keeps the existing file and reports a conflict if the content differs or if you switch between a hard link and a separate copy at the same path. Choose a different folder to keep both. Editing files under `objects/` or hard-linked exports changes the library itself. Restoring a copy's original size and modification time after editing can hide the change from reuse checks.
 
 In the workbench, opening an existing library switches the active source. Changing the storage location in Settings moves the library, leaving previous exports in place.
 
