@@ -3,7 +3,6 @@
 from copy import copy
 from functools import partial
 from hashlib import sha256
-from pathlib import Path
 
 from ..failures import stop_reason
 from ..lookup.resources import identity
@@ -66,19 +65,20 @@ class _Writer:
         self.check()
         self.reuse.flush()
 
+    def _copy(self, path, *, clip, digest, data):
+        # 已有同内容文件仍可能是上次导出的硬链接。交给原有冲突处理决定避让或报错。
+        created = store(path, data, self.check)
+        if not created and path.samefile(self.reuse.original_path(clip, digest)):
+            raise error("copy_target_linked", FileExistsError, path=str(path))
+        return created
+
     def _raw_writer(self, clip, row):
         if row["format"] == "wav":
             return None
         if not self.options.hardlink:
-            return partial(store, data=self.data, check=self.check)
+            return partial(self._copy, clip=clip, digest=self.digest, data=self.data)
         row["hardlink"] = True
-        original = (
-            self.originals.objects.path(
-                self.digest.hex(), lobby=bool(clip.location.get("lobby"))
-            )
-            if self.originals
-            else Path(clip.location["file"])
-        )
+        original = self.reuse.original_path(clip, self.digest)
         return partial(_link, original=original, check=self.check)
 
     def _hit(self, single, row, source, receipt):
@@ -90,10 +90,16 @@ class _Writer:
             raise error("library_object_changed", path=str(source.path))
         if receipt.frames is not None:
             row.update(frames=receipt.frames, sample_format=receipt.sample_format)
-        if single.hardlink and row["format"] != "wav":
-            row["hardlink"] = True
-            if not path.samefile(source.path):
-                raise error("hardlink_target_conflict", FileExistsError, path=str(path))
+        if row["format"] != "wav":
+            if source.linked(path, receipt.stamp) != single.hardlink:
+                code = (
+                    "hardlink_target_conflict"
+                    if single.hardlink
+                    else "copy_target_linked"
+                )
+                raise error(code, FileExistsError, path=str(path))
+            if single.hardlink:
+                row["hardlink"] = True
         return self.products.reuse(
             single, self.version, row["format"], source.digest, receipt
         )

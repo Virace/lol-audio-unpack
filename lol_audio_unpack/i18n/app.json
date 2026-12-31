@@ -33,6 +33,7 @@
   "export_single_position_required": {"zh": "自定义文件名只能用于一个媒体位置。", "en": "A custom file name can only be used for a single clip from one source."},
   "export_subfolder_link": {"zh": "子目录为链接，拒绝写入 {path}。", "en": "Cannot write to a linked subfolder. Check {path}."},
   "file_already_exists": {"zh": "已有文件，拒绝覆盖 {path}。", "en": "The file {path} already exists. Choose another name or location."},
+  "copy_target_linked": {"zh": "已有文件 {path} 与媒体库原件共用数据。请换个文件名或目录保存独立副本。", "en": "The existing file at {path} is a hard link to the library original. Choose another name or folder to save a separate copy."},
   "file_content_conflict": {"zh": "已有内容与本次不符，拒绝覆盖 {path}。", "en": "The existing file has different content and was left untouched. Check {path}."},
   "folder_path_occupied": {"zh": "目录位置已被文件占用 {path}。", "en": "A file already exists at the folder path {path}."},
   "hardlink_creation_failed": {"zh": "无法创建硬链接，请关闭硬链接后导出。", "en": "Could not create a hard link. Turn off hard links and export again."},

@@ -374,6 +374,49 @@ class ExportReuseTests(unittest.TestCase):
         )
         self.assertFalse(linked.samefile(self.root / "held"))
 
+    def test_copy_rejects_library_link_without_overwriting_either_name(self):
+        first = self.command(hardlink=True)
+        self.assertEqual(first["status"], "ok", first)
+        linked = self.root / "7.wem"
+        original = next((paths.default_root() / "library/objects").rglob("*.wem"))
+        self.assertTrue(linked.samefile(original))
+        # CLI 的已有凭据和手填文件名的无缓存交付，都不能把同字节的链接当成独立副本。
+        for result in (
+            self.command(),
+            self.save(
+                fmt="wem", filename="7", web=products.Products(merge=True, retry=True)
+            ),
+        ):
+            self.assertEqual(
+                result["export_errors"][0]["error_code"], "copy_target_linked"
+            )
+            self.assertTrue(linked.samefile(original))
+            self.assertEqual(original.read_bytes(), b"first")
+        self.assertEqual({p.name for p in self.root.iterdir()}, {"7.wem", "7.wav"})
+
+    def test_web_automatic_copy_keeps_old_link_and_reuses_separate_file(self):
+        for extension in ("wem", "ogg"):
+            with self.subTest(extension):
+                self.root = self.root.parent / extension
+                if extension == "ogg":
+                    self.locations[7][0].location.update(
+                        source="sample.wad/lobby.ogg", path="lobby.ogg", lobby="sfx"
+                    )
+                first = self.save(fmt="wem", hardlink=True)
+                self.assertEqual(first["status"], "ok", first)
+                linked = self.root / first["files"][0]["file"]
+                self.assertEqual(linked.suffix, "." + extension)
+                result = self.save(fmt="wem", web=products.Products(merge=True))
+                self.assertEqual(result["batch"]["renamed"], 1, result)
+                copied = self.root / result["files"][0]["file"]
+                self.assertFalse(copied.samefile(linked))
+                self.assertEqual(copied.read_bytes(), b"first")
+                again = self.save(fmt="wem", web=products.Products(merge=True))
+                self.assertEqual(again["batch"]["reused"], 1)
+                self.assertEqual(again["files"][0]["file"], copied.name)
+                copied.write_bytes(b"edited")
+                self.assertEqual(linked.read_bytes(), b"first")
+
     def test_missing_file_id_forces_digest_even_at_identical_size_and_time(self):
         def no_file_id(stat):
             return stat.st_dev, 0, stat.st_size, stat.st_mtime_ns

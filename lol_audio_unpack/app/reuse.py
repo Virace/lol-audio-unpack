@@ -20,6 +20,12 @@ class Original:
     stamp: tuple
     verified: bool
 
+    def linked(self, path, stamp):
+        """同卷且文件编号相同才是同一原件，缺少编号时交给文件系统核对。"""
+        if stamp[1] and self.stamp[1]:
+            return stamp[:2] == self.stamp[:2]
+        return path.samefile(self.path)
+
 
 def _same_content(path, current, previous, digest):
     if current[2] != previous[2]:
@@ -75,13 +81,15 @@ class Reuse:
         # 当前批晚出现的命中不能抢占早先尚未读出的原件。实际执行只认已领取的成品。
         self.planned.clear()
 
-    def _original(self, clip, digest, *, loaded=False):
+    def original_path(self, clip, digest):
         if self.originals:
-            path = self.originals.objects.path(
+            return self.originals.objects.path(
                 digest.hex(), lobby=bool(clip.location.get("lobby"))
             )
-        else:
-            path = Path(clip.location["file"])
+        return Path(clip.location["file"])
+
+    def _original(self, clip, digest, *, loaded=False):
+        path = self.original_path(clip, digest)
         if path.is_symlink():
             raise error("library_object_symlink", path=str(path))
         stamp = identity(path.stat())
@@ -194,9 +202,8 @@ class Reuse:
                 self.missing.add(receipt.relative)
             return None
         if (
-            self.options.hardlink
-            and fmt in {"wem", "ogg"}
-            and not path.samefile(source.path)
+            fmt in {"wem", "ogg"}
+            and source.linked(path, current) != self.options.hardlink
         ):
             return None
         if not _same_content(path, current, receipt.stamp, receipt.digest):
