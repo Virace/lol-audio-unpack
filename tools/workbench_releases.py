@@ -1,9 +1,11 @@
 """固定一次选出的工作台版本。仅准备发行输入时允许访问公开仓库。"""
 
 import json
+import os
 import re
 import subprocess
 import sys
+import time
 import tomllib
 from datetime import UTC, datetime
 from hashlib import sha256
@@ -179,7 +181,7 @@ class _GitHubOnly(HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def download_public(url: str, limit: int) -> bytes:
+def download_public(url: str, limit: int, *, retry=True) -> bytes:
     """只下载已核对的 GitHub 地址，限制响应大小与附件跳转域。"""
     request = Request(url, headers={"User-Agent": "lol-audio-unpack-release"})
     try:
@@ -197,6 +199,18 @@ def download_public(url: str, limit: int) -> bytes:
             and reset.isdigit()
         ):
             when = datetime.fromtimestamp(int(reset), UTC)
+            # 首次选版失败时还没有锁可供重跑。仅在 CI 等待一次当前配额窗口结束。
+            delay = int(reset) - time.time()
+            if (
+                retry
+                and os.environ.get("GITHUB_ACTIONS") == "true"
+                and url.startswith(_RELEASES + "?")
+                and 0 < delay <= 3600
+            ):
+                exc.close()
+                print(f"公开版本列表限流，等到 {when} 后重查一次", flush=True)
+                time.sleep(delay + 1)
+                return download_public(url, limit, retry=False)
             raise ValueError(
                 f"GitHub 公开接口限流，请在 {when:%Y-%m-%d %H:%M:%S} UTC 后重试"
             ) from exc

@@ -1,15 +1,51 @@
 """派发成功后，GitHub 的运行详情可能短暂返回 404。"""
 
+import io
 import json
 import os
 import runpy
 import subprocess
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 
 class ArmQueueTests(unittest.TestCase):
+    def test_m2_invalid_json_retries_only_reads(self):
+        script = (
+            Path(__file__).resolve().parents[1] / ".github/scripts/codemagic_arm.py"
+        )
+        api = runpy.run_path(str(script))["api"]
+        opener = Mock()
+
+        def response(data):
+            stream = io.BytesIO(data)
+            stream.status = 200
+            return stream
+
+        with (
+            patch.dict(os.environ, CODEMAGIC_API_TOKEN="test"),
+            patch.dict(api.__globals__, build_opener=Mock(return_value=opener)),
+            patch("time.sleep"),
+        ):
+            opener.open.side_effect = [
+                response(b""),
+                response(b'{"data":{"status":"finished"}}'),
+            ]
+            self.assertEqual(api("builds/123"), {"status": "finished"})
+            for call in opener.open.call_args_list:
+                request = call.args[0]
+                self.assertEqual(request.get_method(), "GET")
+                self.assertEqual(
+                    request.full_url, "https://codemagic.io/api/v3/builds/123"
+                )
+            for body, count in [(None, 3), ({}, 1)]:
+                opener.reset_mock()
+                opener.open.side_effect = [response(b"<html>") for _ in range(4)]
+                with self.assertRaises(json.JSONDecodeError):
+                    api("builds/123", body)
+                self.assertEqual(opener.open.call_count, count)
+
     def test_dispatched_run_visibility(self):
         script = Path(__file__).resolve().parents[1] / ".github/scripts/arm_queue.py"
         wait = runpy.run_path(str(script))["wait_for_arm"]

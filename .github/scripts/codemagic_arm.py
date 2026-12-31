@@ -43,7 +43,7 @@ def api(path: str, body: dict | None = None) -> dict:
                 if response.status == 204:
                     return {}
                 return json.load(response)["data"]
-        except OSError as exc:
+        except (OSError, json.JSONDecodeError) as exc:
             if body is not None or attempt == 2:
                 raise
             if isinstance(exc, HTTPError) and exc.code not in {429, 500, 502, 503, 504}:
