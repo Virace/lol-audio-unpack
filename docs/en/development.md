@@ -119,7 +119,7 @@ The build writes one archive to `dist/` for the current platform. It includes a 
 
 Windows includes `lau-web.bat`. Linux and macOS include an executable `lau-web` script. Both call the adjacent program with `web`, preserving the caller’s working directory, arguments and exit code. In scripts, use `lau.exe web` or `./lau web`. New builds record `launcher_layout: "unified"` in `BUILD.json`.
 
-Use `--release-tag v4.0.0-pre.2` to set the Server version. Its normalized Python version is `4.0.0rc2`.
+Use `--release-tag v4.0.0-pre.3` to set the Server version. Its normalized Python version is `4.0.0rc3`.
 
 Before freezing, the packager checks each native extension’s actual import path and file hash against its installation record. It then runs the bundled `lau --help` from another directory to check the build record, extension loading and launcher forwarding without game files. It also checks the `riotmanifest` extension and `urllib3` and records these dependencies, the update verification libraries and the build environment in `BUILD.json`. The classifier’s `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES` are in `licenses/lol-audio-event-semantics/`.
 

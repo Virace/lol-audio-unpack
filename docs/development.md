@@ -136,7 +136,7 @@ uv run --no-sync python -B tools/package_app.py --workbench $web
 - Windows 的 `lau-web.bat` 和 Linux / macOS 的 `lau-web` 脚本从脚本所在目录调用 `lau web`，保留调用者的工作目录、参数和退出码。脚本调用优先用 `lau.exe web` 或 `./lau web`。新包的 `BUILD.json` 标记 `launcher_layout: "unified"`。
 - 已有同名文件时用 `--output` 指定新目录。`--work-dir` 可另设构建暂存目录。
 - 打包前核对三个共用原生扩展的实际加载路径和安装清单摘要。还会核对 `riotmanifest` 原生扩展与 `urllib3`，在 `BUILD.json` 中记录这些依赖、更新校验依赖和构建环境。从另一目录运行新包的 `lau --help`，核对构建记录、扩展加载和脚本转发，无需游戏文件。事件分类库的 `LICENSE`、`NOTICE` 和 `THIRD_PARTY_NOTICES` 位于 `licenses/lol-audio-event-semantics/`。
-- 按发版标签命名时加 `--release-tag v4.0.0-pre.2`。便携包使用 Server 版本 `4.0.0-pre.2`，Python 包和锁文件中的规范版本号为 `4.0.0rc2`。
+- 按发版标签命名时加 `--release-tag v4.0.0-pre.3`。便携包使用 Server 版本 `4.0.0-pre.3`，Python 包和锁文件中的规范版本号为 `4.0.0rc3`。
 - Linux 打包时用 `readelf`，macOS 的[发布构建](../.github/workflows/release-build.yml)用 `otool`，检查解码扩展是否意外链接了外部 Vorbis 或 Ogg。
 
 ### Apple Silicon 构建与重试
