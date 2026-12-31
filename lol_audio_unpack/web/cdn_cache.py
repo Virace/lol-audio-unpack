@@ -120,6 +120,29 @@ class CacheDatabase:
 
     @contextmanager
     def _database(self, write, *, reader=None):
+        if not write:
+            with self._transaction(False, reader=reader) as db:
+                yield db
+            return
+        from .manifest_sessions import skipped_writes
+
+        skipped = skipped_writes()
+        if self in skipped:
+            raise PermissionError
+        try:
+            with self._transaction(True) as db:
+                yield db
+        except (OSError, sqlite3.Error) as exc:
+            # 其他进程暂时持锁时允许下批重试。不可写只影响这个缓存的写入，已有内容仍可核验。
+            if getattr(exc, "sqlite_errorcode", 0) & 255 not in {
+                sqlite3.SQLITE_BUSY,
+                sqlite3.SQLITE_LOCKED,
+            }:
+                skipped.add(self)
+            raise
+
+    @contextmanager
+    def _transaction(self, write, *, reader=None):
         if not write and reader is not None:
             connection = nullcontext(reader.connection(self))
         else:
@@ -337,11 +360,13 @@ class ChunkReader:
 class CdnCache:
     """服务启动时不访问磁盘。只有用户打开选版或实际使用清单时才读写。"""
 
-    def __init__(self, *, development=False):
+    def __init__(self, *, development=False, on_transfer=None):
         from .cdn_index import MediaIndex
         from .cdn_local import Installations
 
         self.development = development
+        # 物理请求可由清单库的工作线程发起，计量归属发起本次读取的缓存实例。
+        self.on_transfer = on_transfer
         self.manifests = _Manifests(self, "manifests.sqlite3", _MANIFEST_BYTES)
         self.chunks = _Chunks(self, "chunks.sqlite3", _CHUNK_BYTES)
         self.index = MediaIndex(self)

@@ -112,10 +112,16 @@ _UNAVAILABLE_OPTIONS = {
 }
 
 
-def cli_hints(row, text):
+def cli_hints(row, text, *, unified=False):
     """在结果说明后补上可用参数。choice 仍只表示需要用户选择的字段。"""
     field = row.get("choice") or _UNAVAILABLE_OPTIONS.get(row.get("error_code"))
-    if field in _CHOICE_HINTS:
+    if unified and field == "source":
+        # 全部失败时首个问题也出现在 issues 中，分开给提示以免重复列出整组位置。
+        row["hint"] = text(
+            "请用一个 --select ID 和 --location 指定候选中的完整 source。",
+            "Use one --select ID and pass a candidate's full source to --location.",
+        )
+    elif field in _CHOICE_HINTS:
         row["error"] += text("", " ") + text(*_CHOICE_HINTS[field])
     search = row.get("search", {})
     if search.get("status") in ("unknown", "no_match"):

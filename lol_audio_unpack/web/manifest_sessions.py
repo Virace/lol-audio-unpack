@@ -19,10 +19,35 @@ from .manifest_input import ManifestInput, invalid, unavailable
 _current = ContextVar("manifest_request", default=None)
 
 
+def library_generation():
+    """同一服务内，目录和清单请求随当前媒体库一起失效。"""
+    owner = _current.get()
+    if owner and owner.store:
+        return owner.store.cache.library_generation
+    return None
+
+
 def failed_ranges():
     """重复读取的失败预算仅在当前请求或后台任务中共享。"""
     owner = _current.get()
     return owner.failed if owner else {}
+
+
+def skipped_writes():
+    """只在本次请求内记住不可写的缓存库。重试和其他窗口重新核实。"""
+    owner = _current.get()
+    return owner.skipped_writes if owner else set()
+
+
+def service_health():
+    owner = _current.get()
+    if owner is None:
+        return None
+    if owner.health is None:
+        from .cdn_ranges import ServiceHealth
+
+        owner.health = ServiceHealth()
+    return owner.health
 
 
 @contextmanager
@@ -50,6 +75,8 @@ def check_cancelled():
     owner = _current.get()
     if owner and owner.cancelled and owner.cancelled.is_set():
         raise KeyboardInterrupt
+    if owner and owner.health and owner.health.unavailable:
+        raise error("cdn_service_unavailable")
     if owner and owner.store and owner.store.closed:
         raise unavailable()
     if owner is None or owner.connection is None:
@@ -90,7 +117,22 @@ def game_root(choice, *, reuse=False):
         prefetch=prefetch,
         assets=choice.lcu.archives if choice.lcu else (),
         media=MediaRanges(choice) if reuse else None,
+        check_cancelled=check_cancelled,
     ).root
+
+
+def map_wad_bytes(maps, number, locale):
+    """只统计该地图的两个有效清单声明，不预读 WAD，也不估算实际传输量。"""
+    if not number:
+        return None
+    name = f"Map{number}"
+    base = maps.tree.files.get((maps / f"{name}.wad.client").path)
+    voice = maps.tree.files.get((maps / f"{name}.{locale}.wad.client").path)
+    if base and voice and base.size and voice.size:
+        total = base.size + voice.size
+        if 0 < total < 2**53:
+            return total
+    return None
 
 
 @dataclass
@@ -103,7 +145,7 @@ class _Source:
     touched: float = field(default_factory=monotonic)
     readers: int = 0
 
-    def describe(self):
+    def describe(self, request):
         info = self.choice
         result = {
             "source_ref": self.ref,
@@ -120,6 +162,9 @@ class _Source:
         }
         if info.lcu:
             result["lcu"] = info.lcu.describe()
+        if request.versions is not None:
+            # 已打开的清单可能来自另一次选版。本次回显同一份候选，避免再次刷新改变所选项。
+            result.update(stale=request.stale, versions=request.versions)
         return result
 
 
@@ -131,6 +176,8 @@ class _Readers:
         self.connection = connection
         self.cancelled = None
         self.failed = {}
+        self.health = None
+        self.skipped_writes = set()
         self.held = {}
         self.chunks = None
 
@@ -193,6 +240,9 @@ class ManifestStore:
     """空闲候选保留十分钟，已打开来源保留一小时。没有持有者时才回收。"""
 
     def __init__(self, cache=None):
+        from .cdn_supplement import load_local
+
+        self.supplement = load_local()
         self.cache = cache or CdnCache()
         self.lock = Lock()
         self.slots = BoundedSemaphore(2)
@@ -247,24 +297,26 @@ class ManifestStore:
             if self.closed:
                 self._expire()
 
-    def _existing(self, key):
+    def _existing(self, request):
         self._expire()
         if self.closed:
             raise error("expired")
+        key = request.reuse_key
         if key is None:
             return None
         for source in self.sources.values():
             if source.key == key and source.opened:
+                source.choice.check_patch(request.expected_patch)
                 source.touched = monotonic()
-                return source.describe()
+                return source.describe(request)
 
     def inspect(self, data):
         from .riot_cdn import inspect_manifest
 
-        request = ManifestInput.parse(data)
+        request = data if isinstance(data, ManifestInput) else ManifestInput.parse(data)
         key = request.reuse_key
         with self.lock:
-            if existing := self._existing(key):
+            if existing := self._existing(request):
                 return existing
         if not self.slots.acquire(blocking=False):
             raise unavailable()
@@ -275,7 +327,7 @@ class ManifestStore:
             root = game_root(choice, reuse=key is not None)
             with self.lock:
                 check_cancelled()
-                if existing := self._existing(key):
+                if existing := self._existing(request):
                     return existing
                 if len(self.sources) >= 8:
                     # 取消检测或候选洪泛不能挤掉已打开的来源。
@@ -292,7 +344,7 @@ class ManifestStore:
                 self.sources[source.ref] = source
                 choice = None
                 self._schedule()
-                return source.describe()
+                return source.describe(request)
         finally:
             if choice is not None:
                 choice.close()
@@ -314,10 +366,14 @@ class ManifestStore:
             if server.setup.moving:
                 raise error("migration_unfinished")
         result = open_game(source.root, locale, source.choice.locales)
+        proof = self.supplement
+        matched = proof and proof.matches(source, result)
         with server.setup.lock:
             check_cancelled()
             server.setup.check_idle(server)
             if server.setup.moving:
                 raise error("migration_unfinished")
             source.opened[locale] = result["source_stamp"]
+            if matched:
+                source.root.tree.supplement = proof
         return dict(result, source_ref=source.ref)

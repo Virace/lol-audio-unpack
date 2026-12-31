@@ -68,7 +68,7 @@ def _row(data):
             row[field] = message(code)
     if kinds := row.get("lobby_missing_kinds"):
         row["lobby_missing"] = [label(kind, current_language()) for kind in kinds]
-    for field in _ERRORS:
+    for field in (*_ERRORS, "issues"):
         if field in row:
             row[field] = [localized(entry) for entry in row[field]]
     return row

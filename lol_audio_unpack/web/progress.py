@@ -3,7 +3,13 @@
 from collections import Counter
 
 from ..messages import message
-from .positions import SavedSelection, group_positions, retry_groups
+from .positions import (
+    SavedSelection,
+    group_positions,
+    merged_targets,
+    retry_groups,
+    submitted_target,
+)
 
 
 def _target(value):
@@ -104,9 +110,16 @@ class Progress:
 
     def finalize(self, rows):
         for row in rows:
-            key = row.get("group" if self.selection else "target")
+            key = row.get("group") if self.selection else submitted_target(row)
             if key in self.display:
                 row.update(self.display[key])
                 if row["status"] != "cancelled":
                     self._finish(key)
+        if not self.selection and (merged := merged_targets(rows)):
+            # 受理时还没有同版名单，收尾时按已核实的同一目标计一次。
+            sources = {merged.get(key, key) for key in self.sources}
+            owners = {key: self.display[key]["object_id"] for key in sources}
+            self.total = len(set(owners.values()))
+            pending = {owner for key, owner in owners.items() if key not in self.ended}
+            self.finished = self.total - len(pending)
         return self.snapshot()

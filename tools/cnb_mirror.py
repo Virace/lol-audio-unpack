@@ -18,9 +18,17 @@ from cnb_transport import (
     github,
     verify_download,
 )
-from release_packages import expected_files, prefix, server_version
+from release_packages import (
+    PLATFORMS,
+    check_names,
+    expected_files,
+    prefix,
+    server_version,
+)
 from workbench_package import MAX_MANIFEST, parse_manifest, require, version_order
 from workbench_releases import download_public, validate_lock
+
+PRE1 = "v4.0.0-pre.1"
 
 
 @dataclass(frozen=True)
@@ -82,59 +90,47 @@ def published(tag: str) -> dict:
     }
 
 
-def check_record(info: dict, commit: str, web: str = "") -> dict:
+def packages(info: dict, commit: str) -> tuple[list[Asset], str | None]:
+    """首个预览只供历史核对。新发行固定三件与同次构建记录。"""
     server = server_version(info["tag_name"])
-    lock = asset(info, prefix(server, web) + "-workbench.json")
+    if info["tag_name"] == PRE1:
+        require(
+            info["id"] == 489937901
+            and commit == "44b2c48df7b911ae8867ff0d7e0d01e3c1fb9f2b",
+            "pre.1 历史发行身份不符",
+        )
+        originals = [
+            f"{prefix(server)}-{platform}-{kind}"
+            + (".zip" if platform == "win-amd64" else ".tar.gz")
+            for platform in PLATFORMS
+            for kind in ("cli", "full")
+        ]
+        return [asset(info, name) for name in originals], None
+    check_names(server, (item["name"] for item in info["assets"]))
+    files = [asset(info, name) for name in expected_files(server)]
+    lock = asset(info, prefix(server) + "-workbench.json")
     record = parse_manifest(lock.download(MAX_MANIFEST))
-    # 当前执行的是维护分支，不能用工作目录的 HEAD 代替原始标签提交。
+    # 维护分支的 HEAD 不能替代原始标签提交。
     validate_lock(record, published=True)
     require(
         record["server"] == server
         and record["server_commit"] == commit
-        and (not web or record["web"] == web)
         and (info["prerelease"] or not record["prerelease"]),
         "GitHub 构建记录与版本、渠道或标签提交不符",
     )
-    return record
-
-
-def packages(info: dict, commit: str, web: str) -> list[Asset]:
-    server = server_version(info["tag_name"])
-    names = expected_files(server)
-    # 首份预发布早于构建记录。例外只覆盖这次已核对的公开发行，不允许派生换包。
-    if (server, info["id"], commit) == (
-        "4.0.0-pre.1",
-        489937901,
-        "44b2c48df7b911ae8867ff0d7e0d01e3c1fb9f2b",
-    ):
-        require(not web, "缺少原版构建记录，不能单换 Web")
-    else:
-        base = check_record(info, commit)
-        if web:
-            updated = check_record(info, commit, web)
-            require(
-                base["web"] != web
-                and updated["server_digest"] == base["server_digest"],
-                "工作台未变化或 Server 已变化",
-            )
-            names.extend(expected_files(server, web))
-    return [asset(info, name) for name in names]
+    return files, lock.digest
 
 
 class Mirror:
-    def __init__(self, client: Client, tag: str, web: str):
+    def __init__(self, client: Client, tag: str):
         server = server_version(tag)
         require(tag == "v" + server, "需要原始 Server 标签")
         version_order(server)
-        if web:
-            version_order(web)
         self.client = client
         self.tag = tag
-        self.web = web
         self.info = published(tag)
         self.reference = Tag(tag)
-        self.files = packages(self.info, self.reference.commit, web)
-        self.original_count = len(expected_files(server))
+        self.files, self.lock_digest = packages(self.info, self.reference.commit)
         self.release_id = ""
 
     def current(self) -> dict | None:
@@ -166,6 +162,8 @@ class Mirror:
         items = (release or {}).get("assets") or []
         index = {a["name"]: a for a in items}
         require(len(items) == len(index), "CNB 附件重名")
+        if self.tag != PRE1:
+            check_names(server_version(self.tag), index)
         if release and release["draft"]:
             require(
                 index.keys() <= {f.name for f in self.files},
@@ -177,13 +175,6 @@ class Mirror:
                 file.check(index[file.name])
             else:
                 missing.append(file)
-        if self.web:
-            require(
-                release
-                and not release["draft"]
-                and not any(f in missing for f in self.files[: self.original_count]),
-                "请先完整同步原始六件",
-            )
         return missing
 
     def create(self) -> dict:
@@ -263,6 +254,7 @@ class Mirror:
         )
 
     def sync(self, apply: bool) -> None:
+        require(not apply or self.tag != PRE1, "pre.1 历史发行只允许只读核对")
         repo = self.client.api("")
         require(
             repo["id"] == "2136884225387667456"
@@ -279,7 +271,8 @@ class Mirror:
         for file in missing:
             print(f"  {file.name} {file.size} SHA-256 {file.digest}")
         if apply:
-            self.reference.publish(self.client.token)
+            if not exists:
+                self.reference.publish(self.client.token)
             if not release:
                 release = self.create()
                 missing = self.missing(release)
@@ -300,7 +293,8 @@ class Mirror:
         fresh = published(self.tag)
         require(
             all(fresh[k] == self.info[k] for k in self.info if k != "assets")
-            and packages(fresh, self.reference.commit, self.web) == self.files,
+            and packages(fresh, self.reference.commit)
+            == (self.files, self.lock_digest),
             "GitHub 发行已变化，请重新核对",
         )
         self.finish()
@@ -313,15 +307,12 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("tag", help="GitHub 已公开的 Server 标签，带 v")
     parser.add_argument(
-        "--web-version", default="", help="只追加指定版本的三个 full，不带 v"
-    )
-    parser.add_argument(
         "--apply", action="store_true", help="写入缺失的标签、发行和附件"
     )
     args = parser.parse_args()
     try:
         client = Client(os.environ.pop("LAU_CNB_MIRROR_TOKEN", ""))
-        Mirror(client, args.tag, args.web_version).sync(args.apply)
+        Mirror(client, args.tag).sync(args.apply)
     except ValueError as exc:
         print(f"停止同步。{exc}", file=sys.stderr)
         return 1

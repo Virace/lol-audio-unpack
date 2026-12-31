@@ -1,0 +1,7 @@
+{
+  "baseline_scope_unverified": {"zh": "基线未能列出 {scope} 的目标，已跳过这部分比较。请先用完整来源重新建立基线。", "en": "The baseline could not list the targets for {scope}. This part of the comparison was skipped. Collect a new baseline from a complete source."},
+  "storage_full": {"zh": "导出盘或媒体库存储空间不足，已停止。请释放空间后重跑原命令。", "en": "The export drive or library is full. Free some space and run the same command again."},
+  "storage_full_at": {"zh": "目录 {path} 所在的存储空间不足，已停止。请释放空间后重跑原命令。", "en": "The storage at {path} is full. Free some space and run the same command again."},
+  "storage_disconnected_at": {"zh": "目录 {path} 所在的存储设备已断开，已停止。请重新连接后重试。", "en": "The storage device for {path} disconnected. Reconnect it and try again."},
+  "storage_disconnected": {"zh": "任务所需的存储设备已断开，已停止。请重新连接后重试。", "en": "A required storage device disconnected. Reconnect it and try again."}
+}

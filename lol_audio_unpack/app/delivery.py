@@ -13,8 +13,9 @@ from io import BytesIO
 from pathlib import Path
 from typing import BinaryIO
 
+from ..failures import stop_reason
 from ..formats import SAMPLE_FORMATS
-from ..messages import error
+from ..messages import error, error_fields
 from .publish import publish_exclusive
 
 
@@ -230,6 +231,23 @@ def _play(audio, result, elapsed, check):
     result["pcm"]["played"] = True
 
 
+def _save_one(data, path, kind, options, result, check, *, another):
+    """组合另存时隔离单个文件的冲突，来源变化和公共写入故障仍立即上报。"""
+    try:
+        with output(path, check) as file:
+            file.write(data)
+    except OSError as exc:
+        if not (
+            another and options.unified and not options.web_selection
+        ) or stop_reason(exc):
+            raise
+        result.setdefault("issues", []).append(
+            {"stage": "delivery", "path": str(path), **error_fields(exc)}
+        )
+    else:
+        result[kind] = str(path)
+
+
 def _deliver_wav(stream, block, options, result, elapsed, check, *, wav_buffer, reuse):
     # 命令行播放使用整条内存 WAV。普通导出始终分块写盘。
     if wav_buffer is not None:
@@ -251,9 +269,7 @@ def _deliver_wav(stream, block, options, result, elapsed, check, *, wav_buffer, 
         return
     audio = file.getvalue()
     if options.wav:
-        with output(options.wav, check) as target:
-            target.write(audio)
-        result["wav"] = str(options.wav)
+        _save_one(audio, options.wav, "wav", options, result, check, another=True)
     _play(audio, result, elapsed, check)
 
 
@@ -267,9 +283,15 @@ def deliver(
         raise error("audio_payload_empty")
     result[f"{options.input_ext}_bytes"] = len(data)
     if options.wem:
-        with output(options.wem, check) as file:
-            file.write(data)
-        result["wem"] = str(options.wem)
+        _save_one(
+            data,
+            options.wem,
+            "wem",
+            options,
+            result,
+            check,
+            another=bool(options.wav or options.play),
+        )
     if not (options.pcm or options.wav or options.play):
         return
 

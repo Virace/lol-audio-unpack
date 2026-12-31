@@ -2,7 +2,7 @@
 
 [返回项目主页](../README.md) · [English](en/README.md) · [V4 发行记录](https://github.com/Virace/lol-audio-unpack/releases) · [V3 文档](v3/docs/README.md)
 
-下载 `full` 便携包后即可离线运行 `lau-web` 或 `lau`。从源码运行工作台时，先[安装配套页面](development.md#安装工作台页面)。命令行和 Python API 可单独运行，第三方 Python 安装包仅包含 API。
+当前源码和新便携包用 `lau web` 启动工作台，`lau` 查看命令和版本。已有 pre.1 请看[旧脚本与升级](api/cli_api.md#旧脚本与升级)。从源码运行工作台时，先[安装配套页面](development.md#安装工作台页面)。命令行和 Python API 可单独运行，第三方 Python 安装包仅包含 API。
 
 | 想做什么 | 文档 |
 | --- | --- |
@@ -22,10 +22,11 @@
 
 | 已知信息 | 下一步 |
 | --- | --- |
-| 英雄和技能 | 用 `--search 大招` 找原始事件，区分施放语音、音效和停止动作 |
-| 原始事件名 | 用 `--event` 查播放候选，一个事件可能对应多条录音 |
-| 音频类型或媒体 ID | 用 `--media` 直接浏览媒体目录；缺少事件关系时也能使用 |
-| 一份 V4 媒体库 | 用 `--offline` 在已保存范围内查找、试听或重新导出 |
+| 英雄和技能 | 用 `lau search Yasuo 大招` 找原始事件，区分施放语音、音效和停止动作 |
+| 原始事件名 | 用 `lau list media Yasuo --event 原名` 查播放候选，一个事件可能对应多条录音 |
+| 音频类型或媒体 ID | 用 `lau list media Yasuo` 浏览音频，缺少事件关系时也能使用 |
+| 没有本地游戏 | 用 `lau list versions` 查可用版本，按 `--cdn 版本号` 选择 |
+| 一份 V4 媒体库 | 用 `--library 目录` 在已保存范围内查找、试听或重新导出 |
 
 界面和命令行提示可用简体中文或英文，也影响新导出的自动命名。游戏音频包单独选择。事件名和媒体 ID 可能随游戏版本或音频语言变化，挑选具体台词仍以试听为准。
 

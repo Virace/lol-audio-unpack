@@ -96,7 +96,7 @@ def cli_language() -> str:
         # 系统库不可用或缺少语言接口时仍能显示帮助、处理请求。
         return "en"
     for locale in languages:
-        language = re.split(r"[-_.@]", locale.strip(), 1)[0].casefold()
+        language = re.split(r"[-_.@]", locale.strip(), maxsplit=1)[0].casefold()
         if language in ("zh", "en"):
             return language
     return "en"

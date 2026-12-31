@@ -11,9 +11,10 @@ from uuid import uuid4
 from ..app import Request, diagnostics, run
 from ..app.delivery import deliver
 from ..messages import error, error_fields, localized
+from . import loaded_wem
 from .browse import listen, preview_request, retain
 from .cache import Recent
-from .manifest_sessions import fork_readers
+from .manifest_sessions import fork_readers, library_generation
 
 HEADER = Struct("<4sI4s4sIHHIIHH4sI")
 
@@ -112,6 +113,8 @@ class Previews:
     def load(self, clip):
         key = clip.key
         with clip.loading:
+            if clip.save_loaded and clip.library is not library_generation():
+                raise error("source_changed")
             previous = self.buffers.get(key)
             loaded = listen(clip.item, previous)
             with self.lock:
@@ -219,7 +222,11 @@ class Preview:
         self.owner = owner
         self.key = key
         self.loading = Lock()
-        self.save = not request.offline and item.get("save") is True
+        self.save_loaded = not request.offline and loaded_wem.requested(item)
+        self.library = library_generation()
+        self.save = self.save_loaded or (
+            not request.offline and item.get("save") is True
+        )
         self.item = item
         self.request = request
         self.readers = fork_readers()
@@ -259,13 +266,22 @@ class Preview:
             pos = stop
 
     def send(self, open_range, write):
-        data, location, _ = self.owner.load(self)
+        loaded = self.owner.load(self)
+        data, location, _ = loaded
         ext = "ogg" if location.get("lobby") else "wem"
 
         def begin(size):
             bounds = open_range(size)
             if bounds and self.save:
-                self.owner.queue(self, data)
+                if self.save_loaded and isinstance(loaded, loaded_wem.LibraryRead):
+                    with self.owner.lock:
+                        self.save = False
+                        self.owner.completed.put(self.key, {"status": "saved"})
+                elif self.save_loaded and not loaded_wem.complete(data, location):
+                    with self.owner.lock:
+                        self.save = False
+                else:
+                    self.owner.queue(self, data)
             return bounds
 
         deliver(

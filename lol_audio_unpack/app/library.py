@@ -80,15 +80,28 @@ class Version:
     objects: Objects
 
 
-def begin_version(root, builds, plan, snapshot, check):
+def _matches_baseline(folder, plan, unified):
+    if read_json(directory(folder) / "targets.json")["plan"] != plan:
+        return False
+    if unified:
+        # targets.json 在开始处理时就存在，只有逐目标发布的清单能证明该次选择已落盘。
+        if plan.get("unresolved_targets") or plan.get("invalid_skins"):
+            return False
+        for name in plan["targets"]:
+            published = target_dir(folder, name) / "collection.json"
+            if published.is_symlink() or not published.is_file():
+                return False
+    return True
+
+
+def begin_version(root, builds, plan, snapshot, check, *, unified=False):
     """构建、语言和选择共同确定可恢复的任务。短名冲突仍用完整计划裁决。"""
     check()
     folder = versions(root, create=not snapshot)
     key = fingerprint(encode(plan))[:16]
     if snapshot:
         if not any(
-            read_json(directory(p) / "targets.json")["plan"] == plan
-            for p in folder.glob(f"v*-{key}")
+            _matches_baseline(p, plan, unified) for p in folder.glob(f"v*-{key}")
         ):
             raise error("snapshot_scope_mismatch")
         name = f"snap-{snapshot}"
@@ -104,7 +117,22 @@ def begin_version(root, builds, plan, snapshot, check):
     return Version(version, builds, Objects(root / "objects", write=True))
 
 
-def resolve_version(path, snapshot):
+def version_choices(folders, unified):
+    """新命令可以直接把候选路径传回 --library 或 --against。"""
+    if unified:
+        return sorted(str(p.absolute()) for p in folders)
+    return [p.name for p in folders]
+
+
+def target_choices(names):
+    """库内地图键不能当英雄名称传回命令行。"""
+    return [
+        f"--map {name[4:]}" if re.fullmatch(r"map-[0-9]+", name) else name
+        for name in sorted(names, key=str.casefold)
+    ]
+
+
+def resolve_version(path, snapshot, *, unified=False):
     """只在库根目录选择版本。多版本时必须明确选择，不推测哪个较新。"""
     path = path.absolute()
     if (path / "library.json").is_file():
@@ -119,7 +147,7 @@ def resolve_version(path, snapshot):
                 raise error(
                     "library_version_required",
                     path=str(folder),
-                    available=[p.name for p in choices],
+                    available=version_choices(choices, unified),
                 )
             path = choices[0]
     elif snapshot:
@@ -128,10 +156,12 @@ def resolve_version(path, snapshot):
         raise error("library_path_invalid", path=str(path))
     else:
         versions(path.parent.parent)
+        if unified and (path / "automatic.json").is_file():
+            raise error("library_version_missing_baseline", path=str(path))
     return directory(path), read_json(path / "targets.json")
 
 
-def resolve_target(path, snapshot, name=None):
+def resolve_target(path, snapshot, name=None, *, unified=False):
     """允许直接使用入库结果中的 collection 目录，也可从单目标库定位。"""
     path = path.absolute()
     if (
@@ -139,18 +169,18 @@ def resolve_target(path, snapshot, name=None):
         and (path.parent / "targets.json").is_file()
     ):
         if name and name.casefold() != path.name.casefold():
-            raise error("library_target_mismatch", name=name, path=str(path))
+            params = {"available": target_choices([path.name])} if unified else {}
+            raise error("library_target_mismatch", name=name, path=str(path), **params)
         name = path.name
         path = path.parent
-    version, info = resolve_version(path, snapshot)
+    version, info = resolve_version(path, snapshot, unified=unified)
     names = info["plan"]["targets"]
     matches = [n for n in names if name is None or n.casefold() == name.casefold()]
-    if name is not None and not matches:
-        raise error("library_target_unavailable", name=name, available=sorted(names))
     if len(matches) != 1:
-        raise error(
-            "library_target_required", path=str(version), available=sorted(names)
-        )
+        available = target_choices(names) if unified else sorted(names)
+        if name is not None and not matches:
+            raise error("library_target_unavailable", name=name, available=available)
+        raise error("library_target_required", path=str(version), available=available)
     return target_dir(version, matches[0]), info
 
 

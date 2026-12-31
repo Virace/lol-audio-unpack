@@ -15,7 +15,7 @@
 **简体中文** · [English](./README.en.md)
 
 <!-- project-summary -->
-**Lol Audio Unpack V4** 能从本地客户端或离线媒体库查找、试听和导出语音、音效与音乐。听一条语音无需先解包。在四位英雄的批量导出和转码实测中，V4 的处理速度约为 V3 的 **6.8 倍**。
+**Lol Audio Unpack V4** 能从本地客户端、Riot CDN 或离线媒体库查找、试听和导出语音、音效与音乐。听一条语音无需先解包。在四位英雄的批量导出和转码实测中，V4 的处理速度约为 V3 的 **6.8 倍**。
 <!-- /project-summary -->
 
 </div>
@@ -41,37 +41,31 @@
 
 **[下载已发布的 V4 预览版](https://github.com/Virace/lol-audio-unpack/releases)** · [Gitee 镜像](https://gitee.com/x-item/lol-audio-unpack/releases) · [V3.11.1 稳定版](https://github.com/Virace/lol-audio-unpack/releases/tag/v3.11.1)
 
-首次使用建议选 **`full`**。工作台页面已随包附带，断网也能查找、试听和导出，无需另装 Node.js。Gitee 稍后同步。此前的 macOS arm64 预览包已通过构建和依赖检查，独立工作台版仍待在 Mac 上构建并用真实客户端试听、导出。
+**已有 pre.1** 请选 `-full` 包，Windows 双击 `lau-web.exe`，命令行可用[旧路径写法](docs/api/cli_api.md#旧脚本与升级)。请到发行页手动下载更新。
+
+**下表和示例适用于当前源码及按它构建的新包。** 每个平台一个压缩包，解压到可写目录即可。新包用 `lau web` 启动工作台，原来调用 `lau-web.exe` 的脚本请改为 `lau.exe web`。
 
 > **用过 V3？建议在新目录重建媒体库。** 新库建好后，留好在用的 WAV、自己改过的文件和游戏里已经找不到的声音，其余不再需要的 V3 输出可以删除。[旧文件怎么处理？](docs/audio-and-output.md#如何处理-v3-输出目录)
 
-| 操作系统 | 完整版（含图形工作台 + 命令行，推荐） | 纯命令行版（仅 CLI，体积更精简） | 解压后运行入口 |
-| --- | --- | --- | --- |
-| **Windows x64** | `lol-audio-unpack-<版本>-win-amd64-full.zip` | `lol-audio-unpack-<版本>-win-amd64-cli.zip` | `lau-web.exe` / `lau.exe` |
-| **Linux x86_64** | `lol-audio-unpack-<版本>-linux-x86_64-full.tar.gz` | `lol-audio-unpack-<版本>-linux-x86_64-cli.tar.gz` | `./lau-web` / `./lau` |
-| **macOS Apple Silicon** | `lol-audio-unpack-<版本>-macos-arm64-full.tar.gz` | `lol-audio-unpack-<版本>-macos-arm64-cli.tar.gz` | `./lau-web` / `./lau` |
+| 操作系统 | 便携包 | 解压后运行入口 |
+| --- | --- | --- |
+| **Windows x64** | `lol-audio-unpack-<版本>-win-amd64.zip` | `lau.exe` / `lau-web.bat` |
+| **Linux x86_64** | `lol-audio-unpack-<版本>-linux-x86_64.tar.gz` | `./lau-web` / `./lau` |
+| **macOS Apple Silicon** | `lol-audio-unpack-<版本>-macos-arm64.tar.gz` | `./lau-web` / `./lau` |
 
-同一版 LAU（Server）可能有多份完整版。只更新工作台（Web）时，新文件名会在 Server 版本后加 `-web-<版本>`。按发行页标注的 Web 版本选对应平台的 `full` 即可。只用命令行的用户无需重新下载。
-
-本地试打的 Server `4.0.0-pre.2` 完整包在 Windows x64 上约 16.4 MiB（Web `1.2.0`）。此前的 Linux x86_64 完整包约 14.8 MiB（Web `1.0.0`）。此前在 Windows 下用国服 `16.24.8476386` 试听亚索语音，从启动服务到收到首段音频，完整包用时约 0.50 秒，源码运行约 0.79 秒。两者均取六轮中位数，不含页面渲染和声卡播放时间。
-
-请将便携包解压到系统盘和用户个人目录之外的可写位置。配置默认在程序旁的 `config/`，媒体库和导出默认在 `output/`。当前源码将可重新下载的 CDN 数据单独保存在 `cache/riot-cdn/`。pre.1 需要自行核对位置。当前源码构建的便携包也会检查自选的写入位置。可直接使用本地游戏客户端或已有媒体库。
+便携包默认把配置放在程序旁的 `config/`、媒体库和导出放在 `output/`，可重新下载的 CDN 数据放在 `cache/riot-cdn/`。搬走整个目录可带走默认数据，自选目录需单独携带。升级前请先核对旧配置和媒体库的位置。
 
 ## 快速使用
 
 ### 本机声音工作台
 
-解压 `full` 完整版便携包后：
-
-- **Windows**：双击 `lau-web.exe`（或在终端运行 `.\lau-web.exe`）；
-- **Linux / macOS**：在解压目录执行 `./lau-web`。
+Windows 双击 `lau-web.bat`，Linux / macOS 在解压目录运行 `./lau-web`。也可从终端启动，按 `Ctrl+C` 停止。默认端口 17632 已占用时加 `--port 0`。
 
 ~~~powershell
-# 默认启动地址为 http://127.0.0.1:17632/（按 Ctrl+C 停止；可在设置中开启“下次启动时自动打开浏览器”）
-.\lau-web.exe
+.\lau.exe web
 
-# 也可传入客户端目录与游戏音频语言。端口被占用时加 --port 0 自动分配
-.\lau-web.exe 'D:\Games\League of Legends' --locale zh_CN
+# 临时预选客户端和配音，进入页面后仍可切换
+.\lau.exe web --game 'D:\Games\League of Legends' --locale zh_CN
 ~~~
 
 打开终端提示的网址。右上角地球菜单切换简体中文和 English，首次使用按浏览器偏好选择。顶部客户端入口切换配音。英雄、皮肤、技能等名称默认跟随界面，点左栏语言按钮可改为跟随配音。导出名称可单独选，在确认页查看路径。缺少资料时保留当前来源原名并说明，已有文件不变。详见[语言和游戏资料](docs/workbench.md#界面语言和游戏音频)。
@@ -98,45 +92,30 @@
 
 ### 命令行
 
-解压 `cli` 或 `full` 便携包后直接调用 `lau.exe`（Linux / macOS 为 `./lau`）。`lau` 和 `lau-web` 的终端提示默认跟随系统。可在 PowerShell 设置 `$env:LAU_CLI_LANG = 'zh'` 或 `'en'`，用 `'auto'` 恢复自动选择。这也会固定 `lau` 自动生成的目录和文件名所用的语言。`--locale` 只选择游戏音频包。
-
-脚本可读取 JSON 中的 `status`、`error_code` 和 `error_params` 判断结果，`error` 提供当前语言的说明。
+Windows 在解压目录运行 `.\lau.exe`，Linux / macOS 用 `./lau`，源码用 `uv run --locked lau`。直接运行可离线查看版本和帮助。下面用 PowerShell 从国服客户端查找亚索原皮的大招语音。
 
 ~~~powershell
-$client = 'D:\Games\League of Legends'
+$game = 'D:\Games\League of Legends'
+$sourceArgs = @('--game', $game, '--locale', 'zh_CN')
+.\lau.exe list skins Yasuo @sourceArgs
+.\lau.exe search Yasuo 大招 --skin 0 @sourceArgs
+.\lau.exe list media Yasuo --skin 0 --event Play_vo_Yasuo_YasuoR_cast3D @sourceArgs
 
-# ① 查英雄名单、皮肤列表与“大招”相关事件（只读）
-.\lau.exe $client --locale zh_CN --champions 亚索
-.\lau.exe $client 亚索 --locale zh_CN --skins
-.\lau.exe $client 亚索 --locale zh_CN --search 大招
+# 用上一步查到的 ID 试听，编号可能随版本和配音变化
+.\lau.exe --champion Yasuo --skin 0 --select 1578307795 --play @sourceArgs
 
-# ② 查看媒体 ID，选一条试听或导出（示例 ID 仅供参考，可能随游戏版本或音频语言变化）
-.\lau.exe $client 亚索 --locale zh_CN --event Play_vo_Yasuo_YasuoR_cast3D
-.\lau.exe $client 亚索 --locale zh_CN --event Play_vo_Yasuo_YasuoR_cast3D --select 1578307795 --play
-.\lau.exe $client 亚索 --locale zh_CN --event Play_vo_Yasuo_YasuoR_cast3D --select 1578307795 --wav .\yasuo_r.wav
-
-# ③ 批量导出：导出整个事件的所有候选，或一次导出多位英雄全皮肤与地图音频
-.\lau.exe $client 亚索 --locale zh_CN --event Play_vo_Yasuo_YasuoR_cast3D --export .\Yasuo-R --format wav
-.\lau.exe $client --locale zh_CN --target 'Annie:*' --target 'Teemo:*' --target map:11 --export .\Clips --format wav --group-type
-
-# ④ 保存全部英雄、皮肤和本地地图，游戏更新后按同一范围比较
-.\lau.exe $client --locale zh_CN --all-champions --all-maps --collect .\FullLibrary --summary --progress
-.\lau.exe $client --locale zh_CN --all-champions --all-maps --compare .\FullLibrary --changes-only
-
-# ⑤ 脱离游戏客户端，直接从离线媒体库检索并重新导出 WAV
-.\lau.exe .\FullLibrary Yasuo --offline --skin 0 --search 大招
-.\lau.exe .\FullLibrary Yasuo --offline --skin 0 --export .\Offline-Yasuo --format wav
+# 以下两条等价，选一种导出整条事件
+.\lau.exe export Yasuo --skin 0 --event Play_vo_Yasuo_YasuoR_cast3D --format wav --output .\Clips @sourceArgs
+.\lau.exe --champion Yasuo --skin 0 --event Play_vo_Yasuo_YasuoR_cast3D --format wav --export .\Clips @sourceArgs
 ~~~
 
-第 ④ 步在当前源码中包括普通英雄、能从本版资料核实的经典模式英雄和 Common 公共资源。只想保存其中一种模式时，[按内部名指定目标](docs/audio-and-output.md#保存当前版本的音频)。想保留大厅选用、禁用语音和选人音效，给入库和比较两条命令都加上 `--lobby`。
+不指定皮肤会选整位英雄，包括所有皮肤和大厅声音。`--skin 0` 只选原皮，`--skin 1 --category Lobby` 同时选皮肤 1 和大厅。命令行未设格式时保留原件，选 `wav` 时只转换 WEM，大厅 OGG 保留原件。常规目录导出按格式合并内容完全相同的文件，按事件分目录时分别保存。试听、另存和导出都会把原件存进媒体库。
 
-英雄事件会同时查找英雄主包和当前配音包。比如厄加特初遇阿狸的语音事件还引用了音效，按类型导出时这些音效仍在 `SFX` 目录。
+想记住本地目录和配音，运行 `.\lau.exe config set game $game --locale zh_CN`，以后可省略 `@sourceArgs`。没有安装游戏时用 `.\lau.exe list versions` 查看可选版本，再用 `--cdn 版本号` 选择。已有媒体库可用 `--library 路径` 离线读取。
 
-整库命令返回 `3` 表示部分完成。用当前源码核对国服 16.24 简中同版归档时，267 个目标的 303,742 个音频位置内容全部一致，仍有 6,224 条事件无法核实。比较时看 `totals` 下的 `content_counts` 和 `event_counts`，名单差异另见 `target_changes`。只看当前客户端的缺口请用 `--audit`。
+新写法默认显示便于阅读的结果，脚本请加 `--json`。旧路径式脚本仍默认返回 JSON。返回 `3` 表示有部分结果未完成或未核实，需检查详情。
 
-V4 的第一个参数是客户端或媒体库目录，第二个是英雄。`--champions` 用于查英雄名单。更多示例见 [V3 与 V4 命令对照](docs/v3-v4.md#命令对照)。
-
-完整参数说明、同 ID 多来源选择与退出码见 [命令行快速入门](docs/cli-package.md) 和 [CLI 参数与返回值](docs/api/cli_api.md)。
+[命令行快速入门](docs/cli-package.md) · [参数、错误与升级](docs/api/cli_api.md) · [批量保存与版本比较](docs/audio-and-output.md#保存当前版本的音频)
 
 ## V3 与 V4 对比
 
@@ -150,11 +129,11 @@ V4 的第一个参数是客户端或媒体库目录，第二个是英雄。`--ch
 | --- | --- | --- |
 | **下载与启动** | 仅 Windows 单文件 `.exe`，每次启动需自解压至临时目录 | **Windows / Linux / macOS 三平台免安装便携包**：解压即用，启动与首次试听响应比直接跑 Python 源码更快 |
 | **首次找一句台词** | 先更新索引 → 提取音频 → 生成事件映射 → 再进总览试听 | **零前置解包**：直连客户端查找，工作台约 **0.29 秒**拿到第一段音频 |
-| **交互界面** | PySide6 桌面界面（`unpack-gui`），需等提取任务完成后浏览 | **三栏本机浏览器工作台（`lau-web`）**：流式播放、长音乐点击波形直接跳到未播放位置，提供海克斯与清爽（浅/深色动态取色）双主题 |
+| **交互界面** | PySide6 桌面界面（`unpack-gui`），需等提取任务完成后浏览 | **三栏本机浏览器工作台（`lau web`）**：流式播放、长音乐点击波形直接跳到未播放位置，提供海克斯与清爽（浅/深色动态取色）双主题 |
 | **检索方式** | 按对象名、编号与已生成的原始事件列表查找 | 支持**英雄外号与拼音**（如 `奥巴马`、`爱射`）、**自然技能与场景词**（`大招`、`初遇 亚索`）、装备名、原始事件名及 `id:媒体编号` |
 | **皮肤与模式去重** | 普通英雄、经典模式与共用音频的皮肤需人工分辨或全量提取 | 默认折叠无独立音频的款式与炫彩，**普通与经典同款自动合并**，批量支持**“仅取独有音频”** |
 | **多版本离线媒体库** | 全局内容池 + 分类目录硬链接 + 逐个目标反复合并的全库音频索引 | **SHA-256 全局原件去重**：多个游戏版本共用一份原始音频、各自独立保留事件关系；脱离客户端也能离线检索、试听和重新导出 |
-| **游戏更新核对** | 无内置跨版本内容与事件关系比对 | 先用 `--collect` 保存当前版本，游戏更新后用 `--compare` 查看哪些音频和事件发生了变化 |
+| **游戏更新核对** | 无内置跨版本内容与事件关系比对 | 先用 `collect` 保存当前版本，游戏更新后用 `compare` 查看哪些音频和事件发生了变化 |
 
 ### V3 与 V4 速度实测对比
 
@@ -168,7 +147,7 @@ V4 的第一个参数是客户端或媒体库目录，第二个是英雄。`--ch
 | 离线转成 642 份 PCM16 WAV | 12.58 秒 | 2.00 秒 | 84.1% |
 | **两步合计** | **35.03 秒** | **5.16 秒** | **85.3%** |
 
-**与 pre.1 对比**，把命令行导出、离线转码、建库、重复入库、版本核对和工作台两次 WAV 导出各做一遍，七项合计从 **13.23 秒降到 12.66 秒**，少约 **4.3%**，四轮中有三轮更快。单独对常规英雄和本地地图做只读审计从 22.28 秒降到 11.67 秒。日常查找也更快，搜索亚索“大招”从 12.09 毫秒降到 9.64 毫秒。
+**早期开发版与 pre.1 对比**，把命令行导出、离线转码、建库、重复入库、版本核对和工作台两次 WAV 导出各做一遍，七项合计从 **13.23 秒降到 12.66 秒**，少约 **4.3%**，四轮中有三轮更快。单独对常规英雄和本地地图做只读审计从 22.28 秒降到 11.67 秒。日常查找也更快，搜索亚索“大招”从 12.09 毫秒降到 9.64 毫秒。
 
 两组对照在同一台 Windows 11 电脑上分别从源码运行，使用国服 `16.24.8476386`、`zh_CN`。批量任务交替测四轮，合计取每轮总用时的中位数。两代 WEM 内容一致，WAV 的声道、采样率和帧数相同，[整数采样可能不同](docs/audio-and-output.md#同一份音频在不同系统上导出)。[查看逐项结果和复测方法](docs/v3-v4.md#预览版综合实测)
 
@@ -176,7 +155,7 @@ V4 的第一个参数是客户端或媒体库目录，第二个是英雄。`--ch
 
 ## 进阶与开发文档
 
-克隆主仓后执行 `uv sync --locked` 安装依赖。Windows x64、Linux x86_64 和 macOS Apple Silicon 均可直接安装三个原生库的预编译包。用 [`lau-dev` 调试后端或联调前端](docs/development.md#调试与自动刷新)。从源码运行 `lau-web` 前，先[安装工作台静态包](docs/development.md#安装工作台页面)。当前源码提供 API 1.3，已用[工作台 v1.2.0](https://github.com/Virace/lol-audio-unpack-workbench/releases/tag/v1.2.0) 验证。运行 `lau` 和调用 Python API 无需工作台。
+克隆主仓后执行 `uv sync --locked` 安装依赖。Windows x64、Linux x86_64 和 macOS Apple Silicon 均可直接安装三个原生库的预编译包。用 [`lau-dev` 调试后端或联调前端](docs/development.md#调试与自动刷新)。从源码运行 `lau web` 前，先[安装工作台静态包](docs/development.md#安装工作台页面)。当前源码提供 API 1.3，已用[工作台 v1.2.0](https://github.com/Virace/lol-audio-unpack-workbench/releases/tag/v1.2.0) 验证。运行 `lau` 和调用 Python API 无需工作台。
 
 | 我想了解什么 | 对应文档 |
 | --- | --- |

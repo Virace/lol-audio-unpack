@@ -201,10 +201,11 @@ def _run(args, port):
         from lol_audio_unpack.app import paths
 
         os.environ["LAU_CONFIG_DIR"] = str(ROOT / "config" / "dev")
-        if not (paths.config_dir() / "v4-output.json").exists():
+        settings = paths.settings()
+        if "root" not in settings and not settings.get("moving"):
             root = ROOT / "output" / "dev"
             root.mkdir(parents=True, exist_ok=True)
-            paths.save({"root": str(root)})
+            paths.save({**settings, "root": str(root)}, previous=settings)
 
     def create(address, handler):
         server = DevServer(address, DevHandler)

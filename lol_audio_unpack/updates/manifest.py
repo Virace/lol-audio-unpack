@@ -24,10 +24,6 @@ REPOSITORY = "Virace/lol-audio-unpack"
 DOMAIN = b"lol-audio-unpack/update/v1\x00"
 
 
-class Expired(ValueError):
-    """超过清单有效期。"""
-
-
 class Rollback(ValueError):
     """与已接受的版本或修订冲突。"""
 
@@ -63,9 +59,9 @@ def _hash(value) -> bool:
 
 
 def _check_assets(assets: list, version: str) -> None:
-    expected = {(p, k) for p in PLATFORMS for k in ("cli", "full")}
+    expected = set(PLATFORMS)
     if not isinstance(assets, list) or len(assets) != len(expected):
-        raise Missing("需要六个便携包")
+        raise Missing("需要三个便携包")
     for item in assets:
         require(
             isinstance(item, dict)
@@ -74,14 +70,12 @@ def _check_assets(assets: list, version: str) -> None:
         )
         platform, package = item["platform"], item["package"]
         require(
-            isinstance(platform, str)
-            and isinstance(package, str)
-            and (platform, package) in expected,
+            isinstance(platform, str) and package == "full" and platform in expected,
             "重复或未知的平台、包型",
         )
-        expected.remove((platform, package))
+        expected.remove(platform)
         require(
-            item["filename"] == filename(version, platform, package)
+            item["filename"] == filename(version, platform)
             and type(item["bytes"]) is int
             and 0 < item["bytes"] < 2**53
             and _hash(item["sha256"]),
@@ -89,8 +83,8 @@ def _check_assets(assets: list, version: str) -> None:
         )
 
 
-def validate(payload: dict, now: datetime, *, historical: bool = False) -> None:
-    """签名和验签共用结构约束。历史基线可以过期，只用于防止回退。"""
+def validate(payload: dict, now: datetime) -> None:
+    """签名和验签共用结构约束。已见清单也按相同规则验签。"""
     require(
         isinstance(payload, dict)
         and payload.keys()
@@ -101,7 +95,6 @@ def validate(payload: dict, now: datetime, *, historical: bool = False) -> None:
             "version",
             "channel",
             "published_at",
-            "expires_at",
             "summary",
             "notes",
             "build",
@@ -121,13 +114,7 @@ def validate(payload: dict, now: datetime, *, historical: bool = False) -> None:
     version_order(version)
     channel = "preview" if "-" in version else "stable"
     require(payload["channel"] == channel, "版本与渠道不符")
-    published, expires = (
-        timestamp(payload["published_at"]),
-        timestamp(payload["expires_at"]),
-    )
-    require(published <= now and published < expires, "发布时间或有效期错误")
-    if not historical and now >= expires:
-        raise Expired("清单已过期")
+    require(timestamp(payload["published_at"]) <= now, "发布时间晚于当前时间")
     summary = payload["summary"]
     require(
         isinstance(summary, str)
@@ -157,9 +144,14 @@ def signed_bytes(payload: dict) -> bytes:
     return DOMAIN + encode(payload)
 
 
-def _authenticate(
-    data: bytes, keys: dict[str, Ed25519PublicKey], now: datetime, *, historical: bool
+def baseline(
+    data: bytes,
+    keys: dict[str, Ed25519PublicKey],
+    channel: str,
+    *,
+    now: datetime | None = None,
 ) -> dict:
+    """验签并限定渠道，当前清单与历史下限共用。"""
     require(0 < len(data) <= LIMIT, "清单为空或过大")
     require(
         data.lstrip().startswith(b"{") and b"\x00" not in data, "需要 UTF-8 JSON 对象"
@@ -178,7 +170,8 @@ def _authenticate(
         key.verify(b64decode(doc["signature"], validate=True), signed_bytes(payload))
     except InvalidSignature as exc:
         raise ValueError("签名无效") from exc
-    validate(payload, now, historical=historical)
+    validate(payload, now or datetime.now(UTC))
+    require(payload["channel"] == channel, "与所选渠道不符")
     return payload
 
 
@@ -192,11 +185,9 @@ def verify(
 ) -> dict:
     """返回已验签且有效的清单。previous 是该渠道上次验收的原文，首次为 None。"""
     now = now or datetime.now(UTC)
-    current = _authenticate(data, keys, now, historical=False)
-    require(current["channel"] == channel, "与所选渠道不符")
+    current = baseline(data, keys, channel, now=now)
     if previous is not None:
-        old = _authenticate(previous, keys, now, historical=True)
-        require(current["channel"] == old["channel"], "不能跨渠道替换基线")
+        old = baseline(previous, keys, channel, now=now)
         if current["revision"] <= old["revision"] and current != old:
             raise Rollback("修订回退或冲突")
         if version_order(current["version"]) < version_order(old["version"]):

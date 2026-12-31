@@ -1,0 +1,6 @@
+{
+  "lau_update_unavailable": {
+    "zh": "当前程序没有便携包安装信息，无法检查本体更新。请在已安装的便携包中运行 lau update。",
+    "en": "This build has no portable installation information. Run lau update from a portable package to check for updates."
+  }
+}

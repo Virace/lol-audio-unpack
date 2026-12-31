@@ -24,11 +24,14 @@ def _labels(catalog, options, localized):
 
     hero = catalog.find(options.champion)
     if not localized:
-        return {
+        result = {
             "hero": hero,
             "name_locales": locales,
             "skin_names": {str(n): s.name for n, s in catalog.skins(hero).items()},
         }
+        if alias := hero.get("prime_alias"):
+            result["prime"] = catalog.find(alias)
+        return result
     data = catalog.localized_details(hero)
     result = {
         "hero": catalog.with_english(hero),

@@ -1,0 +1,16 @@
+{
+  "cdn_manifest_file_unreadable": {"zh": "无法读取 {role} 清单文件 {path}。请检查文件路径和读取权限，或传入 16 位清单 ID。", "en": "Cannot read the {role} manifest file {path}. Check the path and permissions or supply a 16-digit manifest ID."},
+  "cdn_manifest_file_invalid": {"zh": "{role} 清单文件 {path} 为空、超过 64 MiB 或在读取时发生变化。请重新选择文件。", "en": "The {role} manifest file {path} is empty, exceeds 64 MiB or changed while being read. Choose the file again."},
+  "cdn_version_invalid": {"zh": "无效的 CDN 版本 {requested}。请指定补丁主次号或 pbe。", "en": "Invalid CDN version {requested}. Use a major.minor patch number or pbe."},
+  "cdn_versions_unavailable": {"zh": "无法刷新 CDN 版本表。请稍后重试，或用 --game-manifest 手动指定清单。", "en": "Could not refresh the CDN version list. Try again later or specify a manifest with --game-manifest."},
+  "cdn_versions_stale": {"zh": "版本表刷新失败，当前使用上次保存的正式服版本，未列出过期的 PBE。", "en": "The version list could not be refreshed. Using cached live patches only. Expired PBE entries were excluded."},
+  "cdn_version_not_found": {"zh": "版本表中没有 {requested}。请运行 lau list versions，或用 --game-manifest 手动指定清单。", "en": "The version list does not contain {requested}. Run lau list versions or use --game-manifest to specify a manifest."},
+  "cdn_manifest_identity": {"zh": "{role} 清单的实际 ID 与请求的 {requested} 不同，请核对清单。", "en": "The {role} manifest ID does not match the requested ID {requested}. Check the manifest."},
+  "cdn_manifest_download": {"zh": "无法下载 {role} 清单 {requested}。请核对 ID 或提供本机清单文件。", "en": "Cannot download {role} manifest {requested}. Check the ID or supply a local manifest file."},
+  "cdn_pair_mismatch": {"zh": "GAME 版本 {game_version} 与 LCU 版本 {lcu_version} 不匹配。请更换 LCU，或明确移除它后只使用 GAME。", "en": "GAME {game_version} and LCU {lcu_version} belong to different patches. Replace the LCU manifest or explicitly remove it to use GAME alone."},
+  "cdn_patch_mismatch": {"zh": "选版表中的 {requested} 与实际 GAME {game_version}、LCU {lcu_version} 不匹配。请核对版本，或手动指定清单。", "en": "The requested patch {requested} does not match GAME {game_version} and LCU {lcu_version}. Check the patch or specify manifests manually."},
+  "cdn_game_only": {"zh": "仅提供了 GAME。可查找有游戏包的英雄内部名、皮肤编号及局内声音，名单可能不完整，缺少 LCU 本地化资料和选人音频。", "en": "Only GAME was supplied. Champion aliases, skin numbers and in-game audio are limited to the available game archives. The roster may be incomplete, with no LCU localization or champion select audio."},
+  "cdn_confirmation_required": {"zh": "地图 {maps} 的 WAD 声明大小共 {wad_bytes} 字节，实际流量取决于所选内容和缓存。确认继续请加 --allow-large-download。", "en": "Map(s) {maps} declare {wad_bytes} bytes of WAD data. Actual traffic depends on the selection and cache. Add --allow-large-download to continue."},
+  "cdn_confirm": {"zh": "地图 {maps} 的 WAD 声明大小共 {wad_bytes} 字节，实际流量取决于所选内容和缓存。要继续吗？[y/N]", "en": "Map(s) {maps} declare {wad_bytes} bytes of WAD data. Actual traffic depends on the selection and cache. Continue? [y/N]"},
+  "cdn_service_unavailable": {"zh": "多次重试后仍无法连接 Riot CDN，已停止。请检查网络后重跑原任务。", "en": "Could not connect to Riot CDN after retries. The operation stopped. Check the connection and run the same task again."}
+}

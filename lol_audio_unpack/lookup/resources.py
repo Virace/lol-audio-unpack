@@ -1,19 +1,28 @@
 """请求内的 WAD 和媒体目录。格式库管理区间，宿主管理来源与交付。"""
 
 import re
+import stat
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from functools import partial
 from pathlib import Path
 
-from league_tools import BNK, WAD, WPK
+from league_tools import BNK, WAD, WPK, FormatError
 
-from ..messages import describe_error, error, error_fields, message
+from ..failures import stop_reason
+from ..messages import describe_error, error, error_fields, known_error_code, message
 from .game_files import GamePath
 from .media_span import MediaSpan, alignment_gaps, media_span, payload_start
 
 # 变体可能在角色名后带后缀，例如分别声明的 eventsOLD 和 audioOLD。
 EVENT_BANK = re.compile(r"(.+)_events([a-z0-9]*)\.bnk", re.IGNORECASE)
+ARCHIVE_ERRORS = frozenset(
+    {"game_archive_missing", "game_archive_empty", "game_archive_invalid"}
+)
+
+
+def audio_container(path):
+    return path.lower().endswith((".bnk", ".wpk")) and not EVENT_BANK.fullmatch(path)
 
 
 class ChoiceRequired(ValueError):
@@ -27,9 +36,74 @@ class ChoiceRequired(ValueError):
 
 def record_issue(result: dict, exc: BaseException, field: str = "unresolved") -> None:
     """保留已有的字符串列表，同时提供可按界面语言重绘的原因与参数。"""
+    if stop_reason(exc):
+        raise exc
     details = error_fields(exc)
     result.setdefault(field, []).append(details["error"])
     result.setdefault(field + "_details", []).append(details)
+
+
+def selection_issue(result: dict, exc: BaseException, **scope) -> None:
+    """记录不妨碍其他选择的缺项。预检和实际查找遇到同一项时只报一次。"""
+    if stop_reason(exc):
+        raise exc
+    details = error_fields(exc)
+    issues = result.setdefault("issues", [])
+    for issue in issues:
+        if (
+            issue["error_code"] == details["error_code"]
+            and issue.get("error_params") == details["error_params"]
+            and all(issue.get(key, value) == value for key, value in scope.items())
+        ):
+            issue.update(scope)
+            break
+    else:
+        issues.append(dict(details, **scope))
+    result["status"] = "partial"
+
+
+def check_archive(path) -> None:
+    """预检只查本机文件属性或清单声明大小，不打开 WAD 或下载文件头。"""
+    if isinstance(path, GamePath):
+        entry = path.tree.files.get(path.path)
+        size = entry.size if entry else None
+    else:
+        try:
+            info = path.stat()
+            size = info.st_size if stat.S_ISREG(info.st_mode) else None
+        except FileNotFoundError:
+            size = None
+    if size is None:
+        raise error("game_archive_missing", FileNotFoundError, archive=path.name)
+    if not size:
+        raise error("game_archive_empty", archive=path.name)
+
+
+def open_archive(client, path) -> None:
+    """只在实际读取时解析包头，不把单条媒体错误归因于整个包。"""
+    try:
+        client.add(path)
+    except FormatError as exc:
+        check_archive(path)
+        raise error("game_archive_invalid", archive=path.name) from exc
+    except FileNotFoundError as exc:
+        raise error(
+            "game_archive_missing", FileNotFoundError, archive=path.name
+        ) from exc
+
+
+def remember_archive_error(client, path, exc, failures):
+    """同批共用资料包故障。单条读取失败不能记为整包不可用。"""
+    client.check_active()
+    if stop_reason(exc):
+        raise exc
+    code = known_error_code(exc)
+    if code not in ARCHIVE_ERRORS:
+        return False
+    if path not in client.stamps:
+        client.track(path)
+    failures[path] = code
+    return True
 
 
 def identity(stat):
@@ -72,9 +146,11 @@ class Client:
     def __init__(self, stack):
         self.stack = stack
         self.files = {}
+        self._borrowed = set()
         self.voice_pack = None
         self.windows = []
         self.media_bytes = 0
+        self.retry_media = False
         self.stamps = {}
         self.catalog = None
         self.lobby = None
@@ -96,14 +172,29 @@ class Client:
         self.stamps[path] = tuple(wad.file_identity)
         self.files[path] = wad
 
+    def borrow(self, owner, path):
+        """同次查询借用已打开的资料包。关闭句柄和统计读取量仍由持有方负责。"""
+        self.files[path] = owner.files[path]
+        self.stamps[path] = owner.stamps[path]
+        self._borrowed.add(path)
+
     def check(self):
         check_sources(self.stamps)
+
+    def check_active(self):
+        """清单窗口的读取失败可能来自请求中断，继续下一项之前核实一次。"""
+        for path in self.files:
+            if isinstance(path, GamePath) and path.tree.check_cancelled:
+                path.tree.check_cancelled()
+                return
 
     @property
     def bytes_read(self):
         # 格式库只统计本机文件。区间窗口计逻辑读取量，网络传输量由清单另计。
         total = self.media_bytes + sum(
-            wad.requested_bytes or 0 for wad in self.files.values()
+            wad.requested_bytes or 0
+            for path, wad in self.files.items()
+            if path not in self._borrowed
         )
         total += sum(window.requested_bytes for window in self.windows)
         return total + sum(
@@ -159,7 +250,7 @@ class Client:
         self.unique(actual)
         return actual
 
-    def prefetch(self, names):
+    def prefetch(self, names, *, headers=False):
         """只合并已选 WAD 条目的区间。缺项或歧义仍由逐条读取处理。"""
         if not self.windows:
             return
@@ -176,7 +267,10 @@ class Client:
                     continue
                 entry = matches[0]
                 if entry.offset >= wad.header_size and entry.compressed_size:
-                    ranges.append((entry.offset, entry.compressed_size))
+                    # 容器的目录长度尚未知，只准备必读的首字节所在片。
+                    ranges.append(
+                        (entry.offset, 1 if headers else entry.compressed_size)
+                    )
             if len(ranges) > 1:
                 path.prefetch(ranges)
 
@@ -206,7 +300,7 @@ class Clip:
         data = self.load()
         if not data or len(data) != self.location["bytes"]:
             raise error("media_size_mismatch", EOFError, source=self.location["source"])
-        return data
+        return self.span.checked(data, current=True) if self.span else data
 
 
 def media(stream, origin, stack, wanted=None, *, uncompressed=False, entry=None):
@@ -246,26 +340,53 @@ def media(stream, origin, stack, wanted=None, *, uncompressed=False, entry=None)
         yield item.id, Clip(location, load, item.offset, read_prefix=prefix, span=span)
 
 
-def find_media(client, banks, locations, allowed, result):
+def _container(client, entry, locations, allowed, mapped):
+    stream = client.stack.enter_context(entry.open())
+    for number, clip in media(
+        stream,
+        entry.origin,
+        client.stack,
+        allowed,
+        uncompressed=entry.record.type == 0,
+        entry=entry.record if entry.origin["wad"] in mapped else None,
+    ):
+        if allowed is None or entry.origin["path"] in allowed[number]:
+            locations.setdefault(number, []).append(clip)
+
+
+def find_media(client, banks, locations, allowed, result, *, partial=False):
+    """按容器隔离目录故障。返回未能完整读取的路径，补查不得据此推断唯一来源。"""
     mapped = {str(p) for p in client.files if isinstance(p, GamePath) and p.tree.media}
+    failed = set()
     for path in banks:
-        if not path.lower().endswith((".bnk", ".wpk")) or EVENT_BANK.fullmatch(path):
+        if not audio_container(path):
             continue
         try:
             entries = client.entries(path)
-        except FileNotFoundError as exc:
-            record_issue(result, exc)
+        except (OSError, EOFError, ValueError) as exc:
+            if not partial:
+                if not isinstance(exc, FileNotFoundError):
+                    raise
+                record_issue(result, exc)
+                continue
+            client.check_active()
+            if isinstance(exc, FormatError):
+                exc = error("media_container_invalid", path=path)
+            selection_issue(result, exc, path=path)
+            failed.add(path)
             continue
         for entry in entries:
             result["sources"].append(entry.origin)
-            stream = client.stack.enter_context(entry.open())
-            for number, clip in media(
-                stream,
-                entry.origin,
-                client.stack,
-                allowed,
-                uncompressed=entry.record.type == 0,
-                entry=entry.record if entry.origin["wad"] in mapped else None,
-            ):
-                if allowed is None or path in allowed[number]:
-                    locations.setdefault(number, []).append(clip)
+            try:
+                _container(client, entry, locations, allowed, mapped)
+            except (OSError, EOFError, ValueError) as exc:
+                if not partial or stop_reason(exc):
+                    raise
+                client.check_active()
+                if isinstance(exc, FormatError):
+                    exc = error("media_container_invalid", path=path)
+                selection_issue(
+                    result, exc, path=path, archive=Path(entry.origin["wad"]).name
+                )
+                failed.add(path)
+    return failed

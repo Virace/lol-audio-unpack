@@ -2,7 +2,7 @@
 
 [文档目录](../README.md) · [开发环境](../development.md) · [CLI 参数与结果](cli_api.md) · [应用架构](../architecture.md) · [English](../en/api/python_api.md)
 
-V4 当前的 Python 调用入口是 [`lol_audio_unpack.app`](../../lol_audio_unpack/app/__init__.py) 导出的 `Request` 和 `run`，CLI 也走同一条执行路径。下面按当前 V4 源码说明用法。集成时建议按 [uv.lock](../../uv.lock) 固定主仓配套的原生依赖版本。
+V4 当前的 Python 调用入口是 [`lol_audio_unpack.app`](../../lol_audio_unpack/app/__init__.py) 导出的 `Request` 和 `run`。CLI 与 Python 共用查找和交付逻辑。下面按当前 V4 源码说明用法。集成时建议按 [uv.lock](../../uv.lock) 固定主仓配套的原生依赖版本。
 
 ## 从技能名查到首块 PCM
 
@@ -72,7 +72,7 @@ print(probe["pcm"])
 | 审计、入库或核对 | `audit=True`、`collect=Path("Library")` 或 `compare=旧版目录`。入库和核对支持 `jobs` 及 `snapshot` |
 | 控制明细 | `summary=True` 用于媒体目录或批量任务，`changes_only=True` 用于核对，两者互斥 |
 
-参数冲突和范围限制与 [CLI](cli_api.md) 共用。脚本传 `skin_ids`、`select_ids` 和 `target`，不要把结果中的派生字段 `skin`、`select` 或整份 `request` 直接当构造参数。
+`Request` 沿用原有选择规则。单英雄默认原皮，`all_skins=True` 选择全部皮肤，`lobby=True` 另加大厅。[新命令](cli_api.md#选范围)的整位英雄默认范围只用于终端。脚本传 `skin_ids`、`select_ids` 和 `target`，不要把结果中的派生字段 `skin`、`select` 或整份 `request` 直接当构造参数。
 
 例如 `run(replace(hero, language="en", search="大招"))` 使用英文提示，仍查国服中文音频。若需要按目录整理并使用描述性文件名，在导出请求中同时传 `organized=True, descriptive=True, naming_language="en"`。本地资料语言见 `metadata_locale`，可能是 `default`。
 

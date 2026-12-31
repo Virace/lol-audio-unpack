@@ -1,45 +1,24 @@
 {
-  "key_id": "0b6d053aeb2f9f50307b4a3daf3c65a8b23db49b4462a910ccebe85a368fb8bf",
+  "key_id": "8b1479cf563bdc4660f9f731bf87161a0225050173a7f856705379e6aefbe9a5",
   "payload": {
     "assets": [
       {
-        "bytes": 1000001,
-        "filename": "lol-audio-unpack-4.1.0-win-amd64-cli.zip",
-        "package": "cli",
-        "platform": "win-amd64",
-        "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
-      },
-      {
         "bytes": 1000002,
-        "filename": "lol-audio-unpack-4.1.0-win-amd64-full.zip",
+        "filename": "lol-audio-unpack-4.1.0-win-amd64.zip",
         "package": "full",
         "platform": "win-amd64",
         "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
       },
       {
-        "bytes": 1000003,
-        "filename": "lol-audio-unpack-4.1.0-linux-x86_64-cli.tar.gz",
-        "package": "cli",
-        "platform": "linux-x86_64",
-        "sha256": "3333333333333333333333333333333333333333333333333333333333333333"
-      },
-      {
         "bytes": 1000004,
-        "filename": "lol-audio-unpack-4.1.0-linux-x86_64-full.tar.gz",
+        "filename": "lol-audio-unpack-4.1.0-linux-x86_64.tar.gz",
         "package": "full",
         "platform": "linux-x86_64",
         "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
       },
       {
-        "bytes": 1000005,
-        "filename": "lol-audio-unpack-4.1.0-macos-arm64-cli.tar.gz",
-        "package": "cli",
-        "platform": "macos-arm64",
-        "sha256": "5555555555555555555555555555555555555555555555555555555555555555"
-      },
-      {
         "bytes": 1000006,
-        "filename": "lol-audio-unpack-4.1.0-macos-arm64-full.tar.gz",
+        "filename": "lol-audio-unpack-4.1.0-macos-arm64.tar.gz",
         "package": "full",
         "platform": "macos-arm64",
         "sha256": "6666666666666666666666666666666666666666666666666666666666666666"
@@ -51,7 +30,6 @@
       "web": "1.3.0"
     },
     "channel": "stable",
-    "expires_at": "2030-01-01T00:00:00Z",
     "notes": "仅展示签名清单格式。\nAll package records are synthetic.",
     "published_at": "2026-12-20T05:00:00Z",
     "repository": "Virace/lol-audio-unpack",
@@ -60,5 +38,5 @@
     "summary": "离线示例，无可下载文件。",
     "version": "4.1.0"
   },
-  "signature": "lFQnauuQpIzKz+g9ntnBXoieb6YnZnhADHmjvmj7ouiyYx0Tg/hhz2yVTIFGLtMwNhocLJufOYlmIpMWFfmQDA=="
+  "signature": "kQ9rInyS6zx6XztuslsOh7V17mVKyMhSEoS5FEYpknFZNRBApk6CVvW9f2XjIBXw2kAscbh9rDQY4cSrcB8qDg=="
 }

@@ -1,6 +1,6 @@
 [project]
 name = "lol-audio-unpack"
-version = "4.0.0-pre.2"
+version = "4.0.0-pre.3"
 description = "在本地查找、试听和导出英雄联盟语音、音效与音乐"
 readme = "README.md"
 license = "AGPL-3.0-only"

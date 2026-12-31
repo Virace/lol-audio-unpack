@@ -1,0 +1,4 @@
+{
+  "offline_champion_required": {"zh": "已保存的是地图音频。请选择英雄版本或移除皮肤和选人音频条件。", "en": "This library contains map audio. Choose a champion or remove the skin and Lobby options."},
+  "offline_lobby_unavailable": {"zh": "该版本未保存所选的选人音频 {missing}。", "en": "This version has no saved audio for the selected Lobby categories ({missing})."}
+}

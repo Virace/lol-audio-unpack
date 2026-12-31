@@ -66,6 +66,12 @@ class Request:
     layout_names: dict[str, str] | None = None
     prefix_lobby: bool = False
     lobby: bool = False
+    # 路径式脚本、第三方 API 和历史任务保留各自原有的范围与 OGG 交付方式。
+    unified: bool = False
+    web_selection: bool = False
+    explicit_lobby: bool = False
+    lobby_kinds: tuple[str, ...] = ()
+    keep_ogg: bool = False
 
     collect: Path | None = None
     audit: bool = False
@@ -99,8 +105,25 @@ class Request:
         return bool(self.wem or self.wav or self.pcm or self.play)
 
 
+def parse_target(text: str) -> tuple[str, int | None]:
+    """只解读点选意图。英雄是否存在、名称是否歧义留到打开名单时判断。"""
+    name, separator, value = text.partition(":")
+    number = value.isascii() and value.isdigit()
+    if name.casefold() == "map":
+        if not number:
+            raise error("batch_map_number_required")
+        return "map", int(value)
+    if not name.isalnum() and not is_special_alias(name):
+        raise error("batch_target_invalid", target=text)
+    if not separator or value == "*":
+        return name, None
+    if not number:
+        raise error("batch_target_invalid", target=text)
+    return name, int(value)
+
+
 def _check_modes(args: Request) -> None:
-    if not args.offline and args.client.is_file():
+    if not args.unified and not args.offline and args.client.is_file():
         raise error("client_folder_required")
     modes = (
         args.champions is not None,
@@ -136,22 +159,26 @@ def _check_format(args: Request) -> None:
 
 
 def _prepare_query(args: Request) -> None:
-    if args.lobby and (
-        args.offline
-        or args.category not in (None, "Lobby")
-        or args.event
-        or args.skins
-        or args.champions is not None
-        or args.events is not None
-        or args.search is not None
-        or not (
-            args.champion
-            or args.all_champions
-            or any(not t.lower().startswith("map:") for t in args.target or ())
+    if (
+        not args.unified
+        and args.lobby
+        and (
+            args.offline
+            or args.category not in (None, "Lobby")
+            or args.event
+            or args.skins
+            or args.champions is not None
+            or args.events is not None
+            or args.search is not None
+            or not (
+                args.champion
+                or args.all_champions
+                or any(not t.lower().startswith("map:") for t in args.target or ())
+            )
         )
     ):
         raise error("lobby_query_invalid")
-    if args.lobby:
+    if args.lobby or (args.unified and args.single_delivery and args.event is None):
         args.media = True
     if args.search is not None:
         if not args.search.strip() or not (args.champion or args.offline):
@@ -184,13 +211,25 @@ def _prepare_task(args: Request) -> None:
 
 
 def _check_skins(args: Request) -> None:
-    if args.skin is not None and args.skin < 0:
+    if any(number < 0 for number in args.skin_ids):
         raise error("skin_id_negative")
     if args.skin_ids and args.all_skins:
         raise error("skin_selection_conflict")
-    if (len(args.skin_ids) > 1 or args.all_skins) and not args.media:
+    if (
+        not args.unified
+        and (len(args.skin_ids) > 1 or args.all_skins)
+        and not args.media
+    ):
         raise error("multiple_skins_require_media")
-    if (args.skins or args.ownership or args.all_skins) and not args.champion:
+    batch_heroes = (
+        args.unified
+        and args.multiple
+        and not args.all_maps
+        and not any(t.lower().startswith("map:") for t in args.target or ())
+    )
+    if (
+        args.skins or (args.ownership and not batch_heroes) or args.all_skins
+    ) and not args.champion:
         raise error("champion_required")
 
 
@@ -239,7 +278,10 @@ def _prepare_target(args: Request) -> None:
     if args.offline:
         if (
             args.locale is not None
-            or args.category is not None
+            or (
+                args.category is not None
+                and not (args.unified and args.category == "Lobby")
+            )
             or args.ownership
             or args.all_skins
         ):
@@ -259,7 +301,27 @@ def _prepare_target(args: Request) -> None:
             args.champion.isalnum() or is_special_alias(args.champion)
         ):
             raise error("target_required")
-        args.skin_ids = args.skin_ids or [0]
+        if not args.unified:
+            args.skin_ids = args.skin_ids or [0]
+
+
+def choose_content(args: Request) -> None:
+    """先保留逐英雄选择，再过滤声明。点选 Lobby 时只在明确指定皮肤后合选。"""
+    if args.web_selection:
+        return
+    args.explicit_lobby = args.category == "Lobby"
+    if args.multiple:
+        # 批量中的整位英雄和指定皮肤可并存，拆组后才知道每位英雄选了什么。
+        return
+    if args.map is not None:
+        return
+    if args.explicit_lobby:
+        args.lobby = True
+        if args.skin_ids:
+            args.category = None
+    elif not args.skin_ids:
+        args.all_skins = not args.offline
+        args.lobby = args.media and args.category is None
 
 
 def _check_selection(args: Request) -> None:
@@ -310,7 +372,7 @@ def prepare(request: Request) -> Request:
         target=list(request.target) if request.target else None,
     )
     _check_modes(args)
-    if not args.offline and not isinstance(args.client, GamePath):
+    if not args.unified and not args.offline and not isinstance(args.client, GamePath):
         args.client = client_root(args.client, require_layout=False)
     _check_format(args)
     _prepare_query(args)
@@ -323,4 +385,6 @@ def prepare(request: Request) -> Request:
     _prepare_target(args)
     _check_selection(args)
     _prepare_delivery(args)
+    if args.unified:
+        choose_content(args)
     return args

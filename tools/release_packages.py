@@ -15,9 +15,19 @@ from hashlib import sha256
 from importlib import import_module
 from importlib.machinery import EXTENSION_SUFFIXES
 from importlib.metadata import distribution, version
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from zipfile import ZipFile
 
+from freeze.workbench import (
+    DUAL,
+    HEADER_SIZE,
+    LAUNCHERS,
+    PAGE,
+    RECORD,
+    UNIFIED,
+    check_archive,
+    check_launchers,
+)
 from workbench_package import ROOT, Bundle, parse_manifest, require
 from workbench_releases import project_version, validate_lock
 
@@ -31,17 +41,13 @@ from lol_audio_unpack.updates.formats import (
 prefix = formats.prefix
 
 SEMANTICS = "lol-audio-event-semantics"
-CLI_PACKAGES = ("league-tools", SEMANTICS, "pyvgmstream")
+PACKAGES = ("league-tools", SEMANTICS, "pyvgmstream", "riotmanifest", "urllib3")
 VERIFY_PACKAGES = ("cryptography", "cffi", "pycparser")
-WEB_PACKAGES = ("riotmanifest", "urllib3")
-FULL_PACKAGES = CLI_PACKAGES + WEB_PACKAGES
-PAGE = Path("lib/lol_audio_unpack/web/dist")
 LICENSES = Path("licenses/frontend")
-RECORD = "BUILD.json"
 
 
 def server_version(tag: str | None) -> str:
-    """组合标识只进附件名。命令行的版本参数不能代替 Web 版本选择。"""
+    """命令行的版本参数不能代替 Web 版本选择。"""
     if not tag:
         return project_version()
     require(
@@ -58,13 +64,17 @@ def system_name() -> str:
     return sysconfig.get_platform()
 
 
-def expected_files(server: str, update: str = "") -> list[str]:
-    variants = ("full",) if update else ("cli", "full")
-    return [
-        filename(server, system, variant, update)
-        for system in PLATFORMS
-        for variant in variants
-    ]
+def expected_files(server: str) -> list[str]:
+    return [filename(server, system) for system in PLATFORMS]
+
+
+def check_names(server: str, names) -> None:
+    """拒绝为同一发行混入旧包、另一个 Web 组合或不明平台的压缩包。"""
+    require(server != "4.0.0-pre.1", "已发布的 pre.1 保留原件，不再签发或补传")
+    expected = set(expected_files(server))
+    for name in names:
+        if name.endswith((".zip", ".tar.gz")):
+            require(name in expected, f"计划外的便携包 {name}")
 
 
 def _frozen_digest(directory: Path) -> str:
@@ -162,14 +172,14 @@ def _check_installation(name: str, record: dict) -> None:
     )
 
 
-def installed_dependencies(*, full: bool) -> dict:
-    """CLI 和 full 冻结前共用一次本机依赖核对。只换工作台时直接核对旧包记录。"""
+def installed_dependencies() -> dict:
+    """冻结前核对本机依赖。只换工作台时直接核对旧包记录。"""
     packages = _locked_packages()
     result = {"python": platform.python_version(), "cx-freeze": version("cx-freeze")}
     for name in VERIFY_PACKAGES:
         require(version(name) == packages[name]["version"], f"验签依赖与锁不符 {name}")
         result[name] = version(name)
-    for name in FULL_PACKAGES if full else CLI_PACKAGES:
+    for name in PACKAGES:
         record = _dependency_source(packages[name], system_name())
         _check_installation(name, record)
         result[name] = record
@@ -192,7 +202,7 @@ def check_dependencies(dependencies: dict, system: str) -> None:
                 dependencies.get(name) == packages[name]["version"],
                 f"验签依赖与锁不符 {name}",
             )
-    for name in FULL_PACKAGES:
+    for name in PACKAGES:
         require(
             dependencies.get(name) == _dependency_source(packages[name], system),
             f"便携包的 {name} 记录不完整或与锁不符",
@@ -203,6 +213,12 @@ def _copy_member(parts: tuple, archive, item, target: Path) -> None:
     relative = Path(*parts)
     if _replaceable(relative) and relative != Path(RECORD):
         return
+    if (
+        isinstance(archive, tarfile.TarFile)
+        and relative.as_posix().casefold() in LAUNCHERS
+    ):
+        # WSL 挂载卷可能把所有落盘文件都标为可执行，先核实归档本身的权限。
+        require(item.mode & 0o100, f"原便携包启动器不可执行 {relative}")
     path = target / relative
     path.parent.mkdir(parents=True, exist_ok=True)
     source = (
@@ -251,10 +267,25 @@ def _restore(archive, target: Path, root: str) -> dict:
     return parse_manifest((target / RECORD).read_bytes())
 
 
+def _check_directory(target: Path, system: str, layout: str) -> None:
+    entries = {}
+    for path in target.iterdir():
+        if path.name.casefold() in LAUNCHERS:
+            require(
+                path.is_file()
+                and not path.is_symlink()
+                and (system == "win-amd64" or path.stat().st_mode & 0o100),
+                f"启动文件无效 {path.name}",
+            )
+            with path.open("rb") as stream:
+                entries[path.name] = stream.read(HEADER_SIZE)
+    check_launchers(system, layout, entries)
+
+
 def reuse_server(archive: Path, target: Path, bundle: Bundle) -> dict:
     """仅换页面时直接复用原冻结文件，校验原 Server 的提交、有效源码、锁和成品字节。"""
     suffix = ".zip" if sys.platform == "win32" else ".tar.gz"
-    require(archive.name.endswith(suffix), "仅更新工作台需要本平台的原 full 压缩包")
+    require(archive.name.endswith(suffix), "仅更新工作台需要本平台的原压缩包")
     system = system_name()
     server = bundle.record["server"]
     target.mkdir()
@@ -271,16 +302,15 @@ def reuse_server(archive: Path, target: Path, bundle: Bundle) -> dict:
         and previous.get("platform") == system
         and previous.get("server") == server
         and previous.get("web") == lock["web"]
-        and archive.name
-        == filename(
-            server, system, "full", lock["web"] if previous.get("previous") else ""
-        ),
-        "原 full 包与构建记录不匹配",
+        and "previous" not in previous
+        and archive.name == filename(server, system),
+        "原包与构建记录不匹配",
     )
     require(lock["web"] != bundle.web, "新旧工作台版本相同")
+    _check_directory(target, system, previous.get("launcher_layout", DUAL))
     require(
         previous.get("server_payload_sha256") == _frozen_digest(target),
-        "原 full 包中的程序、业务资源或依赖已变化",
+        "原包中的程序、业务资源或依赖已变化",
     )
     return previous
 
@@ -299,8 +329,12 @@ def describe_build(
         path = target / (PAGE if kind == "dist" else LICENSES) / relative
         require(path.read_bytes() == data, f"成品工作台文件不符 {name}")
     frozen = _frozen_digest(target)
+    layout = previous.get("launcher_layout", DUAL) if previous else UNIFIED
+    if not previous:
+        _check_directory(target, system_name(), layout)
     record = {
         "schema": 1,
+        "launcher_layout": layout,
         "platform": system_name(),
         "server": bundle.record["server"],
         "web": bundle.web,
@@ -321,12 +355,11 @@ def describe_build(
     )
 
 
-def read_build(path: Path) -> dict:
-    """归集各平台的便携包时读取包内记录，避免只按附件名判断版本。"""
-    suffix = ".zip" if path.name.endswith(".zip") else ".tar.gz"
-    key = (PurePosixPath(path.name.removesuffix(suffix)) / RECORD).as_posix()
-    if suffix == ".zip":
-        with ZipFile(path) as archive:
-            return parse_manifest(archive.read(key))
-    with tarfile.open(path, "r:gz") as archive:
-        return parse_manifest(archive.extractfile(key).read())
+def read_build(path: Path, *, allow_legacy: bool = False) -> dict:
+    """新归集和签验只接收单程序包。仅换页面时按原布局核验旧版双程序。"""
+    windows = path.name.endswith(".zip")
+    root = path.name.removesuffix(".zip" if windows else ".tar.gz")
+    with ZipFile(path) if windows else tarfile.open(path, "r:gz") as archive:
+        return check_archive(
+            archive, root, parse=parse_manifest, allow_legacy=allow_legacy
+        )

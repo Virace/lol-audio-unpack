@@ -50,7 +50,7 @@ WAD 可以理解为自带目录的资源包。工具知道默认皮肤的资料�
 | 拿去剪辑 | 解码成通用的 WAV，再交给剪辑软件 |
 | 离线使用 | 从工作台的媒体库找回已保存的声音，试听或重新导出时无需游戏目录 |
 
-本机 `full` 自带[工作台页面](docs/workbench.md)。浏览器从本机 LAU 取得搜索词和分类名称。打开亚索时，LAU 先返回音频目录和事件关联，页面用这些信息筛选“大招”。这一过程无需联网。
+本机便携包 自带[工作台页面](docs/workbench.md)。浏览器从本机 LAU 取得搜索词和分类名称。打开亚索时，LAU 先返回音频目录和事件关联，页面用这些信息筛选“大招”。这一过程无需联网。
 
 列表按当前选择和可见行读取完整的 WEM 或 OGG 并探测时长，滚到新位置才继续读取。点试听时优先用刚读到的原件。拖动进度或调整倍速只改变试听，导出仍从所选来源读取完整声音。默认只在内存里短暂复用，游戏文件变化时重新核对。想自动保存听过的声音，可在“设置 → 存储与导出 → 自动保存到媒体库”中选“试听”。想连浏览过的也一并保存，可选“试听＋浏览”。
 
@@ -84,22 +84,22 @@ V3 每写入一个新文件都会显式调用磁盘同步；V4 入库时先写�
 
 ## 在命令行里跟着试
 
-解压免安装便携包后在解压目录打开 PowerShell（若从源码环境运行，请先按[开发环境与构建](docs/development.md)安装依赖，并将下方的 `.\lau.exe` 替换为 `uv run --locked lau`）。把第一行替换为你自己的客户端根目录，对应语音包需已安装：
+解压便携包，在解压目录打开 PowerShell。把第一行换成自己的游戏目录。这个例子用简中配音和亚索原皮。从源码运行时，先[安装依赖](docs/development.md)，把下方的 `.\lau.exe` 换成 `uv run --locked lau`。
 
 ~~~powershell
 $client = 'D:\Games\League of Legends'
-$hero = @($client, '亚索', '--locale', 'zh_CN')
+$hero = @('--game', $client, '--locale', 'zh_CN', '--champion', '亚索', '--skin', '0')
 
 # 查看与大招相关的原始事件
 .\lau.exe @hero --search 大招
 
 # 查看其中一个语音事件的播放候选
 $voice = $hero + @('--event', 'Play_vo_Yasuo_YasuoR_cast3D')
-$result = .\lau.exe @voice | ConvertFrom-Json
+$result = .\lau.exe @voice --json | ConvertFrom-Json
 $result.candidates | Format-List
 ~~~
 
-下面选第一条录音，确认它只有一个来源后再试听和保存。Windows 使用默认音频设备，Linux 需要 `aplay`，macOS 使用系统自带的 `afplay`。只想保存文件时可以跳过 `--play` 那一行：
+下面选第一条录音，确认它只有一个来源后再试听和保存。Windows 使用默认音频设备，Linux 需要 `aplay`，macOS 使用系统自带的 `afplay`。只想保存文件时可以跳过 `--play` 那一行。
 
 ~~~powershell
 if ($result.status -eq 'ok' -and $result.candidates.Count -gt 0 -and $result.candidates[0].locations.Count -eq 1) {
@@ -109,4 +109,4 @@ if ($result.status -eq 'ok' -and $result.candidates.Count -gt 0 -and $result.can
 }
 ~~~
 
-已有同名文件时不会覆盖。遇到同一 ID 有多个来源或返回部分完成，请先查看返回结果里的 `locations` 和诊断信息，按[同 ID 多来源示例](docs/api/cli_api.md#同号媒体)指定 `--source`。
+已有同名文件时不会覆盖。遇到同一 ID 有多个来源或返回部分完成，请先查看返回结果里的 `locations` 和诊断信息，按[同 ID 多来源示例](docs/api/cli_api.md#同号媒体)指定 `--location`。

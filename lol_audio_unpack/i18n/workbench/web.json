@@ -5,7 +5,6 @@
   "lau_update_offline": {"zh": "网络不可达。", "en": "The network is unreachable."},
   "lau_update_failed": {"zh": "检查更新失败，请稍后重试。", "en": "The update check failed. Try again later."},
   "lau_update_invalid": {"zh": "无法验证更新清单，请确认此版本已配置发行公钥。", "en": "Cannot verify the update manifest. Check that this build includes a release public key."},
-  "lau_update_expired": {"zh": "更新清单已过期，请稍后重试或换一条线路。", "en": "The update manifest has expired. Retry later or switch sources."},
   "lau_update_rollback": {"zh": "更新版本或修订与已验证记录冲突，请更换线路。", "en": "The version or revision conflicts with a verified record. Switch sources."},
   "lau_update_missing": {"zh": "这条线路的更新文件不完整，请更换线路。", "en": "Update files are incomplete on this source. Select another source."},
   "manifest_items_missing": {"zh": "GAME 清单不含装备名单，请按原始事件或媒体浏览。", "en": "GAME manifests have no item list. Browse by raw event or media instead."},

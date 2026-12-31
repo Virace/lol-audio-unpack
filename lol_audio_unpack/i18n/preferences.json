@@ -1,0 +1,11 @@
+{
+  "settings_action_invalid": {"zh": "请使用 lau config get [键]、set 键 值 或 unset 键。", "en": "Use lau config get [key], set key value, or unset key."},
+  "settings_key_invalid": {"zh": "没有公开配置项 {key}。可选 {available}。", "en": "Unknown public setting {key}. Choose from {available}."},
+  "settings_choices": {"zh": "{key} 可选 {available}。", "en": "Choose one of {available} for {key}."},
+  "settings_value_invalid": {"zh": "配置项 {key} 的值无效，请核对后重试。", "en": "Check the value of {key} and try again."},
+  "settings_game_required": {"zh": "请先用 lau config set game 目录 确认游戏，再设置配音。", "en": "Choose a game folder with lau config set game PATH before setting a locale."},
+  "settings_origin_invalid": {"zh": "--show-origin 只适用于 lau config get。", "en": "Use --show-origin only with lau config get."},
+  "settings_locale_invalid": {"zh": "配置命令中 --locale 只适用于 lau config set game。", "en": "For configuration, use --locale only with lau config set game."},
+  "settings_file_invalid": {"zh": "无法读取配置文件 {file}，请检查文件内容和位置。", "en": "Could not read {file}. Check the file and its location."},
+  "settings_lock_unavailable": {"zh": "配置或媒体库正被占用，或无法取得写入锁。请等其他任务结束，检查配置目录权限后重试。", "en": "The settings or library are busy, or the lock is unavailable. Wait for other tasks to finish and check the settings folder permissions."}
+}

@@ -4,8 +4,8 @@
 
 This directory contains usage guides, CLI & Python API references, version comparisons, benchmarks, and architecture documentation for Lol Audio Unpack V4.
 
-- **End users**: Download the standalone portable archive and run `lau-web` or `lau` directly — no Python environment required.
-- **Developers and script authors** can [install a matching workbench package](development.md#install-the-workbench) to run `lau-web` from source. The CLI and Python API run independently. The project wheel includes only the Python API.
+- In new portable builds, run `lau web` for the workbench or `lau` to see the version and commands. For pre.1, see [Upgrading Existing Scripts](api/cli_api.md#upgrading-existing-scripts).
+- **Developers and script authors** can [install a matching workbench package](development.md#install-the-workbench) to run `lau web` from source. The CLI and Python API run independently. The project wheel includes only the Python API.
 
 | What You Want to Do | Document |
 | --- | --- |
@@ -25,10 +25,11 @@ This directory contains usage guides, CLI & Python API references, version compa
 
 | What You Know | Next Step |
 | --- | --- |
-| Champion and ability | Run `--search R` (or localized ability name) to list raw events and separate voice-over casts, SFX, and stop actions |
-| Exact raw event name | Run `--event <name>` to list playable candidate media IDs (one event often maps to multiple recordings) |
-| Audio category or media ID | Run `--media` to list container entries directly — works even when event graph data is missing |
-| An existing V4 media library | Pass `--offline` to search, preview, or re-export within archived targets without a game client |
+| Champion and ability | Run `lau search Yasuo R` (or localized ability name) to list raw events and separate voice-over casts, SFX, and stop actions |
+| Exact raw event name | Run `lau list media Yasuo --event NAME` to list playable candidate media IDs (one event often maps to multiple recordings) |
+| Audio category or media ID | Run `lau list media Yasuo` to list audio even when event links are missing |
+| No local client | Run `lau list versions` and select a patch with `--cdn PATCH` |
+| An existing V4 media library | Pass `--library DIR` to search, preview, or re-export within archived targets without a game client |
 
 Choose English or Simplified Chinese for the interface and generated export names. Choose the game audio pack separately. Event names and media IDs can vary by patch or audio language. Preview a candidate to confirm the line you want.
 

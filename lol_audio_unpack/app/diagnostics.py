@@ -8,14 +8,13 @@ from contextlib import contextmanager
 from datetime import datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 from threading import Lock, local
 from time import perf_counter
 from uuid import uuid4
 
 from ..messages import error as user_error
 from ..messages import known_error_code, message
-from . import paths
+from . import paths, preferences
 from .library import directory
 
 _lock = Lock()
@@ -98,14 +97,7 @@ def configure(language="zh"):
     _terminal_language = language
     _logger.setLevel(logging.WARNING)
     try:
-        file = paths.config_dir() / "diagnostics.json"
-        if file.is_symlink():
-            raise user_error("log_settings_link")
-        if file.is_file():
-            config = json.loads(file.read_bytes())
-            if not isinstance(config, dict):
-                raise user_error("log_settings_invalid")
-            _logger.setLevel(_level(config.get("level", "warning")))
+        _logger.setLevel(_level(preferences.read("diagnostics").values["log.level"]))
     except (OSError, ValueError) as exc:
         _warning(exc)
 
@@ -116,18 +108,20 @@ def settings(data):
     with _lock:
         folder = _folder(create=data.get("prepare") is True or level is not None)
         if level is not None:
-            file = folder.parent / "diagnostics.json"
-            if file.is_symlink():
-                raise user_error("log_settings_link")
-            with NamedTemporaryFile(dir=file.parent, delete_on_close=False) as temp:
-                temp.write(json.dumps({"level": data["level"]}).encode())
-                temp.close()
-                Path(temp.name).replace(file)
+            with preferences.edit() as prefs:
+                revision = prefs.revision("log.level")
+                if data.get("settings_revision", revision) != revision:
+                    raise user_error("setup_changed", Conflict)
+                prefs.save({"log.level": data["level"]})
             _logger.setLevel(level)
             _issue = ""
+        else:
+            prefs = preferences.read("diagnostics")
+            _logger.setLevel(_level(prefs.values["log.level"]))
         return {
             "folder": str(folder),
             "level": logging.getLevelName(_logger.level).lower(),
+            "settings_revision": prefs.revision("log.level"),
             "issue": message("diagnostics_unavailable", kind=_issue) if _issue else "",
             "issue_type": _issue,
         }

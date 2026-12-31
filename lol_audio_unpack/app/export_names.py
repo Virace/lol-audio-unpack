@@ -8,7 +8,16 @@ from .catalog_labels import labels_for
 class ExportNames:
     """一个对象的路径预览或交付。只记录实际用到的专名，重跑不受库后续补录影响。"""
 
-    def __init__(self, options, result, *, prime=None, catalog=None, for_library=False):
+    def __init__(
+        self,
+        options,
+        result,
+        *,
+        prime=None,
+        catalog=None,
+        for_library=False,
+        merge=False,
+    ):
         self.options = options
         self.result = result
         self.prime = prime
@@ -17,6 +26,7 @@ class ExportNames:
         self.snapshot = dict(options.layout_names or {})
         # 合并经典模式时用普通英雄名并多一级目录。新记录不依赖页面提交的对象标题。
         self.merged_classic = "prime" in self.snapshot if self.snapshot else bool(prime)
+        self.group_classic = merge and options.organized and not self.snapshot
         self.fallback = False
         self.loaded = None
 
@@ -59,9 +69,13 @@ class ExportNames:
         if key in self.snapshot:
             return self.snapshot[key]
         labels = self._labels()
+        # 仅在本版资料或库内已有普通英雄名称时合并。历史重跑保留首次实际目录。
+        if self.group_classic and labels.get("prime"):
+            self.merged_classic = True
+            key = "prime"
         hero = (
             (labels.get("prime") or self.prime)
-            if self.prime
+            if self.merged_classic
             else labels.get("hero") or self.result.get("champion") or {}
         )
         language = self.options.naming_language

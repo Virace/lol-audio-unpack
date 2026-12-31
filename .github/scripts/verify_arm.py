@@ -1,34 +1,41 @@
 """归档来自本次确认的构建，按白名单检查内容，再交给原发布作业。"""
 
 import hashlib
+import json
 import os
 import re
+import runpy
 import tarfile
 from io import BytesIO
 from pathlib import Path
 from zipfile import ZipFile
 
 MAX_SIZE = 128 * 1024 * 1024
+check_archive = runpy.run_path(
+    str(Path(__file__).resolve().parents[2] / "tools/freeze/workbench.py")
+)["check_archive"]
 
 
 def validate(payloads: dict[str, bytes], version: str) -> None:
-    """只换工作台时收一个 full，其他情况同时收 cli 和 full。"""
+    """普通构建和仅换页面的试包都只接收一个属于本次构建的归档。"""
     folder = Path("release-input")
     (lock,) = folder.glob("*-workbench.json")
     if lock.name != version:
         raise ValueError("Different workbench input")
     prefix = lock.name.removesuffix("-workbench.json")
-    variants = ["full"] if (folder / "baseline.json").exists() else ["cli", "full"]
-    if set(payloads) != {
-        f"{prefix}-macos-arm64-{variant}.tar.gz" for variant in variants
-    }:
+    if set(payloads) != {f"{prefix}-macos-arm64.tar.gz"}:
         raise ValueError("Wrong macOS package set")
     for name, data in payloads.items():
         with tarfile.open(fileobj=BytesIO(data), mode="r:gz") as package:
             root = name.removesuffix(".tar.gz")
-            # 启动器可为 universal2，构建机已用 lipo 验证。解码扩展必须是原生 arm64。
-            if not package.getmember(root + "/lau").isfile():
-                raise ValueError("Missing macOS launcher")
+            # 二进制启动器可为 universal2，构建机已用 lipo 验证。脚本按原文核实。
+            trial = (folder / "baseline.json").is_file()
+            build = check_archive(package, root, parse=json.loads, allow_legacy=trial)
+            if (
+                build.get("platform") != "macos-arm64"
+                or bool(build.get("previous")) != trial
+            ):
+                raise ValueError("Unexpected macOS build layout")
             (extension,) = (
                 member
                 for member in package.getmembers()

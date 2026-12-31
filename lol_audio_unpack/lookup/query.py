@@ -3,20 +3,38 @@
 import json
 from collections.abc import Collection
 
+from ..failures import stop_reason
 from ..messages import current_language, error, error_fields
 from .catalog import Catalog, is_special_alias
+from .event_query import event_row, grouped_events, matching_events
 from .events import EventIndex, declarations
+from .game_catalog import GameCatalog
 from .game_files import GamePath
 from .hero_media import HeroMedia, grouped_media
 from .labels import label
 from .ownership import (
     describe_owners,
     inspect_skins,
+    read_skin,
     read_units,
     skin_path,
 )
-from .resources import ChoiceRequired, find_media, record_issue, recovery_error
+from .resources import (
+    ChoiceRequired,
+    find_media,
+    open_archive,
+    record_issue,
+    recovery_error,
+    selection_issue,
+)
 from .search import search
+from .selection import (
+    champion_archives,
+    has_archive_issue,
+    list_champions,
+    list_skins,
+    selected_skins,
+)
 
 
 def game_versions(game, client):
@@ -27,7 +45,14 @@ def game_versions(game, client):
     for kind in ("code", "content"):
         metadata = game / f"{kind}-metadata.json"
         if client.track(metadata):
-            versions[kind] = json.loads(metadata.read_text("utf-8-sig"))["version"]
+            try:
+                data = json.loads(metadata.read_text("utf-8-sig"))
+            except ValueError as exc:
+                raise error("game_metadata_invalid", file=metadata.name) from exc
+            version = data.get("version") if isinstance(data, dict) else None
+            if not isinstance(version, str) or not version.strip():
+                raise error("game_metadata_invalid", file=metadata.name)
+            versions[kind] = version
     return versions
 
 
@@ -83,11 +108,25 @@ def discover(options, client, result):
         for p in folder.glob(f"{name}.*.wad.client")
         if len(p.name.split(".")) == 4
     }
+    if options.unified and options.locale and options.locale not in languages:
+        # 来源已经核实过配音。这里缺的是某个物理包，普通与经典英雄可能共用它。
+        raise error(
+            "game_archive_missing",
+            FileNotFoundError,
+            archive=f"{name}.{options.locale}.wad.client",
+        )
     locale = audio_locale(options.locale, languages)
     result.update(locale=locale, versions=game_versions(game, client))
-    client.add(base)
+
+    def add(path):
+        if options.unified:
+            open_archive(client, path)
+        else:
+            client.add(path)
+
+    add(base)
     if locale:
-        client.add(languages[locale])
+        add(languages[locale])
         if options.champion:
             client.voice_pack = locale, languages[locale]
     if options.map:
@@ -96,23 +135,70 @@ def discover(options, client, result):
             names.append(f"Common.{locale}.wad.client")
         for filename in names:
             if client.track(folder / filename):
-                client.add(folder / filename)
+                add(folder / filename)
     return path
 
 
-def query(options, client, result, catalog=None, *, event_indexes=None):
-    """返回位置和事件关系。需要核对预加载时可收集同次查询的事件索引。"""
-    if not options.lobby:
-        return _query(options, client, result, catalog, event_indexes)
+def _with_lobby(options, client, result, catalog, event_indexes):
+    """局内资源与选人音频独立核实。真正读取的资料包仍需复核来源身份。"""
     from .lobby import append_lobby
 
-    catalog = catalog or Catalog.for_source(
-        client, options.client.resolve(), options.locale
-    )
-    client.stamps.update(catalog.archives.stamps)
-    hero = catalog.find(options.champion)
-    options.champion = hero["alias"]
-    result.update(champion=hero, metadata_locale=catalog.language)
+    hero = result["champion"]
+    only = options.category == "Lobby"
+    if "id" not in hero:
+        if only or options.explicit_lobby or options.web_selection:
+            exc = error("lobby_metadata_required", champion=hero["alias"])
+            if only:
+                raise exc
+            selection_issue(result, exc, lobby=True)
+        return _query(options, client, result, catalog, event_indexes)
+    if not only and options.select_ids and hero["id"] not in options.select_ids:
+        # 大厅三类都用英雄编号定位，指定其他编号时不检查无关的选人音频。
+        return _query(options, client, result, catalog, event_indexes)
+    locations, relations = {}, ()
+    if not only and not has_archive_issue(result):
+        try:
+            locations, relations = _query(
+                options, client, result, catalog, event_indexes
+            )
+        except (OSError, EOFError, ValueError) as exc:
+            catalog.archives.check_active()
+            if options.all_skins or len(options.skin_ids) > 1:
+                # 分组已逐项登记，保留较小的失败范围。
+                selection_issue(result, exc)
+            else:
+                selection_issue(result, exc, skins=list(options.skin_ids))
+    if options.source and any(
+        clip.location["source"] == options.source
+        for clip in locations.get(options.select, ())
+    ):
+        return locations, relations
+    if not locations:
+        # 不解析皮肤即可读取选人音频。仅登记与同英雄交付一致的文件身份。
+        root = options.client.resolve()
+        physical = hero.get("prime_alias", hero["alias"])
+        locale = options.locale or result.get("locale")
+        for path in champion_archives(root, physical, locale):
+            if path not in client.stamps:
+                client.track(path)
+        if "versions" not in result:
+            result["versions"] = game_versions(root / "Game", client)
+        result.update(locale=locale, sources=[], categories=["Lobby"])
+        result.pop("skin_ids", None)
+    try:
+        append_lobby(options, client, result, hero, locations, catalog=catalog)
+    except (OSError, EOFError, ValueError) as exc:
+        catalog.archives.check_active()
+        if not locations:
+            raise
+        selection_issue(result, exc, lobby=True)
+    return locations, relations
+
+
+def _legacy_lobby(options, client, result, catalog, event_indexes):
+    from .lobby import append_lobby
+
+    hero = result["champion"]
     if options.category == "Lobby":
         discover(options, client, result)
         result.update(sources=[], categories=["Lobby"])
@@ -131,49 +217,86 @@ def query(options, client, result, catalog=None, *, event_indexes=None):
     return locations, relations
 
 
-def _query(options, client, result, catalog, event_indexes):
+def query(options, client, result, catalog=None, *, event_indexes=None):
+    """返回位置和事件关系。需要核对预加载时可收集同次查询的事件索引。"""
     if options.champions is not None:
-        catalog = Catalog.for_source(client, options.client.resolve(), options.locale)
-        result.update(
-            champions=catalog.search(options.champions),
-            metadata_locale=catalog.language,
+        catalog = catalog or Catalog.for_source(
+            client,
+            options.client.resolve(),
+            options.locale,
+            include_missing=options.unified,
         )
+        list_champions(options, catalog, result)
         return {}, ()
-    grouped = options.all_skins or len(options.skin_ids) > 1
     if options.champion and (
-        options.skins
+        options.unified
+        or options.lobby
+        or options.skins
         or options.ownership
-        or grouped
+        or options.all_skins
+        or len(options.skin_ids) > 1
         or options.search
         or is_special_alias(options.champion)
         or not options.champion.isascii()
         or options.champion.isdigit()
     ):
         catalog = catalog or Catalog.for_source(
-            client, options.client.resolve(), options.locale
+            client,
+            options.client.resolve(),
+            options.locale,
+            include_missing=options.unified,
         )
         client.stamps.update(catalog.archives.stamps)
         hero = catalog.find(options.champion)
         options.champion = hero["alias"]
         result.update(champion=hero, metadata_locale=catalog.language)
-        if options.skins or options.ownership or grouped:
-            skins = catalog.skins(hero)
-            if options.skins:
-                result["skins"] = [s.describe() for s in skins.values()]
-                return {}, ()
+        if options.skins:
+            list_skins(options, client, catalog, hero, result)
+            return {}, ()
+    if options.lobby:
+        handler = _with_lobby if options.unified else _legacy_lobby
+        return handler(options, client, result, catalog, event_indexes)
+    return _query(options, client, result, catalog, event_indexes)
 
-    path = discover(options, client, result)
+
+def _query(options, client, result, catalog, event_indexes):
+    grouped = options.all_skins or len(options.skin_ids) > 1
+    path = None
+    if options.champion and (options.unified or options.ownership or grouped):
+        if options.unified and isinstance(catalog, GameCatalog):
+            # 精简来源的皮肤名单在主包目录里，后续解析 BIN 继续用同一份目录。
+            path = discover(options, client, result)
+            skins = catalog.skins(result["champion"], client=client)
+        else:
+            skins = catalog.skins(result["champion"])
+        if options.unified:
+            numbers = selected_skins(options, skins, result)
+        else:
+            numbers = list(skins) if options.all_skins else options.skin_ids
+
+    if path is None:
+        path = discover(options, client, result)
     references = None
     if options.ownership or grouped:
-        numbers = list(skins) if options.all_skins else options.skin_ids
         groups, references = inspect_skins(
-            client, options.champion, skins, numbers, result
+            client,
+            options.champion,
+            skins,
+            numbers,
+            result,
+            partial=options.unified,
+            verify_owners=options.ownership
+            or not (options.events is not None or options.event),
         )
         units = [unit for _, group in groups for unit in group]
         if grouped:
-            result["skin_ids"] = numbers
+            result["skin_ids"] = sorted(result["bins"]) if options.unified else numbers
             result["declaration_groups"] = len(groups)
-            pool = HeroMedia(options, client, result, references)
+            if options.events is not None or options.event:
+                return grouped_events(
+                    options, client, groups, references, result, catalog, event_indexes
+                )
+            pool = HeroMedia(options, client, result, references, groups=groups)
             output = grouped_media(pool, groups, event_indexes)
             paths = {
                 p
@@ -184,10 +307,32 @@ def _query(options, client, result, catalog, event_indexes):
             paths.update(s["path"] for s in result["sources"])
             describe_owners(client, references, paths, result)
             return output
+    elif options.unified and options.champion:
+        result["bin"], units = read_skin(
+            client, options.champion, skins[numbers[0]], partial=True
+        )
     else:
         result["bin"], units = read_units(client, path)
     if not units:
         raise error("bin_audio_missing")
+    if (
+        options.unified
+        and options.champion
+        and (
+            options.events is not None
+            or (options.event and len(matching_events(options, units)) > 1)
+        )
+    ):
+        result["skin_ids"] = numbers
+        return grouped_events(
+            options,
+            client,
+            [(numbers, units)],
+            references,
+            result,
+            catalog,
+            event_indexes,
+        )
     index = EventIndex(client, units)
     if event_indexes is not None:
         event_indexes.append(index)
@@ -207,6 +352,7 @@ def _query(options, client, result, catalog, event_indexes):
             if options.events.casefold() in d.name.casefold()
         ]
         if options.search:
+            hero = result["champion"]
             result["events"] = search(
                 result["events"],
                 hero.get("prime_alias", options.champion),
@@ -223,7 +369,9 @@ def _query(options, client, result, catalog, event_indexes):
     if options.ownership:
         banks.update(dict.fromkeys(s["path"] for s in result["sources"]))
         describe_owners(client, references, banks, result)
-    if not locations:
+    if not locations or (
+        options.unified and options.event and not any(locations.values())
+    ):
         raise error("declared_media_missing")
     return locations, relations
 
@@ -241,25 +389,17 @@ def _resolve_media(options, client, units, index, result, pool):
 
     locations = {number: [] for number in allowed or ()}
     result["sources"] = []
-    find_media(client, banks, locations, allowed, result)
+    failed = find_media(
+        client, banks, locations, allowed, result, partial=options.unified
+    )
     if allowed is not None:
-        row = {
-            "name": options.event,
-            "hash": result["event_hash"],
-            "category": result["category"],
-            "actions": result["actions"],
-            "status": result["resolution"]["status"],
-        }
-        if "play_resolution" in result:
-            row["play_status"] = result["play_resolution"]["status"]
-        if "nested_events" in result:
-            row["nested_events"] = result["nested_events"]
-        if "paired_audio" in result["event_bank"]:
-            row["paired_audio"] = result["event_bank"]["paired_audio"]
+        row = event_row(options.event, result)
         missing = {n for n, clips in locations.items() if not clips}
         try:
             evidence = index.companions(resolution, missing, allowed)
-        except OSError, EOFError, ValueError:
+        except (OSError, EOFError, ValueError) as exc:
+            if stop_reason(exc):
+                raise
             record_issue(
                 result, error("companion_bank_unverified", event=options.event)
             )
@@ -269,12 +409,17 @@ def _resolve_media(options, client, units, index, result, pool):
             extra = sorted(
                 set().union(*(allowed[n] for n in missing)).difference(banks)
             )
-            find_media(client, extra, locations, allowed, result)
+            failed.update(
+                find_media(
+                    client, extra, locations, allowed, result, partial=options.unified
+                )
+            )
             banks.update(dict.fromkeys(extra))
         # 精确事件只保存部分候选时，也要保留查找阶段已知的缺口。
         absent = sorted(n for n, clips in locations.items() if not clips)
         if absent and pool is not None:
             pool.locations = locations
+            pool.incomplete_paths = failed
             try:
                 absent = pool.supplement(index, None, absent, allowed)
             except (OSError, EOFError, ValueError) as exc:

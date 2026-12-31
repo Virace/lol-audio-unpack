@@ -6,6 +6,7 @@ from pathlib import Path
 
 from ..app import paths
 from ..app.library import encode
+from ..formats import DEFAULT_SAMPLE_FORMAT
 from ..lookup.labels import label
 from ..lookup.lobby import PARTS
 from ..messages import current_language, error, message
@@ -14,7 +15,10 @@ from .positions import (
     RestoredSelection,
     SavedSelection,
     group_positions,
+    keep_ogg,
+    merged_targets,
     retry_groups,
+    submitted_target,
 )
 from .progress import display_overall
 from .source_stamp import verify_archives
@@ -64,8 +68,8 @@ def _saved_scope(scope, version):
     return saved
 
 
-def _batch(payload, rows):
-    targets = {_target_name(t): t for t in payload["targets"]}
+def _batch(payload, rows, selected):
+    targets = {_target_name(t): t for t in selected}
     items = SavedSelection()
     omitted = 0
     for row in rows:
@@ -75,13 +79,14 @@ def _batch(payload, rows):
             if row["status"] != "skipped":
                 omitted += 1
             continue
-        target = targets[row["target"].lower()]
+        target = targets[submitted_target(row).lower()]
         scope = _saved_scope(payload["scope"], version)
         name = target["id"]
         if name.startswith("map:"):
             scope["map"] = int(name[4:])
         else:
-            scope["champion"] = name
+            # 库内按正式英雄名登记，数字输入和大小写差异只在本次提交时有效。
+            scope["champion"] = target["id"] = row["target"]
             if target.get("skins"):
                 scope["skin_ids"] = target["skins"]
         items.append((scope, sources))
@@ -140,7 +145,7 @@ def _selection(payload, rows, *, replay):
     return items, omitted
 
 
-def _targets(payload):
+def _targets(payload, rows):
     """按任务实际范围裁剪。重试某个输出时只记数量，不保存失败文件清单。"""
     items = payload.get("items")
     retry = payload.get("retry")
@@ -154,12 +159,21 @@ def _targets(payload):
             wanted[name.lower()] = failed
     elif retry:
         wanted = {r["target"].lower(): r for r in retry}
+    entries = {t["id"]: _fields(t, _TARGET) for t in payload["targets"]}
+    if payload["kind"] == "batch":
+        # 历史重跑按当时合并后的皮肤取原件，不能只保存第一个提交键的选择。
+        for alias, primary in merged_targets(retry or rows).items():
+            entry = entries[primary]
+            extra = entries.pop(alias)
+            if entry.get("skins") and extra.get("skins"):
+                entry["skins"] = sorted(set(entry["skins"]).union(extra["skins"]))
+            else:
+                entry.pop("skins", None)
     targets = []
-    for target in payload["targets"]:
-        name = _target_name(target)
+    for entry in entries.values():
+        name = _target_name(entry)
         if wanted is not None and name not in wanted:
             continue
-        entry = _fields(target, _TARGET)
         if wanted and (failed := wanted[name]):
             errors = failed.get("export_errors") or failed.get("archive_errors")
             if errors:
@@ -280,10 +294,10 @@ def _record(payload, task, *, finished):
     )
     targets, items, picked, omitted = [], [], [], 0
     if batch:
-        targets = _targets(payload)
+        targets = _targets(payload, rows)
         if available:
             if payload["kind"] == "batch":
-                picked, omitted = _batch(payload, rows)
+                picked, omitted = _batch(payload, rows, targets)
             else:
                 picked = payload["items"]
         count = sum(len(ids) for _, sources in picked for ids in sources.values())
@@ -341,6 +355,7 @@ def _record(payload, task, *, finished):
     if available:
         record["multiple_ids"] = (picked if batch else items).multiple_ids
         record["layout_names"] = (picked if batch else items).layout_names
+        record["keep_ogg"] = keep_ogg(payload.get("items"))
     return summary, record
 
 
@@ -451,6 +466,8 @@ def restore(record_id, output=None):
     if not summary["repeatable"]:
         raise error("task_record_not_repeatable")
     request = _fields(record["options"], _OPTIONS)
+    # 旧记录未注明采样格式时，原来的有效值始终是 PCM16，不能套用新偏好。
+    request.setdefault("sample_format", DEFAULT_SAMPLE_FORMAT)
     if "naming_language" not in request or not isinstance(
         record.get("multiple_ids"), dict
     ):
@@ -466,7 +483,10 @@ def restore(record_id, output=None):
     if record["picked"]:
         verify_archives(scope for scope, _ in record["picked"])
         request["items"] = SavedSelection(
-            record["picked"], record["multiple_ids"], record.get("layout_names")
+            record["picked"],
+            record["multiple_ids"],
+            record.get("layout_names"),
+            keep_ogg=record.get("keep_ogg") is True,
         )
         request["targets"] = record["targets"]
     else:
@@ -475,6 +495,7 @@ def restore(record_id, output=None):
             (i for i in record["items"] if i["scope"].get("library")),
             record["multiple_ids"],
             record.get("layout_names"),
+            keep_ogg=record.get("keep_ogg") is True,
         )
     if not request["items"]:
         raise error("task_repeat_no_originals")

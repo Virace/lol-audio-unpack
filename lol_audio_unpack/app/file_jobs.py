@@ -3,6 +3,9 @@
 import os
 from contextlib import contextmanager
 from functools import partial
+from threading import Lock
+
+from ..failures import stop_reason
 
 # 同时打开太多小文件会反过来增加争用。回读核验在更低的并发度就趋于稳定。
 _WORKERS = 12
@@ -33,7 +36,11 @@ def object_jobs(submit=partial):
     def schedule(digest, action, *args):
         # Windows 上首次改名时并发读取同一原件可能被拒绝。复用项稍后仍须核实完整字节。
         if digest in seen:
-            return partial(action, *args)
+            return (
+                partial(submit.run, action, *args)
+                if isinstance(submit, Dispatch)
+                else partial(action, *args)
+            )
         seen.add(digest)
         return submit(action, *args)
 
@@ -70,6 +77,40 @@ def defer_errors(action, *args):
         return action(*args)
     except Exception as exc:  # noqa: BLE001  由调用方决定是否保留该项并继续。
         return partial(_failed, exc)
+
+
+class NotStarted(Exception):
+    """公共故障发生后尚未开始的工作，不再计入独立失败。"""
+
+
+class Dispatch:
+    """线程池和请求线程共享首个公共故障。仍按提交顺序收取已完成的结果。"""
+
+    def __init__(self, submit):
+        self.submit = submit
+        self.failure = None
+        self.lock = Lock()
+
+    def stop(self, exc):
+        if stop_reason(exc):
+            with self.lock:
+                self.failure = self.failure or exc
+            return True
+        return False
+
+    def run(self, action, *args):
+        if self.failure is not None:
+            raise NotStarted
+        try:
+            return action(*args)
+        except Exception as exc:
+            self.stop(exc)
+            raise
+
+    def __call__(self, action, *args):
+        if self.failure is not None:
+            return partial(_failed, NotStarted())
+        return self.submit(self.run, action, *args)
 
 
 def _decoder_init():

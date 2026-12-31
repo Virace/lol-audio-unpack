@@ -9,9 +9,15 @@ from ..app.automatic import Originals
 from ..app.collection import query_offline
 from ..app.export import export_files, export_order
 from ..app.export_names import ExportNames
-from ..app.layout import destinations, media_kind, needs_source_suffix
+from ..app.layout import destinations, media_kind, needs_source_suffix, product_formats
 from ..app.products import Products
-from ..app.report import batch_stats, compact, delivery_status, failure, ticker
+from ..app.report import (
+    batch_stats,
+    compact,
+    delivery_status,
+    failure,
+    ticker,
+)
 from ..app.run import multiple_sources, prepare
 from ..formats import DEFAULT_SAMPLE_FORMAT
 from ..lookup.exclusive import exclusive_pairs
@@ -19,7 +25,8 @@ from ..lookup.query import query, select
 from ..lookup.resources import Client
 from ..messages import current_language, error, error_fields, message
 from .browse import selected_media
-from .positions import pack_selection
+from .manifest_sessions import check_cancelled
+from .positions import RestoredSelection, keep_ogg, pack_selection
 
 
 def layout_options(payload):
@@ -38,20 +45,46 @@ def layout_options(payload):
     }
 
 
+def bind_formats(payload):
+    """提交时固定当次格式，之后切换偏好不影响后台线程或失败重试。"""
+    if "format" in payload and (
+        "sample_format" in payload or payload["format"] == "wem"
+    ):
+        return payload
+    from ..app.preferences import read
+
+    defaults = read("profile").profile()
+    fmt = payload.get("format", defaults["format"])
+    sample = DEFAULT_SAMPLE_FORMAT if fmt == "wem" else defaults["sample_format"]
+    return dict(payload, format=fmt, sample_format=payload.get("sample_format", sample))
+
+
 def export_options(payload):
+    payload = bind_formats(payload)
     return {
         **layout_options(payload),
         "format": payload["format"],
         "sample_format": payload.get("sample_format", DEFAULT_SAMPLE_FORMAT),
         "hardlink": bool(payload.get("hardlink")),
+        "keep_ogg": keep_ogg(payload.get("items")),
     }
 
 
-def output_plan(payload, history):
-    copies = payload.get("organized") and (
-        payload.get("separate") or payload.get("group_event")
+def merge_products(payload):
+    return not (
+        payload.get("organized")
+        and (payload.get("separate") or payload.get("group_event"))
     )
-    return Products(merge=not copies, history=history)
+
+
+def output_plan(payload, history, *, retry=False):
+    return Products(
+        merge=merge_products(payload),
+        history=history,
+        retry=retry
+        or "retry" in payload
+        or isinstance(payload.get("items"), RestoredSelection),
+    )
 
 
 class ExportLocation:
@@ -102,9 +135,23 @@ def _archive(args, client, row, pairs, relations, progress):
     if len({(n, clip.location["source"]) for n, clip in pairs}) != len(pairs):
         raise error("archive_position_duplicate")
     pairs.sort(key=export_order)
-    stats = row["batch"] = batch_stats(len(pairs))
-    update = ticker(row, progress)
-    originals = Originals(args, client, row, pairs, relations)
+    missing = len(row.get("archive_errors", ()))
+    stats = row["batch"] = batch_stats(len(pairs) + missing, unavailable=missing)
+    stats["unstarted"] = len(pairs)
+    try:
+        originals = Originals(args, client, row, pairs, relations)
+        _archive_files(originals, client, row, pairs, ticker(row, progress))
+        client.check()
+    except Exception, KeyboardInterrupt:
+        # 索引提交失败时，已落盘但尚未登记的原件也已开始处理，不能算作未启动。
+        stats["unavailable"] = stats["total"] - stats["completed"] - stats["unstarted"]
+        raise
+    del stats["unstarted"]
+    row["status"] = delivery_status(row, stats)
+
+
+def _archive_files(originals, client, row, pairs, update):
+    stats = row["batch"]
     written = reused = size = added = 0
 
     def checkpoint():
@@ -118,15 +165,22 @@ def _archive(args, client, row, pairs, relations, progress):
         )
 
     with file_jobs.executor(len(pairs)) as submit:
+        dispatch = file_jobs.Dispatch(submit)
         for group in file_jobs.blocks(
             pairs, lambda pair: pair[1].location.get("bytes", 0)
         ):
-            jobs = originals.prepare_group(group, submit)
+            jobs = originals.prepare_group(group, dispatch)
             for (number, clip), finish in zip(group, jobs, strict=True):
                 before = originals.stats["added"]
+                stats["unstarted"] -= 1
                 try:
                     length = len(finish())
+                except file_jobs.NotStarted:
+                    stats["unstarted"] += 1
+                    continue
                 except (OSError, EOFError, ValueError) as exc:
+                    if dispatch.stop(exc):
+                        continue
                     diagnostics.caught("archive", exc)
                     client.check()
                     row.setdefault("archive_errors", []).append(
@@ -149,37 +203,21 @@ def _archive(args, client, row, pairs, relations, progress):
                     checkpoint()
             # 回调持有原件，先释放这一组，再准备下组的输入。
             del jobs, finish
-            if update:
-                try:
+            if dispatch.failure is not None:
+                # 只收尾已拿到原件的登记，公共故障不逐件列为失败重试。
+                checkpoint()
+                raise dispatch.failure
+            try:
+                check_cancelled()
+                if update:
                     update()
-                except KeyboardInterrupt:
-                    checkpoint()
-                    raise
+            except KeyboardInterrupt:
+                checkpoint()
+                raise
     checkpoint()
-    client.check()
-    row["status"] = delivery_status(row, stats)
 
 
-def _shared_lobby(client, clip, prime_id):
-    """经典选人音频只与普通版同类别、同语言的 OGG 比较。"""
-    location = clip.location
-    if not prime_id or not location.get("lobby"):
-        return False
-    if location["asset_id"] == prime_id:
-        return True
-    folder = location["path"].rsplit("/", 1)[0]
-    entry = client.lobby.unique(f"{folder}/{prime_id}.ogg")
-    if not entry.record.size:
-        raise error("standard_lobby_missing")
-    if entry.record.size != location["bytes"]:
-        return False
-    data = entry.read()
-    if len(data) != entry.record.size or not data.startswith(b"OggS"):
-        raise error("standard_lobby_incomplete")
-    return clip.read() == data
-
-
-def _select_pairs(locations, row, offline, keys, kind, retry_files):
+def _select_pairs(locations, row, offline, keys, kind, retry_files, archive):
     if keys is None:
         return [
             (n, clip)
@@ -195,32 +233,37 @@ def _select_pairs(locations, row, offline, keys, kind, retry_files):
             # 历史记录可能含未能入库的位置。缺少原件时不从当前客户端补查。
             _missing_position(row, number, source, retry_files)
             continue
-        pairs.append((number, select(locations, number, source)))
+        try:
+            clip = select(locations, number, source)
+        except ValueError as exc:
+            if retry_files is None and not archive:
+                raise
+            # 精确重试只认原位置。同号的其他来源不能替代它，其他失败项仍可独立重试。
+            _missing_position(row, number, source, retry_files, exc, archive=archive)
+        else:
+            pairs.append((number, clip))
     if kind and any(media_kind(clip.location) != kind for _, clip in pairs):
         raise error("retry_type_changed")
     return pairs
 
 
-def _missing_position(row, number, source, retry_files):
+def _missing_position(row, number, source, retry_files, exc=None, *, archive=False):
+    fields = error_fields(exc or error("export_position_missing", media_id=number))
+    entry = {"id": number, "source": source, "stage": "locate", **fields}
+    if archive:
+        row.setdefault("archive_errors", []).append(entry)
+        return
     files = [
         name for item, src, name in retry_files or () if (item, src) == (number, source)
     ]
     # 还未规划出文件名时，重试只认该位置。
     for name in files or [""]:
-        row.setdefault("export_errors", []).append(
-            {
-                "id": number,
-                "source": source,
-                "file": name,
-                "stage": "locate",
-                **error_fields(error("export_position_missing", media_id=number)),
-            }
-        )
+        row.setdefault("export_errors", []).append(dict(entry, file=name))
 
 
 def _mark_empty(row, bytes_read):
     row["wad_bytes"] = bytes_read
-    if row.get("export_errors"):
+    if row.get("export_errors") or row.get("archive_errors") or row.get("issues"):
         row["status"] = "failed"
         return
     if row.get("lobby_missing"):
@@ -256,6 +299,7 @@ def _resolve(
     *,
     keys=None,
     retry_files=None,
+    archive=False,
     statistics=False,
     evidence=None,
 ):
@@ -276,15 +320,17 @@ def _resolve(
             multiple_sources=multiple_sources(locations),
             query_wad_bytes=client.bytes_read,
         )
-    pairs = _select_pairs(locations, row, args.offline, keys, kind, retry_files)
+    pairs = _select_pairs(
+        locations, row, args.offline, keys, kind, retry_files, archive
+    )
+    if keys is not None and args.web_selection:
+        # 批量精确重试只核实指定位置。其余皮肤或大厅的缺项仍留在原任务报告中。
+        for field in ("issues", "lobby_missing", "lobby_missing_kinds"):
+            row.pop(field, None)
     if unique_only and args.champion:
         before = len(pairs)
-        prime = row.get("champion", {}).get("prime_id")
-        pairs = [
-            (n, clip)
-            for n, clip in exclusive_pairs(args, client, row, pairs, catalog)
-            if not _shared_lobby(client, clip, prime)
-        ]
+        # 独有只筛对局音频。大厅已按本次选择和类型取齐，共用台词随成品归并。
+        pairs = exclusive_pairs(args, client, row, pairs, catalog)
         client.check()
         row["shared_positions"] = before - len(pairs)
         if keys and row["shared_positions"]:
@@ -306,6 +352,7 @@ def preview_paths(
     keys=None,
     evidence=None,
     prime_hero=None,
+    merge=False,
 ):
     """按交付次序为第一个有效位置规划文件名，不解码、不登记原件或创建目录。"""
     with ExitStack() as stack:
@@ -319,11 +366,12 @@ def preview_paths(
         if not pairs:
             return []
         # 路径取决于同号位置和完整事件声明，只缩小命名范围，不裁剪查询证据。
-        names = ExportNames(args, row, prime=prime_hero, catalog=catalog)
+        names = ExportNames(args, row, prime=prime_hero, catalog=catalog, merge=merge)
+        first = min(pairs, key=export_order)
         paths = destinations(
             args,
             locations,
-            [min(pairs, key=export_order)],
+            [first],
             relations,
             None,
             row,
@@ -333,7 +381,7 @@ def preview_paths(
         # 批量确认只展示第一组路径；单条预览仍列出不同事件下的全部成品。
         preview = list(paths)
         if keys is None:
-            preview = preview[: 2 if args.format == "both" else 1]
+            preview = preview[: len(product_formats(args, first[1].location))]
         return [
             {
                 "folder": str(path.parent) if path.parent.parts else "",
@@ -374,10 +422,13 @@ def deliver(
             unique_only,
             keys=keys,
             retry_files=retry_files,
+            archive=archive,
             statistics=catalog is not None,
             evidence=evidence,
         )
-        missing = len(row.get("export_errors", ()))
+        # 本机 WAD 没有清单窗口的中断回调，解析期间取消也不能开始入库或发布。
+        check_cancelled()
+        missing = len(row.get("archive_errors" if archive else "export_errors", ()))
         if not pairs:
             if missing:
                 row["batch"] = batch_stats(missing, unavailable=missing)
@@ -396,7 +447,12 @@ def deliver(
                     {n for n, _ in pairs if needs_source_suffix(args, locations, n)}
                 )
             names = ExportNames(
-                args, row, prime=prime_hero, catalog=catalog, for_library=True
+                args,
+                row,
+                prime=prime_hero,
+                catalog=catalog,
+                for_library=True,
+                merge=bool(products and products.merge and not products.retry),
             )
             row["_layout_names"] = names.snapshot
             export_files(
@@ -412,15 +468,11 @@ def deliver(
                 products=products,
                 names=names,
                 decoders=decoders,
+                check_active=check_cancelled,
             )
-            if missing:
-                row["batch"]["total"] += missing
-                row["batch"]["unavailable"] += missing
-                if row["status"] == "ok":
-                    row["status"] = "partial"
         row["wad_bytes"] = client.bytes_read + row.pop("range_bytes", 0)
         if (
-            row.get("lobby_missing")
+            (row.get("lobby_missing") or row.get("issues"))
             and row["status"] == "ok"
             and not keys
             and retry_files is None
@@ -437,6 +489,7 @@ def export_selection(
     products=None,
     evidence=None,
     prime_hero=None,
+    decoders=None,
 ):
     """在单个对象内重新定位每一条勾选的来源，再交由批量导出逻辑命名和校验。"""
     args = prepare(request)
@@ -460,6 +513,7 @@ def export_selection(
             products=products,
             evidence=evidence,
             prime_hero=prime_hero,
+            decoders=decoders,
         )
     except KeyboardInterrupt:
         row["status"] = "cancelled"

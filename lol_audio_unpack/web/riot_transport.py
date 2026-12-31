@@ -51,7 +51,7 @@ def _body(response, limit, check, expected):
     raise unavailable()
 
 
-def _fetch(base, resource, check, interval=None):
+def _fetch(base, resource, check, interval=None, *, on_transfer=None):
     headers = {"Accept-Encoding": "identity"}
     if interval is not None:
         offset, length = interval
@@ -91,17 +91,30 @@ def _fetch(base, resource, check, interval=None):
         check,
         consume,
         partial(_redirect, resource=resource),
+        on_transfer=on_transfer,
     )
 
 
-def download_manifest(manifest_id: str) -> bytes:
+def download_manifest(manifest_id: str, *, on_transfer=None) -> bytes:
     """清单下载不受自定义 Bundle 目录影响。"""
     from .manifest_sessions import check_cancelled
 
     try:
-        return _fetch(_CDN, f"releases/{manifest_id}.manifest", check_cancelled)
+        return _fetch(
+            _CDN,
+            f"releases/{manifest_id}.manifest",
+            check_cancelled,
+            on_transfer=on_transfer,
+        )
     except (OSError, urllib3.exceptions.HTTPError, cdn_http.ShortRead) as exc:
         raise unavailable() from exc
+
+
+def bundle_base(directory: str) -> str:
+    """只允许使用 Riot 公共分片目录。清单下载仍走固定地址。"""
+    if not isinstance(directory, str) or not (match := _DIRECTORY.fullmatch(directory)):
+        raise invalid("Bundle URL")
+    return f"https://{match[1].lower()}/channels/public/"
 
 
 class BundleSource:
@@ -110,11 +123,7 @@ class BundleSource:
     def __init__(self, directory=None, *, role="GAME", cache):
         if directory is None:
             directory = _BUNDLES
-        if not isinstance(directory, str) or not (
-            match := _DIRECTORY.fullmatch(directory)
-        ):
-            raise invalid()
-        self.base = f"https://{match[1].lower()}/channels/public/"
+        self.base = bundle_base(directory)
         self.role = role
         self.cache = cache
         self.archives = frozenset()
@@ -123,7 +132,7 @@ class BundleSource:
 
     @contextmanager
     def waiting(self, manifest, required, close):
-        from .manifest_sessions import check_cancelled, failed_ranges
+        from .manifest_sessions import check_cancelled, failed_ranges, service_health
 
         context = copy_context()
         with self._readers.waiting(
@@ -132,6 +141,7 @@ class BundleSource:
             lambda: context.copy().run(check_cancelled),
             failed_ranges(),
             close,
+            health=service_health(),
         ):
             yield
 
@@ -141,5 +151,11 @@ class BundleSource:
             bundle_id,
             offset,
             length,
-            partial(_fetch, self.base, resource, interval=(offset, length)),
+            partial(
+                _fetch,
+                self.base,
+                resource,
+                interval=(offset, length),
+                on_transfer=self.cache.on_transfer,
+            ),
         )

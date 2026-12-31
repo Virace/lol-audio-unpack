@@ -2,10 +2,10 @@
 
 from collections import defaultdict
 
-from league_tools import BIN
+from league_tools import BIN, FormatError
 
 from ..messages import error
-from .resources import record_issue
+from .resources import record_issue, selection_issue
 
 
 def skin_path(alias, number):
@@ -49,7 +49,25 @@ def signature(units):
     )
 
 
-def inspect_skins(client, alias, skins, numbers, result):
+def read_skin(client, alias, skin, *, partial):
+    """单款与多款沿用相同的 BIN 错误定位，保留原始音频声明。"""
+    number = skin.number
+    try:
+        origin, units = read_units(client, skin_path(alias, number))
+    except FormatError as exc:
+        if not partial:
+            raise
+        raise error("skin_bin_invalid", champion=alias, skin=number) from exc
+    if not units:
+        raise error(
+            "skin_audio_missing", skin_id=skin.id if skin.id is not None else number
+        )
+    return origin, units
+
+
+def inspect_skins(
+    client, alias, skins, numbers, result, *, partial=False, verify_owners=True
+):
     """先读完整声明，再限定本次需要打开的容器。相同声明只留一份图输入。"""
     selected = set(numbers)
     if missing := selected.difference(skins):
@@ -58,17 +76,29 @@ def inspect_skins(client, alias, skins, numbers, result):
     groups = {}
     bins = {}
     # 纯 GAME 只有序号，无法证明完整归属。只查选中皮肤，缺媒体时仍可跨皮肤补查。
-    owners = all(skin.id is not None for skin in skins.values())
+    owners = verify_owners and all(skin.id is not None for skin in skins.values())
+    first_error = None
+    checked = 0
     prefetch_skins(client, alias, skins if owners else selected)
     for number, skin in skins.items():
         if not owners and number not in selected:
             continue
-        origin, units = read_units(client, skin_path(alias, number))
-        if not units:
-            raise error(
-                "skin_audio_missing", skin_id=skin.id if skin.id is not None else number
-            )
+        try:
+            origin, units = read_skin(client, alias, skin, partial=partial)
+        except (OSError, EOFError, ValueError) as exc:
+            if not partial:
+                raise
+            client.check_active()
+            if number in selected:
+                first_error = first_error or exc
+                selection_issue(result, exc, skins=[number])
+            else:
+                # 未点选的皮肤只参与归属核对，不能进入失败重试的交付范围。
+                record_issue(result, exc, "ownership_issues")
+                result["status"] = "partial"
+            continue
         if owners:
+            checked += 1
             for unit in units:
                 for path in unit.bank_path:
                     references[path.lower()].append(
@@ -79,18 +109,26 @@ def inspect_skins(client, alias, skins, numbers, result):
             members, _ = groups.setdefault(signature(units), ([], units))
             members.append(number)
 
-    result["ownership"] = {"checked": len(skins) if owners else 0, "containers": []}
+    if first_error and not groups:
+        raise first_error
+    if verify_owners:
+        result["ownership"] = {"checked": checked, "containers": []}
     result["bins"] = bins
     if len(bins) == 1:
         result["bin"] = next(iter(bins.values()))
-    return list(groups.values()), references if owners else None
+    # 一份声明损坏时仍可交付其他组的直接引用，但不能据不完整名单猜测原始归属。
+    complete = owners and checked == len(skins)
+    return list(groups.values()), references if complete else None
 
 
 def describe_owners(client, references, paths, result):
     if references is None:
         return
     containers = result["ownership"]["containers"]
+    failed = {issue.get("path") for issue in result.get("issues", ())}
     for path in sorted(set(paths)):
+        if path in failed:
+            continue
         claims = references[path.lower()]
         _, owner, category, _ = min(claims)
         try:

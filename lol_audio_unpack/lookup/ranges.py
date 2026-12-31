@@ -8,7 +8,7 @@ from pathlib import Path
 
 from league_tools import BNK, EntryWindow
 
-from ..messages import error, known_error_code
+from ..messages import error
 from .game_files import GamePath
 from .resources import Clip, identity
 
@@ -77,12 +77,7 @@ def prefetch_media(client, pairs):
             requests[files[region.file]].append((region.start + offset, length))
     for path, ranges in requests.items():
         if len(ranges) > 1:
-            try:
-                path.prefetch(ranges)
-            except ValueError as exc:
-                # 传输层已记住本次失败的片。逐位置交付时只让需要这些片的项失败。
-                if known_error_code(exc) != "unavailable":
-                    raise
+            path.prefetch(ranges)
 
 
 class Reads:

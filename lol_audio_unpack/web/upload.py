@@ -16,7 +16,13 @@ _MAX_OVERHEAD = 16 * 1024
 _MAX_FIELD = 4096
 _MAX_BOUNDARY = 70
 _FILES = {"file", "game_file", "lcu_file"}
-_TEXT = {"bundle_url", "game_manifest_id", "lcu_manifest_id"}
+_TEXT = {
+    "bundle_url",
+    "game_manifest_id",
+    "lcu_manifest_id",
+    "game_preselection",
+    "lcu_preselection",
+}
 
 
 def _multipart(headers, route):
@@ -204,6 +210,8 @@ def _form(stream, size, headers):
         if last:
             break
     reader.finish()
-    if not file_bytes or size - file_bytes > _MAX_OVERHEAD:
+    # 配对纠错可以沿用启动时的文件，用另一侧的 ID 替换，无需再次上传文件。
+    preset = any("preselection" in data.get(role, {}) for role in ("game", "lcu"))
+    if (not file_bytes and not preset) or size - file_bytes > _MAX_OVERHEAD:
         raise invalid()
     return data
