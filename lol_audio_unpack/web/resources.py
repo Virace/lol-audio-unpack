@@ -67,6 +67,7 @@ def describe() -> dict:
         "locate",
         "relations",
         "exportPreview",
+        "hardlinkPreview",
         "saveSingle",
         "retry",
     ]

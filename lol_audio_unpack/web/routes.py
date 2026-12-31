@@ -2,7 +2,7 @@
 
 from contextlib import nullcontext
 
-from ..app import diagnostics, paths
+from ..app import diagnostics, paths, preflight
 from ..messages import current_language, error
 from . import (
     artwork,
@@ -88,6 +88,7 @@ def _access(server, route, data):
     if route in {
         "init",
         "storage-preview",
+        "hardlink-preview",
         "library",
         "library-usage",
         "export-preview",
@@ -117,6 +118,7 @@ def _request(server, route, data):
         case (
             "init"
             | "storage-preview"
+            | "hardlink-preview"
             | "inspect-client"
             | "open"
             | "profile"
@@ -170,6 +172,19 @@ def _settings(server, route, data):
             )
         case "storage-preview":
             return server.setup.preview(data["root"])
+        case "hardlink-preview":
+            if data.keys() not in ({"output"}, {"library", "output"}) or not all(
+                isinstance(value, str) and "\0" not in value for value in data.values()
+            ):
+                raise error("invalid_workbench_request")
+            # 设置页可检查未保存的库目录；实际提交永远按服务当前的媒体库复核。
+            library = data.get("library")
+            if library is None:
+                library = paths.layout(use_output=False)["library"]
+            status = preflight.hardlink_status(
+                paths.local_path(library), paths.local_path(data["output"])
+            )
+            return {"status": status}
         case "inspect-client":
             return sources.inspect_client(data["path"])
         case "open":

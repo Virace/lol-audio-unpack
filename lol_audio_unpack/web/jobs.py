@@ -8,7 +8,7 @@ from threading import Event, Lock, Thread
 from time import monotonic
 from uuid import uuid4
 
-from ..app import diagnostics, paths
+from ..app import diagnostics, paths, preflight
 from ..app.library import encode, fingerprint
 from ..app.request import check_name_language
 from ..messages import (
@@ -112,8 +112,6 @@ def _storage(payload, expected):
     if expected is None:
         yield
         return
-    from ..app.preflight import check_output
-
     with paths.storage_session() as layout:
         if layout["library"] != expected:
             raise error("storage_changed")
@@ -122,7 +120,7 @@ def _storage(payload, expected):
             if payload["action"] == "export"
             else None
         )
-        check_output(
+        preflight.check_output(
             output,
             library=Path(expected),
             library_write=_writes_library(payload),
@@ -279,6 +277,9 @@ class Jobs:
                 for key, _ in retry_groups(groups, payload.get("retry")):
                     manifest_root(groups[key].scope)
         progress = Progress(accepted)
+        library = paths.layout()["library"] if payload["action"] != "audit" else None
+        if retry_of and library != self.library:
+            raise error("storage_changed", diagnostics.Conflict)
         if payload["action"] == "export":
             naming = payload.get("naming_language", current_language())
             check_name_language(payload.get("name_language", "audio"))
@@ -286,13 +287,12 @@ class Jobs:
                 raise error("invalid_language")
             # 后台线程和失败重试共享已确认的命名语言，后续请求仅选择提示语言。
             accepted = dict(bind_formats(accepted), naming_language=naming)
-            paths.prepare_output(
-                paths.local_path(payload["output"]),
-                needs_library=_writes_library(accepted),
-            )
-        library = paths.layout()["library"] if payload["action"] != "audit" else None
-        if retry_of and library != self.library:
-            raise error("storage_changed", diagnostics.Conflict)
+            output = paths.local_path(payload["output"])
+            if accepted.get("hardlink"):
+                preflight.require_hardlink(
+                    preflight.hardlink_status(Path(library), output)
+                )
+            paths.prepare_output(output, needs_library=_writes_library(accepted))
         self.library = library
         self.progress = progress
         self.started = monotonic()

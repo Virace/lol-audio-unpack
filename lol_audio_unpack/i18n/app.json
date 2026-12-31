@@ -38,6 +38,7 @@
   "folder_path_occupied": {"zh": "目录位置已被文件占用 {path}。", "en": "A file already exists at the folder path {path}."},
   "hardlink_creation_failed": {"zh": "无法创建硬链接，请关闭硬链接后导出。", "en": "Could not create a hard link. Turn off hard links and export again."},
   "hardlink_target_conflict": {"zh": "已有文件不是该原件的硬链接，未覆盖 {path}。", "en": "The existing file is not a hard link to the original and was left untouched. Check {path}."},
+  "hardlink_unsupported": {"zh": "当前文件系统不支持硬链接。请关闭硬链接或更换导出目录。", "en": "This file system does not support hard links. Turn off hard links or choose another export folder."},
   "hardlink_volume_mismatch": {"zh": "硬链接需要和原件在同一卷，请关闭硬链接后导出。", "en": "Hard links require the same volume as the original. Turn off hard links and export again."},
   "icon_assets_changed": {"zh": "读取图标时资料包已变化。", "en": "The game data pack changed while reading icons."},
   "icon_cache_link": {"zh": "图标缓存不能是链接。", "en": "The icon cache cannot be a link."},
